@@ -603,6 +603,15 @@ starting SAID. The subtitle download leaves the game archive unchanged.
   supported sources. The suggestions stay separate from saved edits.
   Review names, forms of address and meaning before accepting each line.
 
+**Translate missing subtitles** scans the entire track, even when a search
+is active. Pause after the current batch to review the suggestions so far.
+Run it again to continue. Save manual edits before closing the tab.
+SAID keeps local suggestions and marks lines the model could not translate.
+Use the issue list to jump to a line, then enter your wording or choose
+**Retry skipped lines** to retry eligible model requests. Lines over 800
+characters need manual translation. A shorter line can also exceed the
+model's token limit. Neither action approves a suggestion.
+
 Check the two recognition passes against the recording. They use different
 amounts of context around speech and can both miss the same words.
 Open **Check transcription** to jump to a flagged line. A repeated

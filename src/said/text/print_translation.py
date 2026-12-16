@@ -74,6 +74,7 @@ class CpuTranslator:
         source_language="eng_Latn",
         target_language="deu_Latn",
         batch_size=4,
+        rejected=None,
     ):
         if (
             not (
@@ -90,6 +91,7 @@ class CpuTranslator:
             raise ValueError(f"Choose at most {MAX_PASSAGES} short passages")
         unique = list(dict.fromkeys(t.strip() for t in texts if t.strip()))
         encoded = []
+        accepted = []
         for text in unique:
             if len(text) > MAX_PARAGRAPH:
                 raise ValueError("Short passages only")
@@ -97,8 +99,14 @@ class CpuTranslator:
             if len(tokens) > 190 or any(
                 t in {*SOURCES.values(), "deu_Latn", "</s>", "<s>"} for t in tokens
             ):
+                if rejected is not None:
+                    rejected[text] = "too_long" if len(tokens) > 190 else "reserved_tokens"
+                    continue
                 raise ValueError("Invalid source tokens")
+            accepted.append(text)
             encoded.append([source_language, *tokens, "</s>"])
+        if not encoded:
+            return {}
         results = self.model.translate_batch(
             encoded,
             target_prefix=[[target_language] for _ in encoded],
@@ -107,13 +115,19 @@ class CpuTranslator:
             max_batch_size=batch_size,
         )
         translations = {}
-        for text, result in zip(unique, results, strict=True):
+        for text, result in zip(accepted, results, strict=True):
             seq = result.hypotheses[0]
             if not seq or seq[0] != target_language or len(seq) >= 255:
+                if rejected is not None:
+                    rejected[text] = "incomplete"
+                    continue
                 raise ValueError("Incomplete translation")
             tokens = [self.tokenizer.token_to_id(t) for t in seq[1:]]
             value = self.tokenizer.decode(tokens, skip_special_tokens=True).strip()
             if not value:
+                if rejected is not None:
+                    rejected[text] = "empty"
+                    continue
                 raise ValueError("Empty translation")
             translations[text] = value
         return translations

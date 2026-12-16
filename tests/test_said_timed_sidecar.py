@@ -5,6 +5,66 @@ from said.dialogue.subtitles import parse_cues
 from said.ui import audiobook
 
 
+def test_subtitle_issue_survives_reload_and_success_wins(tmp_path, monkeypatch):
+    from said.ui import text_editor as editor
+    from said.text import print_translation as mt
+
+    monkeypatch.setattr(editor.job, "config", lambda root: {
+        "source": {"sha256": "a" * 64}, "source_locale": "en", "target_locale": "de"})
+    rows = [{"id": "cue", "source": "Good morning"}]
+    root = tmp_path.resolve()
+    def read():
+        issues = {}
+        return editor._suggestions(root, rows, issues=issues), issues
+
+    editor._suggestions(root, rows, failures={"cue": "incomplete"})
+    assert read() == ({}, {"cue": "incomplete"})
+    with monkeypatch.context() as change:
+        change.setattr(mt, "REVISION", "other")
+        assert read() == ({}, {})
+    with monkeypatch.context() as change:
+        change.setattr(editor, "_DRAFT_CHECK", 2)
+        assert read() == ({}, {})
+    rows[0]["source"] = "Good evening"
+    assert read() == ({}, {})
+    rows[0]["source"] = "Good morning"
+    editor._suggestions(root, rows, {"cue": "Guten Morgen"})
+    editor._suggestions(root, rows, failures={"cue": "empty"})
+    assert read() == ({"cue": "Guten Morgen"}, {})
+
+
+def test_partial_subtitle_batch_preserves_alignment_and_strict_print_mode():
+    from types import SimpleNamespace
+    from said.text.print_translation import CpuTranslator
+
+    cpu = CpuTranslator.__new__(CpuTranslator)
+    cpu.tokenizer = SimpleNamespace(
+        encode=lambda text, **kw: SimpleNamespace(tokens=text.split()),
+        token_to_id=lambda token: token,
+        decode=lambda ids, **kw: " ".join(ids),
+    )
+    calls = []
+
+    def translate(encoded, **kwargs):
+        calls.append(encoded)
+        return [SimpleNamespace(hypotheses=[["deu_Latn", line[1]] if line[1] != "bad" else []])
+                for line in encoded]
+
+    cpu.model = SimpleNamespace(translate_batch=translate)
+    long_line = " ".join(["go"] * 191)
+    rejected = {}
+    assert cpu.translate([long_line, "</s>"], rejected=rejected) == {}
+    assert not calls
+    assert cpu.translate(["one", long_line, "bad", "two", "one"], rejected=rejected) == {
+        "one": "one", "two": "two"}
+    assert rejected == {long_line: "too_long", "</s>": "reserved_tokens", "bad": "incomplete"}
+    assert len(calls) == 1 and len(calls[0]) == 3
+    with pytest.raises(ValueError, match="Invalid source tokens"):
+        cpu.translate(["one", long_line])
+    with pytest.raises(ValueError, match="Incomplete translation"):
+        cpu.translate(["bad"])
+
+
 @pytest.mark.parametrize("fmt", ["srt", "vtt"])
 def test_sidecar_preserves_text_time_and_overlap(fmt):
     text = "Please get the lights, and I will open the door for you."

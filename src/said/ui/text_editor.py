@@ -10,6 +10,7 @@ from .progress import text_config
 # A progress refresh can be verifying the same export when the editor opens.
 # Wait only for this process. A writer must still match the revision under lock.
 _EDITOR_WAIT = 2.0
+_DRAFT_CHECK = 1
 
 
 def _draft_language(root):
@@ -19,7 +20,7 @@ def _draft_language(root):
         return source_key(config["source_locale"])
 
 
-def _suggestions(root, rows, additions=None):
+def _suggestions(root, rows, additions=None, *, failures=None, issues=None):
     """Keep proposals separate from accepted wording, bound to the exact timed source."""
     from ..text.print_translation import REVISION
     from ..core.provenance import hash_json
@@ -42,8 +43,16 @@ def _suggestions(root, rows, additions=None):
         updates = {}
         for digest, ident in ids.items():
             value = data.get(digest)
-            if value is None and additions and ident in additions:
-                updates[digest] = value = additions[ident]
+            if isinstance(value, dict):
+                reason = value.get("issue")
+                if issues is not None and value.get("check") == _DRAFT_CHECK and reason in ("too_long", "reserved_tokens", "incomplete", "empty"):
+                    issues[ident] = reason
+                value = None
+            if value is None:
+                if additions and ident in additions:
+                    updates[digest] = value = additions[ident]
+                elif failures and ident in failures:
+                    updates[digest] = {"issue": failures[ident], "check": _DRAFT_CHECK}
             if isinstance(value, str) and 0 < len(value) <= 16000:
                 result[ident] = value
         if updates:
@@ -79,11 +88,12 @@ def _local_draft(handler, root, data):
         return handler.json({"error":"busy"},429)
     try:
         from ..core import diagnostics
+        rejected = {}
         with diagnostics.job("translate") as run:
             run.step("translate")
             value = mt._local_translation(getattr(handler.server, "browser_projects", None) or handler.server,
                 data, lambda model: model.translate(sources, source_language=SOURCES[language],
-                                                    target_language="deu_Latn"))
+                                                    target_language="deu_Latn", **({"rejected": rejected} if batch else {})))
     except mt.TranslationUnavailable:
         return handler.json({"error":"translation_unavailable"},422)
     finally:
@@ -92,9 +102,14 @@ def _local_draft(handler, root, data):
         if revision != job.export_revision(root) or language != _draft_language(root) or not job.status(root)["source_fresh"]:
             return handler.json({"error":"stale"},409)
         if batch:
-            answers = _suggestions(root, rows.values(), {key:value[s] for key,s in zip(ids,sources,strict=True)})
+            pairs = list(zip(ids, sources, strict=True))
+            answers = _suggestions(root, rows.values(),
+                                   {k:value[s] for k,s in pairs if s not in rejected},
+                                   failures={k:rejected[s] for k,s in pairs if s in rejected})
             return handler.json({"revision":revision, "model_revision":REVISION, "language":language,
-                                 "items":[{"id":key,"draft":answers[key]} for key in ids]})
+                                 "items":[{"id":key,"draft":answers[key]} for key in ids if key in answers],
+                                 "skipped":[{"id":k,"reason":rejected[s]} for k,s in pairs
+                                            if k not in answers and s in rejected]})
     result = {"revision":revision, "model_revision":REVISION, "language":language}
     answers = [{"id":key,"draft":value[source]} for key,source in zip(ids,sources,strict=True)]
     return handler.json({**result, **answers[0]})
@@ -185,14 +200,19 @@ def handle(handler, ws, data):
                         if getattr(ws,"start",None) and (ws.start.get("medium") in ("film","episode") or
                                 ws.start.get("medium")=="game" and getattr(ws,"media",None)):
                             page["subtitle_language"] = language
-                            proposals = _suggestions(root, items)
+                            issues = {}
+                            proposals = _suggestions(root, items, issues=issues)
                             for item in items:
                                 if not item["text"] and not item.get("reference") and item["id"] in proposals:
                                     item["suggestion"] = proposals[item["id"]]
+                                elif item["id"] in issues:
+                                    item["draft_issue"] = issues[item["id"]]
                         for item, row in zip(items, rows[offset:offset+20]):
                             if (not row.get("tokens") and row["source"].strip()
                                     and len(row["source"]) <= MAX_PARAGRAPH and not item.get("preserve_target")):
                                 item["local_draft"] = language
+                            elif page.get("subtitle_language") and len(row["source"]) > MAX_PARAGRAPH:
+                                item["draft_issue"] = "too_long"
                 if (root / bible.STATE).is_file():
                     page["bible"] = True
                     bound = {item["id"] for item in items if values.get(item["id"], {}).get("context_consumptions")}

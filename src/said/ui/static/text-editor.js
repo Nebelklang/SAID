@@ -753,27 +753,74 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
     return block;
   }
   let drafting=false;
+  const exceptions=el("div",{className:"row"});
+  const retrySkipped=button(l("Übersprungene Zeilen erneut prüfen","Retry skipped lines"),()=>{
+      runBatch(true);
+    },{hidden:true});
+  const issues=[];
+  const issueLimit=6;
+  let issueOffset=0;
+  const issueRange=el("small",{role:"status"});
+  const earlier=button(l("Zurück","Previous"),()=>showIssues(issueOffset-issueLimit));
+  const later=button(l("Weiter","Next"),()=>showIssues(issueOffset+issueLimit));
+  const issueNav=el("nav",{className:"row",hidden:true,
+    "aria-label":l("Untertitelhinweise","Subtitle issues")},earlier,issueRange,later);
+  const issueLabel=reason=>reason==="too_long"?l("Zu lang","Too long"):l("Manuell prüfen","Review manually");
+  function showIssues(offset){
+    issueOffset=Math.max(0,Math.min(offset,Math.floor((issues.length-1)/issueLimit)*issueLimit));
+    const visible=issues.slice(issueOffset,issueOffset+issueLimit);
+    exceptions.replaceChildren(...visible.map(([id,reason])=>
+      button(issueLabel(reason)+" · "+id,()=>visitText(ws,id))));
+    issueNav.hidden=issues.length<=issueLimit;
+    earlier.disabled=issueOffset===0;
+    later.disabled=issueOffset+visible.length>=issues.length;
+    issueRange.textContent=issues.length?
+      (issueOffset+1)+"–"+(issueOffset+visible.length)+l(" von "," of ")+issues.length:"";
+  }
   const batchStatus=el("small",{role:"status"});
   const batchStop=button(l("Nach diesem Abschnitt pausieren","Pause after this batch"),()=>{
     drafting=false;batchStop.disabled=true;
   },{hidden:true});
-  const batchStart=button(l("Fehlende Untertitel übersetzen","Translate missing subtitles"),async()=>{
+  const batchStart=button(l("Fehlende Untertitel übersetzen","Translate missing subtitles"),()=>runBatch(false));
+  async function runBatch(retry){
     if(!page||busy||drafting||!page.subtitle_language)return;
     const revision=page.revision;
     drafting=true;batchStop.disabled=false;batchStop.hidden=false;batchStart.disabled=true;
+    retrySkipped.hidden=true;
+    issues.length=0;
+    showIssues(0);
+    let retryable=false;
     let done=0, count=0, skipped=0;
     try{
       while(drafting&&panel.isConnected&&panel.open){
         const part=await request(path,{action:"page",offset:done,query:""});
         if(part.revision!==revision||part.offset!==done)throw Error("stale");
         if(!drafting||!panel.isConnected||!panel.open)break;
-        const ids=part.items.filter(r=>r.local_draft&&!r.text&&!r.reference&&!r.suggestion&&
-          !r.preserve_target&&!state.edits.has(r.id)&&!state.undo.has(r.id)).map(r=>r.id);
+        const ids=[], reasons=new Map();
+        for(const row of part.items){
+          if(row.text||row.reference||row.suggestion||row.preserve_target||
+            state.edits.has(row.id)||state.undo.has(row.id))continue;
+          if(row.draft_issue && !(retry && row.local_draft)){
+            if(row.local_draft)retryable=true;
+            reasons.set(row.id,row.draft_issue);
+          }else if(row.local_draft && (!retry||row.draft_issue))ids.push(row.id);
+        }
         skipped+=part.items.length-ids.length;
         if(ids.length){
           const result=await request(path,{action:"subtitle_drafts",ids,revision,noncommercial:true});
-          if(result.revision!==revision||result.items.length!==ids.length)throw Error("stale");
+          const omitted=result.skipped||[];
+          const returned=[...result.items,...omitted].map(item=>item.id);
+          if(result.revision!==revision||returned.length!==ids.length||
+            new Set(returned).size!==ids.length||returned.some(id=>!ids.includes(id)))throw Error("stale");
+          skipped+=omitted.length;
+          for(const {id,reason} of omitted){
+            retryable=true;
+            reasons.set(id,reason);
+          }
           count+=result.items.length;
+        }
+        for(const {id} of part.items){
+          if(reasons.has(id)&&!state.edits.has(id)&&!state.undo.has(id))issues.push([id,reasons.get(id)]);
         }
         done+=part.items.length;
         batchStatus.textContent=done+" / "+part.total+" · "+count+l(" neue Vorschläge"," new suggestions");
@@ -783,15 +830,22 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
     }catch(e){
       batchStatus.textContent=l("Angehalten. Gespeicherte Vorschläge bleiben erhalten. ","Stopped. Saved suggestions are kept. ")+message(e);
     }finally{
-      drafting=false;batchStop.hidden=true;batchStart.disabled=false;
-      if(panel.isConnected&&panel.open&&!busy)await load(state.offset);
+      drafting=false;batchStop.hidden=true;
+      try{
+        if(panel.isConnected&&panel.open&&!busy)await load(state.offset);
+      }finally{
+        showIssues(0);
+        retrySkipped.hidden=!retryable;
+        batchStart.disabled=false;
+      }
     }
-  });
+  }
   const batch=el("details",{className:"subtitle-drafts",hidden:true},
     el("summary",{},l("Ganze Spur übersetzen","Translate entire track")),
     el("small",{},l("NLLB-200 · Nur nichtkommerziell. Erstellt lokal deutsche Vorschläge für alle Seiten, auch außerhalb des Suchfilters. Bestehende Texte bleiben erhalten. Vor dem Speichern jede Zeile prüfen.",
       "NLLB-200 · Noncommercial only. Drafts German suggestions locally across all pages, including filtered rows. Existing text is preserved. Review each line before saving.")),
-    batchStart,batchStop,batchStatus);
+    batchStart,batchStop,batchStatus,exceptions,issueNav,
+    retrySkipped);
   const panel=el("details",{className:"stack text-editor"},
     el("summary",{},icon("text"),el("span",{},title),el("small",{},ws.source_locale+" → "+ws.target_locale),badge),
     sourcePanel,banner,batch,tools,local,status,list);
@@ -1124,6 +1178,8 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         !!item.reference_issues?.length && el("ul",{className:"agent-warning reference-issues"},
           item.reference_issues.map(code=>el("li",{},modIssueLabel(code,l)))),
         !item.text && !!item.reference.trim() && copy),
+      item.draft_issue&&!draft&&!item.text&&!item.reference&&el("small",{className:"subtitle-issue"},
+        issueLabel(item.draft_issue)+l(" · Übersetzung selbst eintragen"," · Enter translation manually")),
       item.suggestion&&!draft&&!item.text&&el("div",{className:"subtitle-proposal"},
         el("p",{dir:"auto"},item.suggestion),
         button(l("Vorschlag einsetzen","Use suggestion"),()=>insert(item.suggestion))),

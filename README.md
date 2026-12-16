@@ -1,4 +1,4 @@
-# SAID
+![SAID by Nebelklang. Semantics, Audio, Identity and Dialogue.](docs/diagrams/said-identity.svg)
 
 > [!WARNING]
 > **&#9888; Early Access**

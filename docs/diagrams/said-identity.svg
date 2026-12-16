@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="334" viewBox="0 0 1040 334" role="img" aria-labelledby="name meaning">
+  <title id="name">SAID by Nebelklang</title>
+  <desc id="meaning">S stands for Semantics, A for Audio, I for Identity and D for Dialogue. A voice waveform sits inside the D.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="0.6">
+      <stop stop-color="#0C1928"/>
+      <stop offset="1" stop-color="#090F20"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#6253C5" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#6253C5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="voice" x1="0" x2="1" y2=".45">
+      <stop stop-color="#C1A3FF"/>
+      <stop offset=".56" stop-color="#98B9FF"/>
+      <stop offset="1" stop-color="#66E7DA"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1040" height="334" rx="26"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1040" height="334" fill="url(#background)"/>
+    <ellipse cx="809" cy="114" rx="408" ry="260" fill="url(#light)"/>
+  </g>
+  <g fill="#F5F7FF">
+    <path d="M239 52H122a39 39 0 0 0 0 78h75a24 24 0 0 1 0 48H98l-15 15h114a39 39 0 0 0 0-78h-75a24 24 0 0 1 0-48h102Z"/>
+    <path d="M318 193 399 48 480 193h-18l-63-113-63 113Z"/>
+    <path d="M631 52h16v141h-16Z"/>
+  </g>
+  <path d="M374 178h82l8 15H359Z" fill="url(#voice)"/>
+  <path d="M808 193V52h78a70.5 70.5 0 0 1 0 141h-30l15-15h15a55.5 55.5 0 0 0 0-111h-63v126Z" fill="url(#voice)"/>
+  <path d="M837 120v5m10-15v25m10-36v47m10-40v33m10-56v79m10-67v55m10-39v23m10-31v39m10-29v19m10-12v5" fill="none" stroke="url(#voice)" stroke-width="5" stroke-linecap="round"/>
+  <g fill="#E5EBF8" font-family="Segoe UI, Arial, sans-serif" font-size="33" text-anchor="middle" font-weight="500">
+    <text x="159" y="249">Semantics</text>
+    <text x="399" y="249">Audio</text>
+    <text x="639" y="249">Identity</text>
+    <text x="879" y="249">Dialogue</text>
+  </g>
+  <path d="M279 226v25m240-25v25m240-25v25" stroke="#43516D" stroke-width="2"/>
+  <text x="520" y="304" font-family="Segoe UI, Arial, sans-serif" text-anchor="middle" font-size="22" letter-spacing="2" fill="#ABBBD4">by nebelklang</text>
+</svg>

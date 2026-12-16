@@ -603,6 +603,43 @@ def stroke_mask(
     return Image.fromarray(mask * 255), list(chosen.values())
 
 
+def source_style(patch, paper, source, area=None):
+    """Estimate the lettering family from local stroke contrast on light paper."""
+    import cv2 as cv
+    import numpy as np
+    from PIL import ImageColor
+
+    # Calibration is for Japanese lettering. A low contrast Latin sans face
+    # can have the same stroke histogram as a hand-lettered kana caption.
+    if not any("\u3040" <= c <= "\u30ff" or "\u4e00" <= c <= "\u9fff" for c in source):
+        return "auto"
+    if patch.width * patch.height > 1_000_000 or min(ImageColor.getrgb(paper)) < 205:
+        return "auto"
+    try:
+        inside = np.asarray(isolated_marks(patch, paper)) > 127
+    except ValueError:
+        return "auto"
+    if area is not None:
+        inside &= np.asarray(area) > 127
+    ink = inside & (np.asarray(patch.convert("L")) < 165)
+    if not .003 < ink.mean() < .38:
+        return "auto"
+    # Local maxima measure stroke radii without counting the thin edges twice.
+    radii = cv.distanceTransform(ink.astype("uint8"), cv.DIST_L2, 5)
+    peaks = radii[ink & (radii == cv.dilate(radii, np.ones((3, 3), "uint8")))]
+    if peaks.size < 40:
+        return "auto"
+    normal = np.percentile(peaks, 80)
+    if normal < 2:
+        return "auto"
+    fine = np.mean(peaks <= .59 * normal)
+    if fine >= .22:
+        return "serif"
+    if fine <= .06 and np.percentile(peaks, 95) <= 1.35 * normal:
+        return "comic"
+    return "auto"
+
+
 def isolated_marks(patch, color):
     """Keep connected panel borders and bubble geometry that touch the selection."""
     import cv2 as cv
@@ -775,7 +812,88 @@ def repair_masked(source, hidden, replace):
     return result
 
 
-def fit_marks(patch, color, layers, stencil=None):
+def _cover_removed(layers, protected, removed, dx, dy, patch):
+    """Prefer nearby positions that cover more of the actual erased strokes."""
+    import cv2 as cv
+    import numpy as np
+    from PIL import Image, ImageColor
+
+    h,w = protected.shape
+    alpha = layers[0][2]
+    base = (w-alpha.width)//2+dx, (h-alpha.height)//2+dy
+    protected = np.ascontiguousarray(protected != 0, dtype=np.uint8)
+    field = np.ascontiguousarray(removed,dtype=np.uint8)
+    if field.shape != (h,w) or w*h>1_000_000 or field.sum()<16:
+        return layers,dx,dy
+
+    rgb = np.asarray(patch.convert("RGB"))
+    paper = np.median(rgb[removed],axis=0).astype(np.int16)
+    retained = ((np.abs(rgb.astype(np.int16)-paper).max(axis=2)>48) & ~removed)
+    def coverage(stack):
+        # A white border on white paper contributes no visible lettering.
+        visible = np.zeros((stack[0][2].height,stack[0][2].width),np.float32)
+        for _,color,layer in stack:
+            opacity = np.asarray(layer,dtype=np.float32)/255
+            contrast = int(np.abs(np.asarray(ImageColor.getrgb(color))-paper).max())
+            visible += opacity*(contrast-visible)
+        return visible.astype(np.uint8)
+
+    def loss(stack,x,y):
+        width,height = stack[0][2].size
+        part = np.s_[y:y+height,x:x+width]
+        original = rgb[part].astype(np.float32)
+        out = original.copy()
+        for _,color,layer in stack:
+            out += (np.asarray(layer,dtype=np.float32)[:,:,None]/255)*(np.asarray(ImageColor.getrgb(color),np.float32)-out)
+        changed = np.abs(out-original).max(axis=2)>32
+        dark = (original.mean(axis=2)<100) & ~removed[part]
+        return np.array([np.count_nonzero(changed & retained[part]),np.count_nonzero(changed & dark)])
+
+    x,y = base
+    start = coverage(layers)
+    baseline = float((field[y:y+alpha.height,x:x+alpha.width]*start.astype(np.float32)).sum())
+    budget = loss(layers,x,y)
+    best = baseline+max(255.,baseline*.015)
+    result = layers,dx,dy
+    # Keep aspect ratio and registration of the shadow, outline and fill.
+    for percent in (100,104,108,96):
+        width,height = [max(1,round(v*percent/100)) for v in alpha.size]
+        if width>w or height>h:
+            continue
+        stack = layers if percent==100 else [
+            (kind,color,a.resize((width,height),Image.Resampling.LANCZOS))
+            for kind,color,a in layers]
+        ink = coverage(stack)
+        opaque = np.maximum.reduce([np.asarray(a) for _,_,a in stack])>0
+        opaque = opaque.astype(np.uint8)
+        cx,cy = (w-width)//2+dx,(h-height)//2+dy
+        rx,ry = min(48,w//8),min(24,h//8)
+        left,right = max(0,cx-rx),min(w,cx+width+rx)
+        top,bottom = max(0,cy-ry),min(h,cy+height+ry)
+        if right-left<width or bottom-top<height:
+            continue
+        bounds = np.s_[top:bottom,left:right]
+        score = cv.matchTemplate(field[bounds],ink,cv.TM_CCORR)
+        hits = cv.matchTemplate(protected[bounds],opaque,cv.TM_CCORR)
+        yy,xx = np.ogrid[:score.shape[0],:score.shape[1]]
+        penalty = ((xx+left-cx)/max(rx,1))**2 + ((yy+top-cy)/max(ry,1))**2
+        score -= max(baseline,255.)*(.04*penalty+.003*abs(percent-100))
+        score[hits>.5] = -1
+        for _ in range(12):
+            iy,ix = np.unravel_index(score.argmax(),score.shape)
+            px,py = int(ix)+left,int(iy)+top
+            if score[iy,ix]<=best:
+                break
+            if (not np.any(opaque & protected[py:py+height,px:px+width])
+                    and np.all(loss(stack,px,py)<=budget)):
+                best = score[iy,ix]
+                result = stack,px-(w-width)//2,py-(h-height)//2
+                break
+            score[iy,ix] = -1
+    return result
+
+
+def fit_marks(patch, color, layers, stencil=None, removed=None):
     """Shrink the complete ink stack if any glyph would touch retained artwork."""
     import cv2 as cv
     import numpy as np
@@ -790,7 +908,7 @@ def fit_marks(patch, color, layers, stencil=None):
         protected = cv.dilate((delta > 48).astype("uint8"), np.ones((5, 5), np.uint8))
     if stencil is not None:
         protected[np.asarray(stencil) == 0] = 1
-    if not protected.any():
+    if not protected.any() and removed is None:
         return layers, 0, 0
     alpha = layers[0][2]
     for percentage in range(100, 39, -4):
@@ -815,14 +933,10 @@ def fit_marks(patch, color, layers, stencil=None):
                 top + dy : top + dy + size[1], left + dx : left + dx + size[0]
             ]
         if not np.any(mask & area):
-            return (
-                [
-                    (name, c, a.resize(size, Image.Resampling.LANCZOS))
-                    for name, c, a in layers
-                ],
-                dx,
-                dy,
-            )
+            stack = [(name,c,a.resize(size,Image.Resampling.LANCZOS)) for name,c,a in layers]
+            if removed is not None:
+                return _cover_removed(stack,protected,removed,dx,dy,patch)
+            return stack,dx,dy
     raise ValueError(_said_display_copy['game.print_lettering.message_1'])
 
 

@@ -33,6 +33,15 @@ function resetLetters(row){
   delete row.turns;
   delete row.tracking;
 }
+function letteringChange(row,target){
+  const letters=[...target.normalize("NFC")];
+  const word=row.flow==="ltr" && letters.length>=2 && letters.length<=16 &&
+    /^[\p{Script=Latin}0-9!?.,…–'’-]+$/u.test(letters.join(""));
+  const drop=[];
+  if(row.turns && (!word || row.turns.length!==letters.length))drop.push("turns");
+  if(row.tracking && !word)drop.push("tracking");
+  return drop;
+}
 const drafts=new Map();
 let printQueue=Promise.resolve();
 
@@ -137,7 +146,7 @@ export function printStudio(session,request,initial,kind,types) {
   }
   function change(){
     revision++;
-    controls?.querySelectorAll(".back-comparison").forEach(n=>n.replaceChildren());
+    controls?.querySelectorAll(".back-comparison,.print-trial-result").forEach(n=>n.replaceChildren());
     editor.querySelector(".print-search")?.refreshCounts();
     dirty=true;
     drafts.set(doc.id,doc);
@@ -1319,8 +1328,8 @@ export function printStudio(session,request,initial,kind,types) {
     controls.dir=doc.direction==="rtl"?"rtl":"ltr";
     controls.className=doc.direction==="vertical"?"print-vertical":"";
   }
-  async function bitmap(action,layer="composite"){
-    const data=await api(action,{...identity(),page:doc.cursor,layer});
+  async function bitmap(action,layer="composite",trial){
+    const data=await api(action,{...identity(),page:doc.cursor,layer,...(trial?{trial}:{})});
     return {bitmap:await createImageBitmap(data.blob,{imageOrientation:"from-image"}),report:data.report,blob:data.blob};
   }
   function drawComparison(view,source,overlay,percent,x=0,y=0){
@@ -1455,7 +1464,7 @@ export function printStudio(session,request,initial,kind,types) {
   }
   function region(r){
     if(rows().length>=80){message(status,()=>tr(saidGermanCopy["print-studio.up_to_80_regions_per_page_"],"Up to 80 regions per page."));return;}
-    rows().push({source:"",target:"",flow:doc.direction,ink:"#161616",paper:"#ffffff",...r});
+    rows().push({source:"",target:"",...(doc.direction==="rtl"?{font:"source"}:{}),flow:doc.direction,ink:"#161616",paper:"#ffffff",...r});
     selected=rows().length-1;change();fields();
   }
   function strokeEditor(row,background){
@@ -1741,18 +1750,95 @@ export function printStudio(session,request,initial,kind,types) {
       })),edit);
     paint();
     if(!row)return;
+    function reviseWord(){
+      const trial=el("textarea",{rows:2,maxLength:256,value:row.target,dir:row.flow==="rtl"?"rtl":"auto"});
+      const result=el("div",{className:"stack print-trial-result","aria-live":"polite"});
+      const eligible=!row.inset&&!row.trace&&!row.lighting&&!row.ink_end&&row.w*row.h<=1000000&&
+        ["marks","strokes","restore","color_marks","plate"].includes(row.background);
+      const cover=el("input",{type:"checkbox",checked:!!row.cover_ink});
+      const repeat=el("div",{className:"print-bar"});
+      let touched=false;
+      cover.onchange=()=>{touched=true;result.replaceChildren();};
+      function suggestRepeat(){
+        repeat.replaceChildren();
+        const words=row.target.trim().split(/\s+/u),next=trial.value.trim();
+        if(words.length<2||words.length>16||!words.every(w=>w===words[0])||!next||/\s/u.test(next))return;
+        const phrase=Array(words.length).fill(next).join(" ");
+        if(phrase.length>256)return;
+        repeat.append(button(()=>next+" × "+words.length+tr(" wie bisher"," as before"),()=>{
+          trial.value=phrase;trial.oninput();trial.focus();
+        }));
+      }
+      const panel=el("details",{className:"print-revise"},
+        el("summary",{},copy("Übersetzung ausprobieren","Try another translation")),
+        field(copy("Neuer Text für diesen Bereich","New text for this region"),trial));
+      let edited=false;
+      const reset=()=>{edited=false;touched=false;trial.value=row.target;cover.checked=!!row.cover_ink;repeat.replaceChildren();result.replaceChildren();};
+      panel.ontoggle=()=>{if(panel.open&&!edited)reset();};
+      trial.oninput=()=>{
+        edited=true;result.replaceChildren();
+        if(!touched)cover.checked=row.cover_ink??(trial.value!==row.target);
+        suggestRepeat();
+      };
+      const cancel=button(copy("Verwerfen","Discard"),()=>{reset();panel.open=false;panel.querySelector("summary").focus();});
+      const test=button(copy("Änderung prüfen","Preview change"),()=>run(async()=>{
+        result.replaceChildren();
+        const target=trial.value;
+        if(!target.trim())throw Error(tr("Gib zuerst einen Text ein.","Enter some text first."));
+        if(row.inset && (!/^[A-Z]{3,10}!?$/.test(target) || target.endsWith("!")!==row.source.endsWith("!"))){
+          result.append(el("small",{},copy("Nutze 3 bis 10 Großbuchstaben und behalte das Satzzeichen bei. Für andere Texte bearbeite das ganze Wort.","Use 3 to 10 capitals and keep the punctuation. Choose Edit full word for other text.")));
+          return;
+        }
+        await save();
+        const index=selected,page=doc.cursor,version=doc.version,stamp=revision;
+        const valid=()=>panel.isConnected && doc.cursor===page && selected===index &&
+          rows()[index]===row && doc.version===version && revision===stamp && trial.value===target;
+        const drop=letteringChange(row,target);
+        const options=eligible?{cover_ink:cover.checked}:{};
+        const {bitmap:art}=await bitmap("preview","composite",{index,target,drop,...options});
+        const canvas=el("canvas",{width:row.w,height:row.h,className:"print-comparison print-detail",
+          "aria-label":tr("Vorschau der Änderung","Change preview")});
+        try{
+          if(!valid())return;
+          canvas.getContext("2d").drawImage(art,row.x,row.y,row.w,row.h,0,0,row.w,row.h);
+        }finally{art.close();}
+        const accept=button(copy("Übernehmen und Seite neu rendern","Apply and render page"),()=>run(async()=>{
+          if(!valid())throw Error(tr("Der Entwurf hat sich geändert. Prüfe den Text erneut.","Draft changed. Preview the text again."));
+          const edits=structuredClone(doc.edits),draft=edits[page][index];
+          draft.target=target;
+          if(eligible){
+            if(options.cover_ink)draft.cover_ink=true;else delete draft.cover_ink;
+          }
+          for(const k of drop)delete draft[k];
+          await applyReviewed(edits);
+          await preview();
+          const control=proof.querySelector("select");
+          if(control)requestAnimationFrame(()=>{if(control.isConnected&&!proof.hidden)control.focus({preventScroll:true});});
+        }));
+        result.replaceChildren(canvas);
+        if(drop.length)result.append(el("small",{role:"status"},tr("Entfällt beim Übernehmen: ","Removed on apply: ")+
+          drop.map(k=>k==="turns"?tr("Einzelwinkel","letter angles"):tr("Zeichenabstand","spacing")).join(", ")));
+        result.append(accept);
+      }));
+      panel.append(repeat);
+      if(eligible)panel.append(el("label",{className:"print-ink-align"},cover,copy("An Originalstrichen ausrichten","Align with original strokes")));
+      panel.append(bar(test,cancel),result);
+      panel.sync=()=>{result.replaceChildren();if(!edited)reset();};
+      return panel;
+    }
+    const revisionPanel=reviseWord();
     if(row.trace){
       edit.append(el("p",{},()=>tr(saidGermanCopy["print-studio.contours_from_original"],"Contours from original")+" · "+row.source+" → "+row.target),
-        el("p",{},copy(saidGermanCopy["print-studio.missing_letters_were_typeset_release_the_traced_shap"],
-          "Missing letters were typeset. Release the traced shapes to edit the font or text.")),
-        bar(button(copy(saidGermanCopy["print-studio.release_contours"],"Release contours"),()=>{delete row.trace;change();fields();}),
+        el("p",{},copy("Teste den Text mit Originalkonturen. Löse sie, um die Schrift frei zu ändern.",
+          "Try a new translation with the original contours. Release them to change the font freely.")),
+        revisionPanel,bar(button(copy(saidGermanCopy["print-studio.release_contours"],"Release contours"),()=>{delete row.trace;change();fields();}),
           button(copy(saidGermanCopy["print-studio.remove_region"],"Remove region"),()=>{list.splice(selected,1);selected=0;change();fields();})));
       return;
     }
     if(row.inset){
       edit.append(el("p",{},()=> (row.background==="plate"?tr(saidGermanCopy["print-studio.letters_on_a_background_plate"],"Letters on a background plate"):tr(saidGermanCopy["print-studio.letters_on_restored_paper"],"Letters on restored paper"))+" · "+row.source+" → "+row.target),
         el("p",{},()=>tr(saidGermanCopy["print-studio.unchanged_letters_stay_intact_edit_the_whole_word_to"],"Unchanged letters stay intact. Edit the whole word to change text or masks. ")+(row.background==="plate"?tr(saidGermanCopy["print-studio.the_textless_plate_is_preserved_"],"The textless plate is preserved."):tr(saidGermanCopy["print-studio.check_the_reconstructed_background_for_missing_lines"],"Check the reconstructed background for missing lines and details."))),
-        bar(button(copy(saidGermanCopy["print-studio.edit_full_word"],"Edit full word"),()=>{delete row.inset;row.outline="#000000";row.stroke=4;change();fields();}),
+        revisionPanel,bar(button(copy(saidGermanCopy["print-studio.edit_full_word"],"Edit full word"),()=>{delete row.inset;row.outline="#000000";row.stroke=4;change();fields();}),
           button(copy(saidGermanCopy["print-studio.remove_region"],"Remove region"),()=>{list.splice(selected,1);selected=0;change();fields();})));
       return;
     }
@@ -1773,10 +1859,19 @@ export function printStudio(session,request,initial,kind,types) {
       },tr);
     }));
     adjust.classList.add("adjust-region");
+    let before=null;
     const input=(key,label,type="text")=>{
       if(type==="text"){
         const node=el("textarea",{rows:3,maxLength:256,value:row[key],dir:row.flow==="rtl"?"rtl":"auto"});
-        node.oninput=()=>{row[key]=node.value;if(key==="target"){resetLetters(row);if(anglePanel.open)turnInputs();}if(key==="source"){
+        node.oninput=()=>{row[key]=node.value;if(key==="target"){
+          if(!before)before={turns:row.turns,tracking:row.tracking};
+          const drop=letteringChange({...row,...before},node.value);
+          for(const k of ["turns","tracking"]){
+            if(drop.includes(k)||before[k]===undefined)delete row[k];else row[k]=before[k];
+          }
+          revisionPanel.sync();syncCustom();
+          if(anglePanel.open)turnInputs();
+        }if(key==="source"){
           delete row.confidence;delete row.recognizer;
           edit.querySelectorAll(".source-terms,.source-choices").forEach(n=>n.replaceChildren());
         }change();};
@@ -1788,12 +1883,12 @@ export function printStudio(session,request,initial,kind,types) {
     };
     const mode=flows();
     mode.value=row.flow;
-    mode.onchange=()=>{resetLetters(row);row.flow=mode.value;if(anglePanel.open)turnInputs();change();edit.querySelectorAll("textarea").forEach(n=>n.dir=row.flow==="rtl"?"rtl":"auto");};
+    mode.onchange=()=>{before=null;resetLetters(row);row.flow=mode.value;if(anglePanel.open)turnInputs();change();edit.querySelectorAll("textarea").forEach(n=>n.dir=row.flow==="rtl"?"rtl":"auto");};
     const shape=el("select",{},option("rect",copy(saidGermanCopy["print-studio.rectangle"],"Rectangle")),option("ellipse",copy("Ellipse","Ellipse")));
     if(row.polygon)shape.append(option("polygon",copy(saidGermanCopy["print-studio.freehand_mask"],"Freehand mask")));
     shape.value=row.shape||"rect";
     shape.onchange=()=>{repairNote.textContent="";strokes.clear();row.shape=shape.value; change();paint();};
-    const font=el("select",{},option("auto",copy(saidGermanCopy["print-studio.automatic"],"Automatic")),option("sans","Arial"),option("narrow","Arial Narrow"),option("serif",copy(saidGermanCopy["print-studio.times_bold"],"Times Bold")),option("book",copy(saidGermanCopy["print-studio.georgia_bold"],"Georgia Bold")),option("bold",copy(saidGermanCopy["print-studio.arial_bold"],"Arial Bold")),
+    const font=el("select",{},option("source",copy("Schriftstil annähern (Japanisch)","Match source style (Japanese)")),option("auto",copy(saidGermanCopy["print-studio.automatic"],"Automatic")),option("sans","Arial"),option("narrow","Arial Narrow"),option("serif",copy(saidGermanCopy["print-studio.times_bold"],"Times Bold")),option("book",copy(saidGermanCopy["print-studio.georgia_bold"],"Georgia Bold")),option("bold",copy(saidGermanCopy["print-studio.arial_bold"],"Arial Bold")),
       option("comic","Comic Sans"),option("comic-bold",copy(saidGermanCopy["print-studio.comic_bold"],"Comic Bold")),option("comic-italic",copy(saidGermanCopy["print-studio.comic_italic"],"Comic Italic")),option("shout","Impact"),option("hand","Segoe Print"),option("italic",copy(saidGermanCopy["print-studio.arial_italic"],"Arial Italic")),option("japanese","MS Gothic"),option("korean","Malgun Gothic"),option("chinese","JhengHei"));
     font.value=row.font||"auto";
     font.onchange=()=>{row.font=font.value;change();};
@@ -1968,8 +2063,8 @@ export function printStudio(session,request,initial,kind,types) {
       }
       const space=el("input",{type:"number",min:0,max:40,value:row.tracking??0});
       const inputs=letters.map((c,i)=>el("input",{type:"number",min:-24,max:24,value:row.turns?.[i]??0}));
-      letterControls.replaceChildren(el("p",{},tr(saidGermanCopy["print-studio.set_angles_from_24_to_24_per_character_compare_befor"],"Set angles from −24° to 24° per character. Compare before applying. Changing the translation or text direction resets angles.")),
-        el("p",{},copy(saidGermanCopy["print-studio.extra_spacing_separates_thick_outlines_and_can_shrin"],"Extra spacing separates thick outlines and can shrink the letters. Changing the text or direction resets spacing.")),
+      letterControls.replaceChildren(el("p",{},tr("Einzelwinkel von −24° bis 24° bleiben bei gleicher Buchstabenzahl und Schreibrichtung erhalten.","Angles from −24° to 24° stay in place for words of the same length and direction.")),
+        el("p",{},copy("Mehr Abstand trennt dicke Konturen und kann die Buchstaben verkleinern.","Extra spacing separates thick outlines and can shrink the letters.")),
         bar(field(copy(saidGermanCopy["print-studio.extra_spacing_as_a_percentage_of_font_size"],"Extra spacing as a percentage of font size"),space),button(copy(saidGermanCopy["print-studio.compare_spacing"],"Compare spacing"),()=>{
           if(!space.value||!space.checkValidity()){message(status,copy(saidGermanCopy["print-studio.enter_a_whole_number_from_0_to_40_"],"Enter a whole number from 0 to 40."));return;}
           compare("tracking",Number(space.value));
@@ -1983,7 +2078,7 @@ export function printStudio(session,request,initial,kind,types) {
         }),button(tr(saidGermanCopy["print-studio.reset_angles"],"Reset angles"),()=>{delete row.turns;change();fields();})));
     }
     anglePanel.ontoggle=()=>{if(anglePanel.open)turnInputs();};
-    let customRevision=0;
+    let customRevision=0,syncCustom=()=>{};
     function ownSound(){
       const input=()=>el("textarea",{rows:2,maxLength:48});
       const word=input(),tail=input();
@@ -2012,6 +2107,7 @@ export function printStudio(session,request,initial,kind,types) {
           }
           compare("effects",undefined,other,undefined,undefined,true,custom);
         }));
+      syncCustom=()=>{if(!edited)word.value=row.target;reset();};
       panel.ontoggle=()=>{if(panel.open&&!edited)word.value=row.target;};
       return panel;
     }
@@ -2589,6 +2685,7 @@ export function printStudio(session,request,initial,kind,types) {
     edit.append(bar(adjust,...["x","y","w","h"].map((k,i)=>input(k,["X","Y",copy(saidGermanCopy["print-studio.width"],"Width"),copy(saidGermanCopy["print-studio.height"],"Height")][i],"number"))),
       el("div",{className:"print-edit-error",role:"alert"}),
       bar(input("source",copy(saidGermanCopy["print-studio.source_text"],"Source text")),input("target",copy(saidGermanCopy["print-studio.target_text"],"Target text")),field(copy(saidGermanCopy["print-studio.text_direction"],"Text direction"),mode)),
+      revisionPanel,button(copy("Seite neu rendern","Render page again"),()=>run(preview)),
       bar(analyze,pipette,button(copy(saidGermanCopy["print-studio.compare_fonts"],"Compare fonts"),()=>compare("faces")),button(copy(saidGermanCopy["print-studio.compare_line_breaks"],"Compare line breaks"),()=>compare("lines")),readLine,readVertical),...(donors.length?[transferPanel]:[]),translation(selected,()=>edit.querySelectorAll("textarea")[1],(second,language,match)=>compare("effects",undefined,second,null,language,match),()=>suggestions.replaceChildren()),letterPanel(),ownSound(),suggestions,effects,strokes.panel,repairNote,bar(repairLines,field(copy(saidGermanCopy["print-studio.background_2"],"Background"),background),field(copy(saidGermanCopy["print-studio.mask"],"Mask"),shape),field(copy(saidGermanCopy["print-studio.font"],"Font"),font),input("paper",copy(saidGermanCopy["print-studio.fill"],"Fill"),"color"),input("ink",copy(saidGermanCopy["print-studio.ink"],"Ink"),"color"),
         button(copy(saidGermanCopy["print-studio.remove_region"],"Remove region"),()=>{list.splice(selected,1);selected=0;change();fields();})),pattern);
     if(readingProof)compare(readingProof.mode,undefined,undefined,undefined,readingProof.mode==="inset"?"en":"ja",false,readingProof.word);

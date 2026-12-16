@@ -101,10 +101,16 @@ after approval, run setup checks, drain work and reopen the interface.
 Keep your original installation. After an update from a launcher with
 rollback support, use **Help > Start previous version** to go back one
 release. This changes the application only. Saved projects stay in place.
+An older release may reject a project saved with newer options, such as
+source lettering or ink coverage. Reopen it with the newer release. To work
+in the older release, restore a compatible snapshot as a separate copy.
 Use `Start-SAID.cmd --original` for an emergency start of the first version.
 
 Before switching, SAID snapshots accessible browser projects with a
-start record. Identical blocks are reused. Keep separate backups of
+start record. Identical blocks are reused. If new backup data exceeds
+128 MiB across libraries, the interface asks before copying it. The estimate
+includes compressed blocks and block lists. Filesystem overhead, manifests
+and the application download are separate. Manual snapshots have no such prompt. Keep separate backups of
 linked media, offline libraries and files outside these projects.
 If a library moves, select its new folder in project storage and restart.
 Keep the hidden library marker, index and history. A matching original

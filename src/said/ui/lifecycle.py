@@ -57,6 +57,8 @@ class Lifecycle:
         self.update_lock = threading.Lock()
         self.offer = None
         self.media = None
+        self.backup_offer = None
+        self.prepared = None
 
     def enter(self):
         with self.lock:
@@ -84,7 +86,7 @@ class Lifecycle:
         while self.setup.benchmarks.running:
             time.sleep(.2)
 
-    def switch(self, target):
+    def switch(self, target, budget=None):
         # The current lifecycle POST owns one pending slot. Keep it open until
         # the checkpoint succeeds so a full disk leaves the current UI usable.
         with self.lock:
@@ -95,7 +97,7 @@ class Lifecycle:
         try:
             projects = getattr(self.server,"browser_projects",None)
             if projects:
-                projects.locations.checkpoint()
+                projects.locations.checkpoint(budget)
         except BaseException:
             with self.lock:
                 self.closing = False
@@ -124,7 +126,11 @@ class Lifecycle:
         from . import updates
         if handler.server.device or handler.client_address[0] not in ("127.0.0.1", "::1"):
             return handler.json({"error":"local_only"}, 403)
-        if set(data) != {"action"}:
+        from .project_snapshots import AUTO_BYTES, BackupBudget
+        limit = data.get("backup_bytes", AUTO_BYTES)
+        if (type(limit) is not int or limit < 0 or limit > 2**53-1 or
+                set(data) != {"action"} and (set(data)!={"action","backup_bytes"}
+                or data.get("action") not in ("install","rollback"))):
             return handler.json({"error":"invalid_action"}, 400)
         action = data["action"]
         if self.media and action in ("dependencies","media","lava","moss"):
@@ -144,13 +150,39 @@ class Lifecycle:
                 self.offer = None
                 self.offer = updates.check()
                 return handler.json({"version":self.offer, "installable":bool(self.offer and updates.enabled())})
-            if action == "install" and self.offer and updates.enabled():
-                self.switch(updates.prepare(self.offer))
-                return handler.json({"closing":True})
-            if action == "rollback" and updates.can_rollback():
-                self.switch("rollback")
+            if ((action == "install" and self.offer and updates.enabled())
+                    or (action == "rollback" and updates.can_rollback())):
+                projects = getattr(self.server,"browser_projects",None)
+                offered,self.backup_offer = self.backup_offer,None
+                if "backup_bytes" in data and offered and offered[:3]==(action,self.offer,limit):
+                    plan = offered[3]
+                else:
+                    plan = projects.locations.backup_plan() if projects else BackupBudget()
+                    if plan.total > AUTO_BYTES:
+                        self.backup_offer = (action,self.offer,plan.total,plan)
+                        return handler.json({"closing":False,"backup_bytes":plan.total})
+                    limit = AUTO_BYTES
+                target = "rollback"
+                if action=="install":
+                    if self.prepared and self.prepared[0]==self.offer:
+                        _,target,pin = self.prepared
+                        try:
+                            updates.check_prepared(target,pin)
+                        except (OSError,ValueError):
+                            self.prepared = None
+                            raise
+                    else:
+                        target = updates.prepare(self.offer)
+                        self.prepared = (self.offer,target,updates.prepared_pin(target))
+                plan.check_space()
+                self.switch(target,BackupBudget(limit))
                 return handler.json({"closing":True})
             return handler.json({"error":"unavailable"}, 409)
+        except OSError as exc:
+            import errno
+            if exc.errno==errno.ENOSPC or getattr(exc,"winerror",None)==112:
+                return handler.json({"error":"backup_space"}, 507)
+            return handler.json({"error":"update_failed"}, 503)
         except Exception:
             return handler.json({"error":"update_failed"}, 503)
         finally:

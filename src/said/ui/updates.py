@@ -135,6 +135,17 @@ def unpack(blob, dest, version, previous=None):
             raise ValueError("version mismatch")
 
 
+def prepared_pin(name):
+    root = Path(os.environ["SAID_SETUP_HOME"])/name
+    return hashlib.sha256((root/"MANIFEST.sha256").read_bytes()).hexdigest()
+
+
+def check_prepared(name,pin):
+    if prepared_pin(name)!=pin:
+        raise ValueError("Changed update candidate")
+    verify(Path(os.environ["SAID_SETUP_HOME"])/name)
+
+
 def publish(name):
     base = Path(os.environ["SAID_SETUP_HOME"])
     signal = base / os.environ["SAID_SETUP_SIGNAL"]

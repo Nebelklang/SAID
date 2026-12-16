@@ -115,6 +115,24 @@ def line_effects(row, reading):
     return {"words": words, "inset": inset}
 
 
+def _replacement_span(source,target):
+    """Keep both ends and the punctuation anchored when a middle changes length."""
+    if (len(source)==len(target) or source.endswith("!")!=target.endswith("!")
+            or not all(re.fullmatch("[A-Z]{3,10}!?",s) for s in (source,target))):
+        return None
+    a,b = source.rstrip("!"),target.rstrip("!")
+    start = 0
+    while start < min(len(a),len(b))-1 and a[start]==b[start]:
+        start += 1
+    end = 0
+    while end < min(len(a),len(b))-start-1 and a[-1-end]==b[-1-end]:
+        end += 1
+    left,right = len(a)-start-end,len(b)-start-end
+    if not start or not end or max(left,right)>4 or max(left,right)>2*min(left,right):
+        return None
+    return start,len(a)-end,b[start:len(b)-end]
+
+
 def outlined_layers(crop, row):
     """Repair only changed slots and reuse matching faces from this same line."""
     import cv2 as cv
@@ -128,13 +146,14 @@ def outlined_layers(crop, row):
         and row.get("shape", "rect") == "rect"
     )
     changes = _inset_changes(source, target)
+    span = _replacement_span(source,target)
     studio.check(
-        changes and crop.width * crop.height <= 250000 and max(crop.size) <= 1600
+        (changes or span) and crop.width * crop.height <= 250000 and max(crop.size) <= 1600
     )
     studio.check(crop.getextrema()[3] == (255, 255))
     gray, parts, u, v = _outlined_cells(np.asarray(crop.convert("RGB")), source)
     rx, ry = _outline_radii(parts, gray <= 132)
-    changed = {i for i, _, _ in changes}
+    changed = set(range(span[0],span[1])) if span else {i for i, _, _ in changes}
     untouched = np.any([m for i, m in enumerate(parts) if i not in changed], axis=0)
     removed = np.any([parts[i] for i in changed], axis=0)
 
@@ -153,14 +172,27 @@ def outlined_layers(crop, row):
     )
     cv.drawContours(silhouettes, contours, -1, 1, cv.FILLED)
     # Keep the original footprint when reopening earlier plate projects.
-    margin = (4, 5) if row.get("inset") is True else (6, 8)
+    margin = (4, 5) if row.get("inset") is True and not span else (6, 8)
+    if span:
+        # Split touching outlines by distance to their respective glyphs.
+        # Keep ties and a one-pixel safety band on the retained side.
+        margin = (7, 7)
+        def distance(face):
+            return cv.distanceTransform((~face).astype(np.uint8), cv.DIST_L2, 5)
+
+        retained = distance(untouched)
+        minimum = max(2, round(.6 * min(rx, ry)))
+        keep = (retained <= minimum) | (
+            (dilate(untouched, rx + 3, ry + 3) > 0)
+            & (distance(removed) + 1 >= retained)
+        )
     erase = (dilate(silhouettes, rx + margin[0], ry + margin[1]) > 0) & ~keep
     repair = None
     if row["background"] == "restore":
         from .print_lettering import repair_masked
 
         rgb = np.asarray(crop.convert("RGB"))
-        hidden = (dilate(untouched | removed, rx + 6, ry + 8) > 0) | (gray < 210)
+        hidden = (dilate(untouched | removed, rx + margin[0], ry + margin[1]) > 0) | (gray < 210)
         visible = rgb[~hidden]
         studio.check(len(visible) >= gray.size * 0.4)
         low, high = np.percentile(visible, [5, 95], axis=0)
@@ -171,12 +203,13 @@ def outlined_layers(crop, row):
         studio.check(not np.any(erase[[0, -1]]) and not np.any(erase[:, [0, -1]]))
         repair = repair_masked(rgb, hidden, erase)
     ink = np.zeros_like(gray)
-    for i, _, letter in changes:
-        cell = parts[i]
+    slots = [(span[0],None,span[2])] if span else changes
+    for i, _, letter in slots:
+        cell = removed if span else parts[i]
         left, right = float(u[cell].min()), float(u[cell].max())
         top, bottom = float(v[cell].min()), float(v[cell].max())
         studio.check(min(right - left, bottom - top) > 10)
-        if letter in source:
+        if not span and letter in source:
             donor = parts[
                 min(
                     (j for j, c in enumerate(source) if c == letter),

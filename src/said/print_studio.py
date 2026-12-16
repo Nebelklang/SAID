@@ -422,6 +422,7 @@ def validate(doc):
                     "background",
                     "strokes",
                     "overprint",
+                    "cover_ink",
                     "repair_lines",
                     "turns",
                     "ink_end",
@@ -448,7 +449,7 @@ def validate(doc):
                     and 0 <= row["confidence"] <= 1
                 )
             check(
-                row.get("font", "auto") in ("auto", *FONTS)
+                row.get("font", "auto") in ("auto", "source", *FONTS)
                 and row.get("shape", "rect") in ("rect", "ellipse", "polygon")
             )
             for field in ("source", "target"):
@@ -548,6 +549,7 @@ def validate(doc):
 
                 validate_repair_lines(row)
             check(type(row.get("overprint", False)) is bool)
+            check(type(row.get("cover_ink", False)) is bool)
             check(type(row.get("lighting", False)) is bool)
             check(type(row.get("hollow", False)) is bool)
             if "strokes" in row or row.get("background") == "strokes":
@@ -616,7 +618,7 @@ def _face(row):
 
     font = row.get("font", "auto")
     text = row["target"]
-    if font == "auto":
+    if font in ("auto", "source"):
         font = "sans"
         if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", text):
             font = "japanese"
@@ -819,6 +821,7 @@ def render(
         mask_area = _claim(occupied, row)
         allowed = permitted[y : y + h, x : x + w]
         method = row.get("background", "solid")
+        sample = image.crop(box) if row.get("font") == "source" and w*h <= 1_000_000 else None
         inset = inset_repair = None
         if row.get("inset"):
             from said.game.print_changes import outlined_layers
@@ -834,6 +837,9 @@ def render(
             from said.game.print_lettering import ink_lighting
 
             lighting = ink_lighting(image.crop(box), row, mask_area)
+        aim = (row.get("cover_ink") and method in ("marks","strokes","restore","color_marks","plate")
+               and layer!="repair" and not row.get("lighting") and not row.get("ink_end") and inset is None and w*h<=1_000_000)
+        before = np.asarray(image.crop(box).convert("RGB")) if aim else None
         if method != "overlay":
             if inset_repair is not None:
                 patch = inset_repair
@@ -894,9 +900,22 @@ def render(
         if inset is not None:
             painted = inset
         else:
+            face_row = row
+            if sample is not None and all(
+                ord(c) < 0x250 or not c.isalpha() for c in target
+            ):
+                from said.game.print_lettering import source_style
+                family = source_style(sample, row["paper"], row.get("source",""), mask_area)
+                face_row = {**row, "font": family}
+            try:
+                path = _face(face_row)
+            except (OSError, MissingGlyph):
+                if face_row is row:
+                    raise
+                path = _face(row)
             alpha = lines_mask(
                 target,
-                _face(row),
+                path,
                 vertical=row["flow"] == "vertical",
                 turns=row.get("turns"),
                 tracking=row.get("tracking", 0),
@@ -908,14 +927,16 @@ def render(
         protect = method == "marks" or (
             method == "strokes" and not row.get("overprint")
         )
-        if inset is None and (protect or mask_area is not None):
+        if inset is None and (protect or mask_area is not None or aim):
             from said.game.print_lettering import fit_marks
 
+            repaired = image.crop(box)
+            removed = None
+            if aim:
+                delta = np.abs(before.astype(np.int16)-np.asarray(repaired.convert("RGB")))
+                removed = delta.max(axis=2)>32
             painted, dx, dy = fit_marks(
-                image.crop(box),
-                row["paper"] if protect else None,
-                painted,
-                mask_area,
+                repaired, row["paper"] if protect else None, painted, mask_area, removed,
             )
         for kind, color, coverage in painted:
             left = x + (w - coverage.width) // 2 + dx

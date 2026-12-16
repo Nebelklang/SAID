@@ -141,6 +141,13 @@ def specialize(raw, result, reader, medium, direction):
             uniform = np.mean(np.max(np.abs(border-paper),axis=1)<17)>.80
             if medium=="picturebook":
                 row["font"]="auto"
+            elif uniform and paper.min() > 205 and w*h <= 1_000_000:
+                from .print_lettering import source_style
+
+                # Save the resolved face so layout, proofs and exports agree.
+                family = source_style(page.crop((x,y,x+w,y+h)), "#ffffff", row["source"])
+                if family != "auto":
+                    row["font"] = family
             if uniform:
                 row["paper"]="#%02x%02x%02x"%tuple(map(int,paper))
                 row["ink"]="#ffffff" if paper.mean()<118 else "#111111"

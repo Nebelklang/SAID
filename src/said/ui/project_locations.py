@@ -104,9 +104,7 @@ class Locations:
             raise ValueError("Invalid identity")
         return row["id"] if row["start"]==key else workspace.id
 
-    def checkpoint(self):
-        """One resumable, content-addressed checkpoint per available project."""
-        from .project_snapshots import snapshot
+    def _available_projects(self):
         for key in self.roots:
             if key in self.offline:
                 continue
@@ -115,7 +113,24 @@ class Locations:
                 continue
             for folder in root.iterdir():
                 if folder.is_dir() and self.identity(folder):
-                    snapshot(folder)
+                    yield folder
+
+    def backup_plan(self):
+        from .project_snapshots import BackupBudget
+        plan = BackupBudget()
+        for folder in self._available_projects():
+            plan.estimate(folder)
+        plan.check_space()
+        plan.seen.clear()
+        return plan
+
+    def backup_bytes(self):
+        return self.backup_plan().total
+
+    def checkpoint(self, budget=None):
+        from .project_snapshots import snapshot
+        for folder in self._available_projects():
+            snapshot(folder,budget)
 
     def register(self, folder, group):
         # Adopt old job-N and locale-v1 trees without changing any source paths.

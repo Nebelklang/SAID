@@ -12,8 +12,64 @@ from .workspaces import plain, local_path, document
 SCHEMA = "said.project.snapshot.v1"
 
 
-def _files(folder):
-    result = {}
+AUTO_BYTES = 128 * 1024**2
+
+
+class BackupBudget:
+    """Count new object and index payloads across all mounted libraries."""
+    def __init__(self, limit=None):
+        self.limit = limit
+        self.total = 0
+        self.seen = set()
+        self.volumes = {}
+
+    def check_space(self):
+        for root, size in self.volumes.values():
+            if size > shutil.disk_usage(root).free:
+                import errno
+                raise OSError(errno.ENOSPC,"Backup storage full")
+
+    def charge(self, path, size):
+        if path in self.seen or path.exists():
+            return
+        self.seen.add(path)
+        self.total += size
+        if self.limit is not None and self.total > self.limit:
+            raise ValueError("Backup size changed")
+
+    def estimate(self, folder):
+        before = self.total
+        vault = local_path(folder.parent, ".said-history")
+        for path in _paths(folder):
+            size = path.stat().st_size
+            if size < BLOCK:
+                digest = hash_file(path)
+                self.charge(local_path(vault,"objects/"+digest[:2]+"/"+digest),size)
+                continue
+            check = hashlib.sha256()
+            pending = {}
+            with path.open("rb") as stream:
+                for raw in iter(lambda: stream.read(BLOCK), b""):
+                    check.update(raw)
+                    key = hashlib.sha256(raw).hexdigest()
+                    block = local_path(vault,"blocks/"+key[:2]+"/"+key)
+                    if block not in self.seen and block not in pending and not block.exists():
+                        pending[block] = len(_pack(raw))
+            digest = check.hexdigest()
+            if local_path(vault,"objects/"+digest[:2]+"/"+digest).exists():
+                continue
+            index = local_path(vault,"maps/"+digest[:2]+"/"+digest)
+            if index.exists() and pending:
+                raise ValueError("Missing backup blocks")
+            for block, length in pending.items():
+                self.charge(block,length)
+            self.charge(index,32*((size+BLOCK-1)//BLOCK))
+        device = folder.stat().st_dev
+        _,used = self.volumes.get(device,(folder,0))
+        self.volumes[device] = folder,used+self.total-before
+
+
+def _paths(folder):
     def fail(error):
         raise error
     for parent, directories, names in os.walk(plain(folder), onerror=fail):
@@ -25,7 +81,11 @@ def _files(folder):
             path = plain(Path(parent) / name)
             if not path.is_file() or name.endswith(".part"):
                 raise ValueError("Project busy")
-            result[path.relative_to(folder).as_posix()] = hash_file(path)
+            yield path
+
+
+def _files(folder):
+    result = {p.relative_to(folder).as_posix():hash_file(p) for p in _paths(folder)}
     if "start.json" not in result:
         raise ValueError("Missing start")
     return result
@@ -87,9 +147,11 @@ def _block(vault, key):
     return raw
 
 
-def _save_file(vault, source, digest):
+def _save_file(vault, source, digest, budget=None):
     target = local_path(vault, "objects/"+digest[:2]+"/"+digest)
     if target.exists() or source.stat().st_size < BLOCK:
+        if budget:
+            budget.charge(target,source.stat().st_size)
         _copy(source, target, digest)
         return digest
     index = local_path(vault, "maps/"+digest[:2]+"/"+digest)
@@ -105,7 +167,10 @@ def _save_file(vault, source, digest):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     def put(part):
                         with part.open("xb") as dst:
-                            dst.write(_pack(raw))
+                            packed = _pack(raw)
+                            if budget:
+                                budget.charge(path,len(packed))
+                            dst.write(packed)
                             dst.flush()
                             os.fsync(dst.fileno())
                     try:
@@ -118,6 +183,8 @@ def _save_file(vault, source, digest):
             out.flush()
             os.fsync(out.fileno())
     if not index.exists():
+        if budget:
+            budget.charge(index,32*((source.stat().st_size+BLOCK-1)//BLOCK))
         try:
             atomic_new(index, write)
         except FileExistsError:
@@ -154,10 +221,10 @@ def _owner(folder):
     return Locations.identity(folder) or folder.name
 
 
-def snapshot(folder):
+def snapshot(folder, budget=None):
     vault = local_path(folder.parent, ".said-history")
     entries = _files(folder)
-    stored = {name:_save_file(vault,local_path(folder,name),digest) for name,digest in entries.items()}
+    stored = {name:_save_file(vault,local_path(folder,name),digest,budget) for name,digest in entries.items()}
     if entries != _files(folder):
         raise ValueError("Changed project")
     schema = CHUNK_SCHEMA if any(isinstance(v,dict) for v in stored.values()) else SCHEMA

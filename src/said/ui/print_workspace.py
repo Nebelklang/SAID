@@ -999,6 +999,28 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
             studio.check(type(i) is int and 0 <= i < len(doc["pages"]))
             raw, plate = studio.page_assets(doc, fetch, i)
             if op == "preview":
+                # Render a single draft against the requested saved revision.
+                # This branch never writes a new version or changes other regions.
+                if "trial" in data:
+                    trial = data["trial"]
+                    rows = doc["edits"].get(str(i), [])
+                    studio.check(isinstance(trial,dict) and set(trial) in ({"index","target","drop"},{"index","target","drop","cover_ink"}))
+                    index = trial["index"]
+                    studio.check(type(index) is int and 0 <= index < len(rows))
+                    studio.check(isinstance(trial["target"],str) and trial["target"].strip())
+                    studio.check(isinstance(trial["drop"],list) and all(
+                        field in ("turns","tracking") for field in trial["drop"]))
+                    row = dict(rows[index],target=trial["target"])
+                    if "cover_ink" in trial:
+                        studio.check(type(trial["cover_ink"]) is bool)
+                        if trial["cover_ink"]:
+                            row["cover_ink"] = True
+                        else:
+                            row.pop("cover_ink",None)
+                    for field in trial["drop"]:
+                        row.pop(field,None)
+                    rows[index] = row
+                    studio.validate(doc)
                 report = {}
                 raw = studio.render(
                     raw,

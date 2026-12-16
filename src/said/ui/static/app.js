@@ -3399,13 +3399,25 @@ async function boot() {
       if(action!=="check" && !confirm(bilingual(
         saidGermanCopy["app.save_changes_in_all_tabs_first_said_will_wait_for_ru"],
         "Save changes in all tabs first. SAID will wait for running work. ")+
-        (action==="rollback"?bilingual("Zur vorherigen Version wechseln? Deine Projekte bleiben erhalten.","Return to the previous version? Your projects are kept."):
+        (action==="rollback"?bilingual("Zur vorherigen Version wechseln? Deine Projekte bleiben gespeichert. Die ältere Version kann Projekte mit neuen Funktionen möglicherweise nicht öffnen.","Return to the previous version? Your projects stay saved. The older version may be unable to open projects that use newer features."):
         action==="install"?bilingual(saidGermanCopy["app.download_the_update_and_dependencies_and_restart_"],"Download the update and dependencies and restart?"):
           bilingual(saidGermanCopy["app.shut_down_said_now_"],"Shut down SAID now?"))))return;
       check.disabled=back.disabled=install.disabled=quit.disabled=true;
       status.textContent=action==="install"?bilingual(saidGermanCopy["app.preparing_update_"],"Preparing update …"):bilingual(saidGermanCopy["app.please_wait_"],"Please wait …");
       try{
-        const result=await request("/api/lifecycle",{action});
+        let result=await request("/api/lifecycle",{action});
+        while(Number.isSafeInteger(result.backup_bytes) && result.backup_bytes>0){
+          const mib=Math.ceil(result.backup_bytes/1048576);
+          const size=mib>=1024?(mib/1024).toFixed(2)+" GiB":mib+" MiB";
+          if(!confirm(bilingual(
+            "Die Projektsicherung braucht zusätzlich etwa "+size+" auf deinen Projektlaufwerken. Sichern und fortfahren?",
+            "Project backups need about "+size+" more on your project drives. Back up and continue?"))){
+            status.textContent=bilingual("Abgebrochen. Die aktuelle Version bleibt aktiv.","Cancelled. The current version stays active.");
+            check.disabled=back.disabled=install.disabled=quit.disabled=false;
+            return;
+          }
+          result=await request("/api/lifecycle",{action,backup_bytes:result.backup_bytes});
+        }
         if(result.closing){
           status.textContent=action!=="shutdown"?bilingual(saidGermanCopy["app.said_will_restart_after_current_work_finishes_you_ca"],"SAID will restart after current work finishes. You can close this tab."):
             bilingual(saidGermanCopy["app.said_will_close_after_current_work_finishes_you_can_"],"SAID will close after current work finishes. You can close this tab.");
@@ -3415,9 +3427,12 @@ async function boot() {
         status.textContent=result.version?bilingual(saidGermanCopy["app.new_version_available"],"New version available")+" · "+result.version+
           (result.installable?"":bilingual(saidGermanCopy["app._manual_installation_required"]," · Manual installation required")):
           bilingual(saidGermanCopy["app.no_newer_version_found_"],"No newer version found.");
-      }catch{
+      }catch(error){
         install.hidden=true;
-        status.textContent=bilingual(saidGermanCopy["app.action_failed_check_your_connection_and_try_again_"],"Action failed. Check your connection and try again.");
+        status.textContent=error.body?.error==="backup_space"?bilingual(
+          "Zu wenig Speicherplatz. Die aktuelle Version bleibt aktiv. Schaffe Platz und versuche es erneut.",
+          "Not enough disk space. The current version stays active. Free up space and try again."):
+          bilingual(saidGermanCopy["app.action_failed_check_your_connection_and_try_again_"],"Action failed. Check your connection and try again.");
       }
       check.disabled=back.disabled=install.disabled=quit.disabled=false;
     }

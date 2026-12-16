@@ -35,5 +35,6 @@ include = ["said*"]
 namespaces = true
 
 [tool.setuptools.package-data]
+"said.native" = ["engine/**/*"]
 said = ["**/*.json", "agent/skills/*/SKILL.md"]
 "said.ui" = ["static/*", "i18n/*/*.json"]

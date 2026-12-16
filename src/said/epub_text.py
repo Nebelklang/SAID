@@ -546,7 +546,7 @@ def _phrase_range(sentence, source, selection, number):
             end < len(sentence) and _word_edge(source[-1]) and _word_edge(sentence[end])
         ):
             raise ParagraphError(
-                f'{_said_display_copy['epub_text.message_8']}{number}{_said_display_copy['epub_text.message_9']}', f"Check the word boundary and select part {number}."
+                f"{_said_display_copy['epub_text.message_8']}{number}{_said_display_copy['epub_text.message_9']}", f"Check the word boundary and select part {number}."
             )
         return start, end
     if not (
@@ -584,18 +584,18 @@ def align_phrase(doc, sentence, selection=None):
         start, end = _phrase_range(sentence, parts[index][1], chosen, index + 1)
         if start < position:
             raise ParagraphError(
-                f'{_said_display_copy['epub_text.message_10']}{index + 1}{_said_display_copy['epub_text.message_11']}', f"Check the order and overlap at part {index + 1}."
+                f"{_said_display_copy['epub_text.message_10']}{index + 1}{_said_display_copy['epub_text.message_11']}", f"Check the order and overlap at part {index + 1}."
             )
         gap = parts[index - 1][2] + parts[index][0] if index else ""
         if len(values) < index:
             if not sentence[position:start].endswith(gap):
                 raise ParagraphError(
-                    f'{_said_display_copy['epub_text.message_18']}{index + 1}{_said_display_copy['epub_text.message_19']}', f"Match the original spacing before part {index + 1}."
+                    f"{_said_display_copy['epub_text.message_18']}{index + 1}{_said_display_copy['epub_text.message_19']}", f"Match the original spacing before part {index + 1}."
                 )
             values.append(sentence[position : start - len(gap)])
         elif sentence[position:start] != gap:
             raise ParagraphError(
-                f'{_said_display_copy['epub_text.message_20']}{index + 1}{_said_display_copy['epub_text.message_21']}', f"No free text field precedes part {index + 1}."
+                f"{_said_display_copy['epub_text.message_20']}{index + 1}{_said_display_copy['epub_text.message_21']}", f"No free text field precedes part {index + 1}."
             )
         values.append(sentence[start:end])
         position = end
@@ -603,7 +603,7 @@ def align_phrase(doc, sentence, selection=None):
             gap = parts[index][2] + parts[index + 1][0]
             if not sentence.startswith(gap, end):
                 raise ParagraphError(
-                    f'{_said_display_copy['epub_text.message_22']}{index + 1}{_said_display_copy['epub_text.message_23']}', f"Match the original spacing after part {index + 1}."
+                    f"{_said_display_copy['epub_text.message_22']}{index + 1}{_said_display_copy['epub_text.message_23']}", f"Match the original spacing after part {index + 1}."
                 )
             position += len(gap)
     if len(values) < len(parts):
@@ -654,15 +654,15 @@ def paragraph(doc, draft=None):
     for i, expected in enumerate(markers):
         if i >= len(actual) or actual[i] != expected:
             raise ParagraphError(
-                f'{_said_display_copy['epub_text.message_13']}{i + 1}{_said_display_copy['epub_text.message_14']}{expected}{_said_display_copy['epub_text.message_15']}', f"Keep all markers in order. Expected {expected} at position {i + 1}."
+                f"{_said_display_copy['epub_text.message_13']}{i + 1}{_said_display_copy['epub_text.message_14']}{expected}{_said_display_copy['epub_text.message_15']}", f"Keep all markers in order. Expected {expected} at position {i + 1}."
             )
     if len(actual) > len(markers):
-        raise ParagraphError(f'{_said_display_copy['epub_text.message_6']}{markers[-1]}{_said_display_copy['epub_text.message_7']}', f"Extra marker after {markers[-1]}.")
+        raise ParagraphError(f"{_said_display_copy['epub_text.message_6']}{markers[-1]}{_said_display_copy['epub_text.message_7']}", f"Extra marker after {markers[-1]}.")
     values = []
     for i, text in enumerate(chunks[2::2]):
         if not text.strip() or "⟦" in text or "⟧" in text:
             raise ParagraphError(
-                f'{_said_display_copy['epub_text.message_16']}{markers[i]}{_said_display_copy['epub_text.message_17']}', f"Add text at {markers[i]} and check the brackets."
+                f"{_said_display_copy['epub_text.message_16']}{markers[i]}{_said_display_copy['epub_text.message_17']}", f"Add text at {markers[i]} and check the brackets."
             )
         if text == visible[i]:
             values.append(previous[i])

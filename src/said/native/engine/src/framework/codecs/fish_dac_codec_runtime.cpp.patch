@@ -1,0 +1,185 @@
+    int64_t codebook_size,
+    bool encode) {
+    if (encode) {
+        out.in_proj = binding::conv1d_from_named_source(
+            store,
+            source,
+            prefix + ".in_proj.weight",
+            prefix + ".in_proj.bias",
+            storage_type);
+    }
+    if (encode) {
+        out.normalized_codebook = store.make_from_f32(
+            core::TensorShape::from_dims({codebook_size, 8}),
+            storage_type,
+            normalized_rows(codebook, codebook_size, 8));
+    }
+    assets::TensorStorageType conv_storage_type,
+    FishDacCodecWeightRole role) {
+    const bool encode = role != FishDacCodecWeightRole::Decode;
+    if (encode) {
+        weights->encoder_first = binding::conv1d_from_named_source(
+            encoder + ".block.0.conv.weight",
+            encoder + ".block.0.conv.bias",
+        int64_t encoder_channels = 64;
+        for (int64_t block_index = 0; block_index < 4; ++block_index) {
+            const std::string prefix = encoder + ".block." + std::to_string(block_index + 1) + ".block";
+            EncoderBlockWeights block;
+            block.residual1 = load_residual_unit(store, source, prefix + ".0", conv_storage_type, encoder_channels);
+            block.residual3 = load_residual_unit(store, source, prefix + ".1", conv_storage_type, encoder_channels);
+            block.residual9 = load_residual_unit(store, source, prefix + ".2", conv_storage_type, encoder_channels);
+            block.snake = load_snake(store, source, prefix + ".3", encoder_channels);
+            block.conv = binding::conv1d_from_named_source(
+                prefix + ".4.conv.weight",
+                prefix + ".4.conv.bias",
+                conv_storage_type);
+            encoder_channels *= 2;
+            if (block_index == 3) {
+                block.transformer = load_transformer(store, source, prefix + ".5", matmul_storage_type, 4);
+            }
+            weights->encoder_blocks.push_back(std::move(block));
+        }
+        weights->encoder_final_snake = load_snake(store, source, encoder + ".block.5", kCodecDim);
+        weights->encoder_final = binding::conv1d_from_named_source(
+            store,
+            source,
+            encoder + ".block.6.conv.weight",
+            encoder + ".block.6.conv.bias",
+            conv_storage_type);
+
+        for (int64_t i = 0; i < 2; ++i) {
+            const std::string prefix = quantizer + ".downsample." + std::to_string(i);
+            weights->downsample.push_back({
+                binding::conv1d_from_named_source(
+                    store,
+                    source,
+                    prefix + ".0.conv.weight",
+                    prefix + ".0.conv.bias",
+                    conv_storage_type),
+                load_convnext(store, source, prefix + ".1", matmul_storage_type, kCodecDim),
+            });
+        }
+        weights->pre_module = load_transformer(store, source, quantizer + ".pre_module", matmul_storage_type, kCodecTransformerLayers);
+
+        config.semantic_codebook_size,
+        encode);
+                config.residual_codebook_size,
+                encode));
+    if (role != FishDacCodecWeightRole::Encode) {
+        weights->post_module = load_transformer(store, source, quantizer + ".post_module", matmul_storage_type, kCodecTransformerLayers);
+        for (int64_t i = 0; i < 2; ++i) {
+            const std::string prefix = quantizer + ".upsample." + std::to_string(i);
+            weights->upsample.push_back({
+                binding::conv_transpose1d_from_named_source(
+                    store,
+                    source,
+                    prefix + ".0.conv.weight",
+                    prefix + ".0.conv.bias",
+                    conv_storage_type),
+                load_convnext(store, source, prefix + ".1", matmul_storage_type, kCodecDim),
+            });
+        }
+
+        weights->decoder_first = binding::conv1d_from_named_source(
+            store,
+            source,
+            decoder + ".model.0.conv.weight",
+            decoder + ".model.0.conv.bias",
+            conv_storage_type);
+        int64_t decoder_channels = 1536;
+        for (int64_t block_index = 0; block_index < 4; ++block_index) {
+            const std::string prefix = decoder + ".model." + std::to_string(block_index + 1) + ".block";
+            DecoderBlockWeights block;
+            block.snake = load_snake(store, source, prefix + ".0", decoder_channels);
+            block.conv = binding::conv_transpose1d_from_named_source(
+                prefix + ".1.conv.weight",
+                prefix + ".1.conv.bias",
+                conv_storage_type);
+            decoder_channels /= 2;
+            block.residual1 = load_residual_unit(store, source, prefix + ".2", conv_storage_type, decoder_channels);
+            block.residual3 = load_residual_unit(store, source, prefix + ".3", conv_storage_type, decoder_channels);
+            block.residual9 = load_residual_unit(store, source, prefix + ".4", conv_storage_type, decoder_channels);
+            weights->decoder_blocks.push_back(std::move(block));
+        }
+        weights->decoder_final_snake = load_snake(store, source, decoder + ".model.5", 96);
+        weights->decoder_final = binding::conv1d_from_named_source(
+            decoder + ".model.6.conv.weight",
+            decoder + ".model.6.conv.bias",
+        // [drama3-fast codecdbg] keep every node's result for the node-by-node dump
+        if (const char * dump = std::getenv("AUDIOCPP_CODEC_DEBUG"); dump != nullptr && *dump != 0) {
+            debug_prefix_ = dump;
+            for (int i = 0; i < ggml_graph_n_nodes(graph_); ++i) ggml_set_output(ggml_graph_node(graph_, i));
+        }
+    }
+
+    // [drama3-fast codecdbg]
+    void dump_nodes() const {
+        const std::string path = debug_prefix_ + "-" + ggml_backend_name(backend_) + ".txt";
+        FILE * out = std::fopen(path.c_str(), "w");
+        if (out == nullptr) return;
+        for (int i = 0; i < ggml_graph_n_nodes(graph_); ++i) {
+            ggml_tensor * t = ggml_graph_node(graph_, i);
+            double sum = 0, peak = 0;
+            int64_t nans = 0;
+            if (t->buffer != nullptr && (t->type == GGML_TYPE_F32 || t->type == GGML_TYPE_F16 || t->type == GGML_TYPE_I32)) {
+                const int64_t n = ggml_nelements(t);
+                std::vector<uint8_t> raw(ggml_nbytes(t));
+                if (ggml_is_contiguous(t)) {
+                    ggml_backend_tensor_get(t, raw.data(), 0, raw.size());
+                    for (int64_t k = 0; k < n; ++k) {
+                        double v = t->type == GGML_TYPE_F32 ? reinterpret_cast<const float *>(raw.data())[k]
+                                 : t->type == GGML_TYPE_F16 ? ggml_fp16_to_fp32(reinterpret_cast<const ggml_fp16_t *>(raw.data())[k])
+                                 : reinterpret_cast<const int32_t *>(raw.data())[k];
+                        if (std::isnan(v)) { ++nans; continue; }
+                        sum += v;
+                        peak = std::max(peak, std::abs(v));
+                    }
+                }
+            }
+            std::fprintf(out, "%d %s %s [%lld,%lld,%lld,%lld] sum=%.6e max=%.6e nan=%lld\n", i, ggml_op_desc(t), ggml_type_name(t->type),
+                         static_cast<long long>(t->ne[0]), static_cast<long long>(t->ne[1]), static_cast<long long>(t->ne[2]),
+                         static_cast<long long>(t->ne[3]), sum, peak, static_cast<long long>(nans));
+        }
+        std::fclose(out);
+        if (!debug_prefix_.empty()) dump_nodes();  // [drama3-fast codecdbg]
+    std::string debug_prefix_;  // [drama3-fast codecdbg]
+    FishDacCodecWeightRole role = FishDacCodecWeightRole::Both;
+        require_weights(FishDacCodecWeightRole::Encode, "encode");
+        require_weights(FishDacCodecWeightRole::Encode, "encode");
+        require_weights(FishDacCodecWeightRole::Decode, "decode");
+    runtime::AudioBuffer decode_stream(const FishDacCodes & codes) { return decode_stream_slot(codes, 0); }
+
+    void reset_decode_stream() { reset_decode_stream_slot(0); }
+
+    runtime::AudioBuffer decode_stream_slot(const FishDacCodes & codes, size_t slot) {
+        require_weights(FishDacCodecWeightRole::Decode, "decode");
+        if (slot >= 64) throw std::runtime_error("Fish DAC streaming decode: slot out of range");
+        if (stream_decode_graphs_.size() <= slot) stream_decode_graphs_.resize(slot + 1);
+        auto & graph = stream_decode_graphs_[slot];
+        if (!graph) {
+            graph = std::make_unique<DecodeGraph>(
+        return graph->run_stream(codes);
+    void reset_decode_stream_slot(size_t slot) {
+        if (slot < stream_decode_graphs_.size() && stream_decode_graphs_[slot]) stream_decode_graphs_[slot]->reset_stream();
+        require_weights(FishDacCodecWeightRole::Decode, "decode");
+        stream_decode_graphs_.clear();
+        stream_decode_graphs_.clear();
+    void require_weights(FishDacCodecWeightRole required_role, const char * operation) const {
+        const auto loaded_role = component_->impl_->role;
+        if (loaded_role != FishDacCodecWeightRole::Both && loaded_role != required_role) {
+            throw std::runtime_error(std::string("Fish DAC codec weights do not support ") + operation);
+        }
+    }
+
+    std::vector<std::unique_ptr<DecodeGraph>> stream_decode_graphs_;  // [said-codec-stream] one per slot
+    impl->role = options.weight_role;
+        options.conv_weight_storage_type,
+        impl->role);
+runtime::AudioBuffer FishDacCodecRuntime::decode_stream_slot(const FishDacCodes & codes, size_t slot) {
+    return impl_->decode_stream_slot(codes, slot);
+}
+
+void FishDacCodecRuntime::reset_decode_stream_slot(size_t slot) {
+    impl_->reset_decode_stream_slot(slot);
+}
+

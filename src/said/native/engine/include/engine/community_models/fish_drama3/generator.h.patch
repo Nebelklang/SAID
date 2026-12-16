@@ -1,0 +1,150 @@
+#include "engine/framework/io/json.h"
+#include <limits>
+#include <list>
+class WddmMemoryProbe;
+
+    // Opt-in: keep the tower cache consistent with an externally supplied prefix.
+    void set_request_dub_prefix_consistent(bool enabled) { request_dub_prefix_consistent_ = enabled; }
+    // [drama3-dub v5] release tail: after the first end token a row runs this many more frames (end token shut out, most
+    // likely main token per frame), then ends. 0 = off. Seed batch only, not with teacher frames / candidates.
+    void set_request_dub_tail(int64_t frames) { request_dub_tail_frames_ = frames; }
+    void set_request_dub_teacher_books(int64_t books) { request_dub_teacher_books_ = books; }  // [drama3-dub v11]
+    // [drama3-dub v6] end-token guard: the end token is allowed only right after a frame whose main code is in the silence
+    // list; otherwise it is shut out, for at most max_frames frames per take. Empty path = off. Seed batch only.
+    void set_request_dub_eos_guard(std::string path, int64_t max_frames) {
+        request_dub_eos_guard_ = std::move(path);
+        request_dub_eos_guard_max_ = max_frames;
+    }
+    // [drama3-fast batch] the seeds of one prompt as rows of one batch (offline): one prefill, one backbone pass per
+    // frame for all rows, tower and sampling per row; one generation per sampling, in order
+    std::vector<Drama3Generation> generate_batch(const std::string & text, const std::vector<Drama3Take> & references,
+        const std::vector<Drama3Take> & history, const std::vector<Drama3Sampling> & samplings,
+        io::json::Value::Object request_metadata = {});
+    // Opt-in semantic guide: candidate token IDs per frame, additive RAW-logit gain.
+    void set_request_dub_soft_guide(std::string path, float gain, int radius, int ramp_frames) {
+        request_dub_soft_guide_ = std::move(path);
+        request_dub_soft_guide_gain_ = gain;
+        request_dub_soft_guide_radius_ = radius;
+        request_dub_soft_guide_ramp_ = ramp_frames;
+    }
+    // [drama3-vc] per-request voice conversion overrides (teacher_frames, teacher_semantic_only, semantic_candidates)
+    void set_request_vc(std::string teacher_frames, bool semantic_only, std::string candidates,
+                        float semantic_temperature = -1.0F, std::string semantic_bonus = "") {
+        request_teacher_frames_ = std::move(teacher_frames);
+        request_semantic_only_ = semantic_only;
+        request_candidates_ = std::move(candidates);
+        request_semantic_temperature_ = semantic_temperature;
+        request_semantic_bonus_ = std::move(semantic_bonus);
+    }
+    // [drama3-dub] per-request dubbing controls of the seed batch (all off by default; without them the batch is unchanged):
+    //   prefix      JSON codes forced as the take's first frames for every row ({"vq_codes": [10][T]} or rows of 10/11);
+    //               sampling continues after them, so the take goes on in the same voice and breath
+    //   min_frames  the end token is not drawn before this frame count
+    //   eos_from    from this frame on the end token's logit gets eos_bonus * (frames past it + 1)
+    //   dump        path prefix: row n's frames are written to <dump><n>.codes.json as {"vq_codes": [10][T]}
+    void set_request_dub(std::string prefix, int64_t min_frames, int64_t eos_from, float eos_bonus, std::string dump) {
+        request_dub_prefix_ = std::move(prefix);
+        request_dub_min_frames_ = min_frames;
+        request_dub_eos_from_ = eos_from;
+        request_dub_eos_bonus_ = eos_bonus;
+        request_dub_dump_ = std::move(dump);
+    }
+    // [drama3-dub v8] dub_ref_bias: see Drama3Tower::set_reference_bias (0 = off)
+    void set_request_dub_ref_bias(float bias) { request_dub_ref_bias_ = bias; }
+    // [drama3-dub v13a] dub_ref_bias_role / dub_ref_bias_line: NaN = not given, the block takes dub_ref_bias
+    void set_request_dub_ref_bias_parts(float role, float line) { request_dub_ref_bias_role_ = role; request_dub_ref_bias_line_ = line; }
+    // [drama3-dub v9] dub_hidden_dump, dub_steer, dub_steer_gain, dub_steer_tower: see generate_batch
+    void set_request_dub_steer(std::string hidden_dump, std::string steer, float gain, bool tower) {
+        request_dub_hidden_dump_ = std::move(hidden_dump);
+        request_dub_steer_ = std::move(steer);
+        request_dub_steer_gain_ = gain;
+        request_dub_steer_tower_ = tower;
+    }
+    void set_request_dub_residual_policy(bool legal_only, int greedy_from) {
+        request_dub_residual_legal_ = legal_only;
+        request_dub_residual_greedy_from_ = greedy_from;
+    }
+    // [drama3-dub] sampling controls of the seed batch per request (negative = off: the request's own values):
+    //   residual_temperature / residual_top_p / residual_top_k   sampling of the nine residual (sound) codebooks in the
+    //       tower, apart from the main token's: a cooler tower keeps timbre and noise steadier while the main token
+    //       (words, melody) stays as free as before
+    //   repeat_window   how many recent main tokens the repetition rule looks at (default 16, 0 = rule off: held vowels)
+    void set_request_dub_sampling(float residual_temperature, float residual_top_p, int residual_top_k, int64_t repeat_window) {
+        request_dub_residual_temperature_ = residual_temperature;
+        request_dub_residual_top_p_ = residual_top_p;
+        request_dub_residual_top_k_ = residual_top_k;
+        request_dub_repeat_window_ = repeat_window;
+    }
+    // [drama3-dub] the forced beginning cut or filled to an exact frame count (0 = the file's own length): a longer
+    // prefix is cut, a shorter one is filled with the frames of `pad` in turn (a coded stretch of silence) or, without
+    // `pad`, with its own last frame. With it the next word group starts on a given frame of the original's timeline.
+    void set_request_dub_prefix_length(int64_t frames, std::string pad) {
+        request_dub_prefix_frames_ = frames;
+        request_dub_pad_ = std::move(pad);
+    }
+    std::unique_ptr<WddmMemoryProbe> wddm_memory_;
+    int64_t request_dub_prefix_frames_ = 0;  // [drama3-dub]
+    std::string request_dub_pad_;
+    float request_dub_residual_temperature_ = -1.0F, request_dub_residual_top_p_ = -1.0F;  // [drama3-dub]
+    int request_dub_residual_top_k_ = -1;
+    int64_t request_dub_repeat_window_ = -1;
+    std::string request_dub_prefix_, request_dub_dump_;  // [drama3-dub]
+    int64_t request_dub_min_frames_ = 0, request_dub_eos_from_ = -1;
+    float request_dub_eos_bonus_ = 0.0F;
+    bool request_dub_prefix_consistent_ = false;
+    int64_t request_dub_tail_frames_ = 0;
+    int64_t request_dub_teacher_books_ = 0;  // [drama3-dub v11] force q1..qN from the teacher frames as well
+    std::string request_dub_eos_guard_;      // [drama3-dub v6] JSON {"codes": [...]}: main codes that count as silence
+    int64_t request_dub_eos_guard_max_ = 0;  // [drama3-dub v6] at most this many frames the end token is held back  // [drama3-dub v5] frames a take runs on after its first end token
+    bool request_dub_residual_legal_ = false;
+    int request_dub_residual_greedy_from_ = -1;
+    float request_dub_ref_bias_ = 0.0F;
+    float request_dub_ref_bias_role_ = std::numeric_limits<float>::quiet_NaN();  // [drama3-dub v13a]
+    float request_dub_ref_bias_line_ = std::numeric_limits<float>::quiet_NaN();
+    std::string request_dub_hidden_dump_, request_dub_steer_;  // [drama3-dub v9]
+    float request_dub_steer_gain_ = 0.0F;
+    bool request_dub_steer_tower_ = false;
+    // [drama3-fast] fish_drama3.prompt_state_cache: the last prompt's rows and the hidden state of its last row; the
+    // backbone and tower keep the matching state.
+    bool prompt_state_cache_ = false;
+    std::vector<Drama3Frame> cached_prompt_;
+    std::vector<float> cached_prompt_hidden_;
+    // [drama3-fast prefix] fish_drama3.prefix_cache: the state after a system turn (instruction + references), per
+    // system turn, most recently used first
+    struct PrefixState {
+        std::vector<Drama3Frame> rows;
+        std::vector<uint8_t> backbone;
+        int64_t steps = 0;
+        std::vector<uint8_t> tower;
+    };
+    int64_t prefix_cache_entries_ = 0;
+    bool prefix_check_ = false;  // [drama3-fast check]
+    // [drama3-fast batch] the prompt built and prefilled (generate()'s setup, shared with generate_batch)
+    struct PreparedPrompt {
+        std::vector<Drama3Frame> prompt;
+        std::unique_ptr<Drama3BackboneDecoderRuntime::DecodeSession> decoder;
+        std::vector<float> hidden;
+    };
+    PreparedPrompt prepare_prompt(const std::string & text, const std::vector<Drama3Take> & references,
+        const std::vector<Drama3Take> & history, int64_t max_frames, const std::function<void(const char *)> & mark_phase);
+    std::list<PrefixState> prefix_cache_;
+    // [drama3-dub v10] part prefix: states after the common head of two system turns (e.g. a role's long reference)
+    bool dub_part_prefix_ = false;
+    std::list<PrefixState> prefix_parts_;
+    std::vector<Drama3Frame> last_prefix_rows_;
+    std::string request_dub_soft_guide_;
+    float request_dub_soft_guide_gain_ = 0.0F;
+    int request_dub_soft_guide_radius_ = 0, request_dub_soft_guide_ramp_ = 0;
+    // [drama3-vc] voice conversion: teacher_semantic_only_ forces only the semantic token (the tower samples codes 1-9
+    // from the reference context); semantic_candidates_path_ lists per frame the semantic token ids the main token is
+    // drawn from (the backbone's logits masked to them, no repetition retry). Both stop at their frame count.
+    bool teacher_semantic_only_ = false;
+    std::string semantic_candidates_path_;
+    // [drama3-vc] the same per request (set by the session before each take; empty = the session's setting)
+    std::string request_teacher_frames_, request_candidates_;
+    bool request_semantic_only_ = false;
+    // [drama3-vc] temperature of the main-token draw among the semantic candidates (< 0: the request's temperature)
+    float request_semantic_temperature_ = -1.0F;
+    // [drama3-vc] per frame and candidate an additive preference (same layout as the candidates): the draw uses
+    // logit / temperature + bonus, as the Python VC does
+    std::string request_semantic_bonus_;

@@ -2,6 +2,134 @@
   "schema": "said.agent.contract.v1",
   "operations": [
     {
+      "command": "said drama preview",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--model"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--text"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--seconds"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--threads"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--backend"
+          ],
+          "required": false,
+          "choices": [
+            "cpu",
+            "cuda",
+            "metal",
+            "hip",
+            "vulkan"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--out"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said drama benchmark",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--model"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--text"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--seconds"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--threads"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--backend"
+          ],
+          "required": false,
+          "choices": [
+            "cpu",
+            "cuda",
+            "metal",
+            "hip",
+            "vulkan"
+          ],
+          "nargs": null
+        }
+      ]
+    },
+    {
       "command": "said text init",
       "options": [
         {

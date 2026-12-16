@@ -1,0 +1,6 @@
+
+    // Current graph caller only. Compare snapshots on the same thread.
+    GGML_BACKEND_API uint64_t ggml_cpu_balanced_q4_count(void);
+    GGML_BACKEND_API uint64_t ggml_cpu_active_q4_count(void);
+    GGML_BACKEND_API uint64_t ggml_cpu_down_rows_count(void);
+    GGML_BACKEND_API uint64_t ggml_cpu_gate_up_count(void);

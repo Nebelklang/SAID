@@ -1,0 +1,140 @@
+#include "engine/framework/io/binary.h"
+#include <ggml-alloc.h>
+#include <ggml-cpu.h>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+        // TensorValue and GGML views are borrowed: callers must finish all
+        // consuming graphs before destroying this store. Drop tensor headers
+        // before the RAII wrappers and, last, their shared mapping leases.
+        ctx_.reset();
+    // Borrowed source: must outlive upload() (including a failed upload).
+    // Once upload succeeds, mapped bytes have their own shared ownership.
+        return value;
+    }
+
+    // Owning overload for deferred callers. The old reference overload remains
+    // source-compatible; this overload pins the source until upload/destruction.
+    TensorValue load_tensor(
+        std::shared_ptr<const assets::TensorSource> source,
+        std::string_view tensor_name,
+        assets::TensorStorageType storage_type,
+        const std::vector<int64_t> & expected_shape) {
+        if (!source) throw std::runtime_error(name_ + " cannot load from a null source");
+        auto value = load_tensor(*source, tensor_name, storage_type, expected_shape);
+        pending_.back().source_owner = std::move(source);
+        if (bytes != assets::checked_tensor_byte_size(shape, type) || (bytes != 0 && data == nullptr)) {
+            throw std::runtime_error(name_ + " invalid tensor byte size or null data");
+        }
+        if (uploaded_) {
+        // One shot, also on failure: partial uploads must not be retried or
+        // used as ready weights. Destroy the failed store and create a new one.
+        uploaded_ = true;
+        const auto mapped = map_file_tensors();
+        bool needs_buffer = false;
+        for (ggml_tensor * t = ggml_get_first_tensor(ctx_.get()); t != nullptr; t = ggml_get_next_tensor(ctx_.get(), t)) {
+            if (t->data == nullptr && t->view_src == nullptr) {
+                needs_buffer = true;
+                break;
+            }
+        if (needs_buffer) {
+            buffer_ = buffer_type_ != nullptr
+                ? ggml_backend_alloc_ctx_tensors_from_buft(ctx_.get(), buffer_type_)
+                : ggml_backend_alloc_ctx_tensors(ctx_.get(), backend_);
+            if (buffer_ == nullptr) {
+                throw std::runtime_error("failed to allocate " + name_ + " backend weight buffer");
+            }
+            ggml_backend_buffer_set_usage(buffer_, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+        }
+            buffer_ != nullptr ? static_cast<double>(ggml_backend_buffer_get_size(buffer_)) / (1024.0 * 1024.0) : 0.0);
+        debug::timing_log_scalar(
+            name_ + ".buffer_name", std::string_view(buffer_ != nullptr ? ggml_backend_buffer_name(buffer_) : "none"));
+        for (size_t i = 0; i < pending_.size(); ++i) {
+            auto & upload = pending_[i];
+            if (mapped[i]) {
+                // [drama3-zerocopy] already in place: the tensor points into the file mapping
+            } else if (upload.kind == PendingUploadKind::Tensor) {
+        std::shared_ptr<const assets::TensorSource> source_owner;
+    // Only unconverted CPU weights can use read-only file bytes. Explicit
+    // buffer types (repacking/pinned/device buffers) retain the copy path.
+    // AUDIOCPP_MMAP_WEIGHTS=0 is the same-binary A/B switch, not an old/new proof.
+    std::vector<bool> map_file_tensors() {
+        std::vector<bool> mapped(pending_.size(), false);
+        const char * env = std::getenv("AUDIOCPP_MMAP_WEIGHTS");
+        if (backend_type_ != BackendType::Cpu || !ggml_backend_is_cpu(backend_) || buffer_type_ != nullptr ||
+            (env != nullptr && std::string_view(env) == "0")) {
+            return mapped;
+        }
+        uint64_t mapped_bytes = 0;
+        size_t mapped_count = 0;
+        const size_t alignment = ggml_backend_buft_get_alignment(ggml_backend_cpu_buffer_type());
+        for (size_t i = 0; i < pending_.size(); ++i) {
+            const auto & upload = pending_[i];
+            if (upload.kind != PendingUploadKind::Tensor || upload.source == nullptr ||
+                !ggml_is_contiguous(upload.tensor) || upload.tensor->view_src != nullptr) {
+                continue;
+            }
+            const auto range = upload.source->mapped_tensor_range(upload.name, upload.storage_type, upload.expected_shape);
+            if (!range || !range->storage || !range->storage->is_mapped()) {
+                continue; // unavailable or legacy path-only descriptor: copy, never reopen
+            }
+            const auto & blob = range->storage;
+            const size_t total = blob->size();
+            // Subtraction FIRST: offset + bytes can wrap even when bytes is tiny.
+            if (range->offset > total || range->bytes > total - range->offset) {
+                throw std::runtime_error(name_ + " mapped tensor range is out of bounds: " + upload.name);
+            }
+            if (range->bytes != ggml_nbytes(upload.tensor) || range->bytes == 0 || alignment == 0 ||
+                reinterpret_cast<uintptr_t>(blob->data()) % alignment != 0 || range->offset % alignment != 0) {
+                continue;
+            }
+            MappedFile * file = nullptr;
+            for (auto & candidate : mapped_files_) {
+                // Identity is the leased allocation, not a replaceable pathname.
+                if (candidate.blob.get() == blob.get()) { file = &candidate; break; }
+            }
+            if (file == nullptr) {
+                MappedFile candidate;
+                candidate.blob = blob;
+                candidate.buffer.reset(ggml_backend_cpu_buffer_from_ptr(
+                    const_cast<std::byte *>(blob->data()), total));
+                if (!candidate.buffer) continue;
+                ggml_backend_buffer_set_usage(candidate.buffer.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+                mapped_files_.push_back(std::move(candidate)); // RAII also on allocation failure
+                file = &mapped_files_.back();
+            }
+            if (ggml_backend_buffer_get_alloc_size(file->buffer.get(), upload.tensor) > total - range->offset) {
+                continue;
+            }
+            auto * address = const_cast<std::byte *>(blob->data()) + range->offset;
+            if (ggml_backend_tensor_alloc(file->buffer.get(), upload.tensor, address) != GGML_STATUS_SUCCESS) {
+                upload.tensor->data = nullptr;
+                upload.tensor->buffer = nullptr;
+                continue;
+            }
+            mapped[i] = true;
+            mapped_bytes += range->bytes;
+            ++mapped_count;
+        }
+        if (mapped_count > 0) {
+            debug::timing_log_scalar(name_ + ".mapped_mb", static_cast<double>(mapped_bytes) / (1024.0 * 1024.0));
+            std::fprintf(stderr, "[drama3-zerocopy] %s: %zu tensors (%.1f GiB) mapped from file instead of copied\n",
+                         name_.c_str(), mapped_count, static_cast<double>(mapped_bytes) / (1024.0 * 1024.0 * 1024.0));
+        }
+        return mapped;
+    }
+
+        if (uploaded_) {
+        (void) assets::checked_tensor_byte_size(shape, type);
+    struct BufferDeleter {
+        void operator()(ggml_backend_buffer * buffer) const noexcept { ggml_backend_buffer_free(buffer); }
+    };
+    struct MappedFile {
+        // Destruction is reverse declaration order: wrapper first, mapping last.
+        // ggml_backend_cpu_buffer_from_ptr does NOT own or free the pointed bytes.
+        std::shared_ptr<const engine::io::BinaryBlob> blob;
+        std::unique_ptr<ggml_backend_buffer, BufferDeleter> buffer;
+    };
+
+    bool uploaded_ = false;
+    std::vector<MappedFile> mapped_files_;

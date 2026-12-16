@@ -1,0 +1,37 @@
+
+namespace engine::io { class BinaryBlob; }
+// A read-only lease on the exact bytes used by the source, NOT a request to reopen
+// path. Keep storage alive until every CPU view / synchronous upload completes.
+// path is diagnostic only; never mutate/truncate the backing file while leased.
+struct MappedTensorRange {
+    std::filesystem::path path;
+    size_t offset = 0;
+    size_t bytes = 0;
+    std::shared_ptr<const engine::io::BinaryBlob> storage;
+};
+
+struct TensorRowRange {
+    int64_t first;
+    int64_t count;
+};
+
+
+    // Only when the stored bytes are exactly what set_backend_tensor would upload
+    // (same ggml type, no conversion, no override); otherwise nullopt. A usable
+    // range must carry a mapped storage lease. Legacy path-only ranges fall back
+    // to copying; a consumer must not reopen path and silently change identity.
+    [[nodiscard]] virtual std::optional<MappedTensorRange> mapped_tensor_range(
+        std::string_view /*name*/,
+        TensorStorageType /*storage_type*/,
+        const std::vector<int64_t> & /*expected_shape*/) const {
+        return std::nullopt;
+    }
+    // Copy complete matrix rows from a native view, in the requested range order.
+    // nullopt means the source or stored format does not support this path.
+    [[nodiscard]] std::optional<std::vector<float>> try_read_mapped_f32_rows(
+        std::string_view name, const std::vector<int64_t> & expected_shape,
+        std::initializer_list<TensorRowRange> ranges) const;
+
+// Validate rank, positive dimensions, signed element count, block divisibility
+// and byte-size overflow BEFORE calling GGML allocation/row-size assertions.
+[[nodiscard]] size_t checked_tensor_byte_size(const core::TensorShape & shape, ggml_type type);

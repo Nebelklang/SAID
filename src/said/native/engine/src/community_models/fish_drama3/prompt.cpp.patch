@@ -1,0 +1,59 @@
+#include <cstdlib>
+#include <fstream>
+struct FimRequest {  // [drama3-fim]
+    bool active = false;
+    codecs::FishDacCodes prefix;
+    codecs::FishDacCodes suffix;
+    std::string separator;
+};
+FimRequest fim_request;
+
+// [drama3-fim] DRAMA3_PROMPT_DUMP=<file>: every prompt row as [main, q0..q9], to check ids and positions
+void dump_prompt(const std::vector<Drama3Frame> & frames, size_t system_rows) {
+    const char * path = std::getenv("DRAMA3_PROMPT_DUMP");
+    if (path == nullptr || *path == 0) return;
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << "{\"system_rows\": " << system_rows << ", \"fim\": " << (fim_request.active ? "true" : "false") << ", \"rows\": [";
+    for (size_t row = 0; row < frames.size(); ++row) {
+        out << (row ? ",\n[" : "\n[");
+        for (size_t column = 0; column < frames[row].size(); ++column) out << (column ? "," : "") << frames[row][column];
+        out << "]";
+    }
+    out << "\n]}\n";
+}
+
+
+void set_drama3_fim(const codecs::FishDacCodes & prefix, const codecs::FishDacCodes & suffix, const std::string & separator) {
+    fim_request.active = true;
+    fim_request.prefix = prefix;
+    fim_request.suffix = suffix;
+    fim_request.separator = separator;
+}
+
+void clear_drama3_fim() { fim_request = FimRequest{}; }
+
+namespace {
+std::vector<Drama3SteerBranch> steer_request;  // [drama3-steer]
+}
+void set_drama3_steer(std::vector<Drama3SteerBranch> branches) { steer_request = std::move(branches); }
+const std::vector<Drama3SteerBranch> & drama3_steer() { return steer_request; }
+    const std::vector<Drama3Take> & references, const std::vector<Drama3Take> & history,
+    size_t * system_rows) {  // [drama3-fast prefix]
+    if (fim_request.active) {  // [drama3-fim] the layout of Figure 14; no reference block, no history
+        validate_drama3_text(text, "input");
+        append_text("<|im_start|>system\n");
+        append_text("fill in the missing part of the speech; the suffix follows <|fim_suffix|> and the prefix follows <|fim_prefix|>");
+        append_text("<|im_end|>\n");
+        if (system_rows != nullptr) *system_rows = frames.size();
+        append_text("<|im_start|>user\n");
+        append_text(tagged(text, false) + fim_request.separator + "<|fim_suffix|>");
+        if (fim_request.suffix.frames > 0) append_codes(fim_request.suffix);
+        append_text("<|fim_prefix|>");
+        if (fim_request.prefix.frames > 0) append_codes(fim_request.prefix);
+        append_text("<|im_end|>\n");
+        append_text("<|im_start|>assistant\n<|voice|>");
+        dump_prompt(frames, system_rows != nullptr ? *system_rows : 0);
+        return frames;
+    }
+    if (system_rows != nullptr) *system_rows = frames.size();  // [drama3-fast prefix]
+    dump_prompt(frames, system_rows != nullptr ? *system_rows : 0);

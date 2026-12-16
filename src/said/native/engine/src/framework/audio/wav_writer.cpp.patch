@@ -1,0 +1,39 @@
+#include "engine/framework/core/sha256.h"
+
+#include <array>
+std::string float_wav_pcm_sha256(
+    int sample_rate,
+    int channel_count,
+    const std::vector<float> & audio) {
+    if (sample_rate <= 0 || channel_count <= 0 || audio.empty() ||
+        audio.size() % static_cast<size_t>(channel_count) != 0) {
+        throw std::runtime_error("invalid PCM geometry for float WAV digest");
+    }
+    static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
+    const size_t frames = audio.size() / static_cast<size_t>(channel_count);
+    const std::string header = "[" + std::to_string(sample_rate) + "," + std::to_string(channel_count) +
+        "," + std::to_string(frames) + ",\"FLOAT\",\"float64\"]";
+    engine::core::Sha256 hash;
+    hash.update(header.data(), header.size());
+
+    // SDK pcm_sha256 hashes decoded FLOAT as interleaved little-endian doubles.
+    const uint16_t endian_probe = 1;
+    const bool little_endian = *reinterpret_cast<const unsigned char *>(&endian_probe) == 1;
+    std::array<double, 1024> block;
+    for (size_t offset = 0; offset < audio.size();) {
+        const size_t count = std::min(block.size(), audio.size() - offset);
+        for (size_t index = 0; index < count; ++index) {
+            const float sample = audio[offset + index];
+            if (!std::isfinite(sample)) throw std::runtime_error("float WAV digest requires finite PCM");
+            block[index] = static_cast<double>(sample);
+            if (!little_endian) {
+                auto * bytes = reinterpret_cast<unsigned char *>(&block[index]);
+                std::reverse(bytes, bytes + sizeof(double));
+            }
+        }
+        hash.update(block.data(), count * sizeof(double));
+        offset += count;
+    }
+    return hash.hex();
+}
+

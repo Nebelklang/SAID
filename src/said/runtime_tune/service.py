@@ -156,7 +156,7 @@ class Benchmarks:
             return None, _said_display_copy['runtime_tune.service.message_3']
         reserve = getattr(host, "minimum_vram", {}).get(model, 0)
         if not profile_only and hw.gpu_mib < reserve:
-            return None, f'{_said_display_copy['runtime_tune.service.message_4']}{reserve}{_said_display_copy['runtime_tune.service.message_5']}'
+            return None, f"{_said_display_copy['runtime_tune.service.message_4']}{reserve}{_said_display_copy['runtime_tune.service.message_5']}"
         options = profiles.candidates(model, hw)
         if not options:
             return None, _said_display_copy['runtime_tune.service.message_6']

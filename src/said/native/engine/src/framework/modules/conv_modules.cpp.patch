@@ -1,0 +1,8 @@
+#include <cstdlib>
+    static const bool conv_f32 = [] {  // [drama3-dub v12g] trial: half-precision kernels computed in float32
+        const char * value = std::getenv("AUDIOCPP_CONV_F32");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (conv_f32 && (contiguous.type == GGML_TYPE_F16 || contiguous.type == GGML_TYPE_BF16)) {
+        return core::wrap_tensor(ggml_cast(ctx.ggml, contiguous.tensor, GGML_TYPE_F32), contiguous.shape, GGML_TYPE_F32);
+    }

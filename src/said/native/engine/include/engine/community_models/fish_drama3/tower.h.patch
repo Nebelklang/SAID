@@ -1,0 +1,28 @@
+    int valid_codes = 0;    // 0: original full head; positive: legal prefix [0, valid_codes).
+    int greedy_from = -1;  // -1: off; 1..9 refer to actual residual books q1..q9.
+    // [drama3-fast] Host copy of the layer caches after a prompt, and bringing it back (prompt_state_cache).
+    void save_prompt_state();
+    void restore_prompt_state();
+    // [drama3-fast prefix] prompt rows [first, first + steps) (hidden_rows starts with theirs); the caches as host bytes
+    void prefill_range(const std::vector<float> & hidden_rows, const std::vector<Drama3Frame> & frames, int64_t first,
+                       int64_t steps);
+    std::vector<uint8_t> export_state();
+    void import_state(const std::vector<uint8_t> & state);
+    // [drama3-fast batch] per-row copies of the layer caches on the device: at least `rows` slots, live -> slot, slot -> live
+    void ensure_slots(int64_t rows);
+    // [drama3-dub v8] dub_ref_bias: added to the attention mask at the prompt's reference audio rows while generating
+    void set_reference_bias(float bias, const std::vector<Drama3Frame> & prompt);
+    int64_t reference_key_count() const;
+    // [drama3-dub v13a] separate biases for the first run of reference audio rows (role reference) and the later runs
+    void set_reference_bias_parts(float first, float rest, const std::vector<Drama3Frame> & prompt);
+    int64_t reference_key_count_part(int part) const;
+    void save_slot(int64_t row);
+    void load_slot(int64_t row);
+    // [drama3-fast batch3] one tower step for rows 0..n-1 of the slots at one position: codes [row][residual_layers]
+    std::vector<std::vector<int32_t>> run_step_rows(const std::vector<std::vector<float>> & hidden,
+                                                    const std::vector<int32_t> & first_codes,
+                                                    const std::vector<std::vector<float>> & extra, int64_t position,
+                                                    const std::vector<std::vector<float>> & uniforms,
+                                                    const Drama3TowerSampling & sampling,
+                                                    // [drama3-dub v12] per row nine codes, -1 = draw this codebook
+                                                    const std::vector<std::vector<int32_t>> * forced = nullptr);

@@ -1,0 +1,505 @@
+{
+  "family": "fish_drama3",
+  "display_name": "Fish Audio Drama 3",
+  "description": "Fish Audio Drama 3 native MoE speech generation, voice cloning, and continuation.",
+  "category": "tts",
+  "status": "experimental",
+  "tasks": [
+    "tts",
+    "clone"
+  ],
+  "modes": [
+    "offline",
+    "streaming"
+  ],
+  "languages": [
+    "auto"
+  ],
+  "capabilities": {
+    "tts": [
+      "long_form"
+    ],
+    "clone": [
+      "speaker_reference"
+    ]
+  },
+  "runtime": {
+    "tags": [
+      "gguf"
+    ]
+  },
+  "options": {
+    "request": [
+      {
+        "name": "dub_prefix_consistent",
+        "type": "bool",
+        "description": "Offline seed batch only: force prefix residuals inside the tower so its caches match the supplied frames. Requires dub_prefix.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "encode_reference_only",
+        "type": "bool",
+        "description": "Prepare reference VQ codes without generating speech. Use the task API to receive drama3_reference_v1 acoustic-token artifacts.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "reference_text",
+        "type": "string",
+        "description": "Transcript of inline reference audio.",
+        "required": false
+      },
+      {
+        "name": "multi_reference_cond",
+        "type": "string",
+        "description": "Ordered references as JSON: [{text, audio_path or vq_codes}]. Speaker tags 0..15 select voices.",
+        "required": false
+      },
+      {
+        "name": "references",
+        "type": "string",
+        "description": "Alias of multi_reference_cond.",
+        "required": false
+      },
+      {
+        "name": "dub_soft_guide",
+        "type": "string",
+        "description": "Offline seed batch: JSON path with per-frame semantic token-ID lists. Inactive at gain 0.",
+        "required": false,
+        "default": ""
+      },
+      {
+        "name": "dub_soft_guide_gain",
+        "type": "float",
+        "description": "Additive raw-logit gain for guided semantic tokens; 0 disables guidance.",
+        "required": false,
+        "default": 0.0,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "dub_soft_guide_radius",
+        "type": "int",
+        "description": "Union of guide candidates in +/- this many frames; used only with positive gain.",
+        "required": false,
+        "default": 0,
+        "min": 0,
+        "max": 2
+      },
+      {
+        "name": "dub_soft_guide_ramp_frames",
+        "type": "int",
+        "description": "Optional linear fade at both ends of the guide; 0 means no fade.",
+        "required": false,
+        "default": 0,
+        "min": 0,
+        "max": 1024
+      },
+      {
+        "name": "previous_takes",
+        "type": "string",
+        "description": "Continuation/edit history as a JSON array of {text, vq_codes or audio_path}; a string generates that earlier take first.",
+        "required": false
+      },
+      {
+        "name": "previous_takes_file",
+        "type": "string",
+        "description": "JSON history file containing a take object or an ordered array of earlier takes. Avoids the Windows command-line length limit for VQ grids.",
+        "required": false
+      },
+      {
+        "name": "max_tokens",
+        "type": "int",
+        "description": "Maximum generated acoustic frames per text chunk (about 21.5 frames/second).",
+        "required": false,
+        "min": 1,
+        "default": 1024
+      },
+      {
+        "name": "max_new_tokens",
+        "type": "int",
+        "description": "Alias of max_tokens.",
+        "required": false,
+        "min": 1
+      },
+      {
+        "name": "text_chunk_size",
+        "type": "int",
+        "description": "Maximum characters per long-form chunk. drama3-lowmem default 60 (about one sentence), which avoids the stalls and skipped sentences seen with longer chunks.",
+        "required": false,
+        "min": 1,
+        "default": 60
+      },
+      {
+        "name": "text_chunk_mode",
+        "type": "enum",
+        "description": "Framework text chunking mode.",
+        "required": false,
+        "preset": "text_chunk_mode_full",
+        "default": "tag_aware"
+      },
+      {
+        "name": "dub_residual_legal",
+        "type": "bool",
+        "description": "Offline seed batch: sample residuals only from the codec vocabulary loaded from its weights. Normalization uses this legal subset.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "dub_residual_greedy_from",
+        "type": "int",
+        "description": "Offline seed batch: greedy from actual residual book q1..q9; -1 disables. Zero is invalid.",
+        "required": false,
+        "default": -1,
+        "min": -1,
+        "max": 9
+      },
+      {
+        "name": "dub_ref_bias",
+        "type": "float",
+        "description": "Offline seed batch: added to the tower attention mask at the prompt's reference audio rows while generating (weight times e^bias). 0 disables.",
+        "required": false,
+        "default": 0.0,
+        "min": -4.0,
+        "max": 4.0
+      },
+      {
+        "name": "dub_hidden_dump",
+        "type": "string",
+        "description": "Offline seed batch: path prefix; per seed row <prefix><n>.hidden.f32 with the backbone's last hidden state of every decided step.",
+        "required": false,
+        "default": ""
+      },
+      {
+        "name": "dub_steer",
+        "type": "string",
+        "description": "Offline seed batch: float32 file with hidden_size values, a direction added to the last hidden state before the main token is chosen.",
+        "required": false,
+        "default": ""
+      },
+      {
+        "name": "dub_steer_gain",
+        "type": "float",
+        "description": "Factor of dub_steer; 0 disables.",
+        "required": false,
+        "default": 0.0
+      },
+      {
+        "name": "dub_steer_tower",
+        "type": "bool",
+        "description": "The tower gets the steered hidden state too.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "temperature",
+        "type": "float",
+        "description": "Main and residual sampling temperature. Zero makes the initial draws greedy; semantic repeat redraws retain the fixed Drama 3 RAS settings.",
+        "required": false,
+        "min": 0,
+        "default": 1.0
+      },
+      {
+        "name": "top_p",
+        "type": "float",
+        "description": "Inclusive nucleus cutoff before top-k filtering, matching Drama 3.",
+        "required": false,
+        "min": 0,
+        "max": 1,
+        "default": 0.9
+      },
+      {
+        "name": "top_k",
+        "type": "int",
+        "description": "Top-k candidate count.",
+        "required": false,
+        "min": 1,
+        "default": 30
+      },
+      {
+        "name": "seed",
+        "type": "int",
+        "description": "Reproducible native sampling seed.",
+        "required": false,
+        "min": 0
+      },
+      {
+        "name": "stall_frames",
+        "type": "int",
+        "description": "drama3-lowmem: stop a take whose main token repeats this many frames in a row (a stuck silence, about 2.9 s at 64); 0 disables.",
+        "required": false,
+        "min": 0,
+        "default": 64
+      },
+      {
+        "name": "stall_retries",
+        "type": "int",
+        "description": "drama3-lowmem: offline only, regenerate a stalled or early-ended chunk up to this many times with another seed.",
+        "required": false,
+        "min": 0,
+        "default": 2
+      },
+      {
+        "name": "split_speaker_turns",
+        "type": "bool",
+        "description": "drama3-lowmem: generate each <|speaker:N|> turn as its own chunk, continuing from the previous one. On by default: in a 8-seed test two-speaker dialogues finished completely 8/8 with it and 4/8 without.",
+        "required": false,
+        "default": true
+      },
+      {
+        "name": "min_seconds_per_char",
+        "type": "float",
+        "description": "drama3-lowmem: offline only, regenerate a chunk whose audio is shorter than this many seconds per spoken character (an early stop); 0 disables.",
+        "required": false,
+        "min": 0,
+        "default": 0.02
+      }
+    ],
+    "session": [
+      {
+        "name": "backbone_prefill_cache_mb",
+        "type": "int",
+        "description": "Bounded cache of backbone prefill graphs, in MiB. Reuses exact shapes and their CUDA captures. One active graph is retained even if larger than this budget. Zero retains only the active graph.",
+        "required": false,
+        "min": 0,
+        "max": 4096,
+        "default": 256
+      },
+      {
+        "name": "tower_prefill_cache_mb",
+        "type": "int",
+        "description": "Bounded cache of audio-tower prefill graphs, in MiB. Reuses exact shapes and their CUDA captures. Zero disables it.",
+        "required": false,
+        "min": 0,
+        "max": 4096,
+        "default": 256
+      },
+      {
+        "name": "mapped_lm_head_rows",
+        "type": "bool",
+        "description": "Load the existing EOS and semantic head rows directly from a compatible mapped tensor.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "profile_first_audio",
+        "type": "bool",
+        "description": "Emit first-audio stage timings to stderr for performance diagnosis. Disabled by default.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "prefix_check",
+        "type": "bool",
+        "description": "[drama3-fast check] Debug: also prefill the whole prompt the plain way and print how far the voice-prefix path is from it.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "prefix_cache",
+        "type": "int",
+        "description": "[drama3-fast prefix] Voice-prefix cache entries (0 = off): the state after the system turn (instruction and references) is kept per system turn, and later lines of the same voice prefill only the rest of their prompt.",
+        "required": false,
+        "default": 0
+      },
+      {
+        "name": "prompt_state_cache",
+        "type": "bool",
+        "description": "[drama3-fast] Keep the state after the last prompt and restore it for a take with the same prompt rows (another seed) instead of prefilling again. The restored state is the prefilled one byte for byte. Disabled by default.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "context_length",
+        "type": "int",
+        "description": "Cache capacity for prompt plus generated frames; includes references and history.",
+        "required": false,
+        "min": 1,
+        "default": 2048
+      },
+      {
+        "name": "cpu_expert_layers",
+        "type": "string",
+        "description": "Number of the 40 expert layers kept in system RAM and evaluated on the CPU (0-40), or auto to pick the fewest that let the rest fit the free GPU memory (or vram_budget_gb). Dense layers and the tower use the selected backend.",
+        "required": false,
+        "default": "auto"
+      },
+      {
+        "name": "cuda_cpu_order_expert_layer",
+        "type": "int",
+        "description": "Use CPU AVX2 Q4_K arithmetic for one expert layer on CUDA. A selected CPU layer moves to CUDA. Requires an explicit CPU layer count. Experimental. -1 disables it.",
+        "required": false,
+        "min": -1,
+        "default": -1
+      },
+      {
+        "name": "vram_budget_gb",
+        "type": "float",
+        "description": "With cpu_expert_layers=auto, use at most this much GPU memory (GiB), for example to leave room for a desktop or another program.",
+        "required": false,
+        "min": 1
+      },
+      {
+        "name": "codec_backend",
+        "type": "enum",
+        "description": "Run the codec on the selected backend or on CPU.",
+        "required": false,
+        "values": [
+          "same",
+          "cpu"
+        ],
+        "default": "same"
+      },
+      {
+        "name": "offline_codec",
+        "type": "enum",
+        "description": "Offline codec decode: stream decodes frame by frame with constant memory; full builds one graph for the whole take (about 8 GiB of VRAM for 30 s).",
+        "required": false,
+        "values": [
+          "stream",
+          "full"
+        ],
+        "default": "stream"
+      },
+      {
+        "name": "profile_steps",
+        "type": "bool",
+        "description": "Print the average per-frame time of backbone, lm_head, sampling, tower and codec to stderr.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "teacher_dump",
+        "type": "string",
+        "description": "Validation only: directory that receives per-step hidden states and raw logits (see tools/reference).",
+        "required": false
+      },
+      {
+        "name": "teacher_frames",
+        "type": "string",
+        "description": "Validation only: JSON file of frames to force instead of sampling (use with teacher_dump).",
+        "required": false
+      },
+      {
+        "name": "split_codec_weights",
+        "type": "bool",
+        "description": "Load only the weights used by each backend when the reference encoder is on the CPU and the decoder is on the GPU.",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "reference_encoder",
+        "type": "enum",
+        "description": "drama3-lowmem: where reference audio is encoded. cpu (default) keeps the ~2 GiB encode graph for a 25 s clip off the GPU; it runs once per reference.",
+        "required": false,
+        "values": [
+          "cpu",
+          "same"
+        ],
+        "default": "cpu"
+      },
+      {
+        "name": "cpu_expert_placement",
+        "type": "string",
+        "description": "Which layers keep their experts on the CPU: first (default), last, or a layer list such as 24-39. Only the place of the experts changes, never what is computed.",
+        "required": false,
+        "default": "first"
+      }
+    ],
+    "load": []
+  },
+  "ui": {
+    "recommended_package": "fish_drama3_q4_experts_q8_backbone",
+    "tags": [
+      "TTS",
+      "Clone",
+      "GGUF"
+    ],
+    "docs": [
+      "docs/models/fish_drama3.md",
+      "docs/gguf.md"
+    ]
+  },
+  "package_defaults": {
+    "download": {
+      "kind": "huggingface_snapshot",
+      "repo": "Jmica/Drama-3-GGUF",
+      "revision": "main",
+      "gated": false
+    }
+  },
+  "packages": [
+    {
+      "id": "fish_drama3_q4_experts_q8_backbone",
+      "display_name": "Drama 3 Q4_K experts / Q8_0 backbone",
+      "description": "Mixed quantization with Q4_K routed experts, Q8_0 backbone matrices, and FP16 audio tower/codec.",
+      "default": true,
+      "format": "gguf",
+      "precision": "q4_k",
+      "target_directory": "Drama-3-GGUF",
+      "files": [
+        "drama-3-backbone-8bit-experts-Q4_K_S.gguf"
+      ]
+    },
+    {
+      "id": "fish_drama3_q3_experts_q8_backbone",
+      "display_name": "Drama 3 Q3_K experts / Q8_0 backbone",
+      "description": "Mixed quantization with Q3_K routed experts, Q8_0 backbone matrices, and FP16 audio tower/codec. Experimental delivery quality.",
+      "format": "gguf",
+      "precision": "q3_k",
+      "target_directory": "Drama-3-GGUF",
+      "files": [
+        "drama-3-backbone-8bit-experts-Q3_K_S.gguf"
+      ]
+    },
+    {
+      "id": "fish_drama3_q2_experts_q8_backbone",
+      "display_name": "Drama 3 Q2_K experts / Q8_0 backbone",
+      "description": "Mixed quantization with Q2_K routed experts, Q8_0 backbone matrices, and FP16 audio tower/codec. Use the documented CPU offload settings for smaller GPUs.",
+      "format": "gguf",
+      "precision": "q2_k",
+      "target_directory": "Drama-3-GGUF",
+      "files": [
+        "drama-3-backbone-8bit-experts-Q2_K.gguf"
+      ]
+    },
+    {
+      "id": "fish_drama3_q4_backbone",
+      "display_name": "Drama 3 Q4_K experts / Q4_K backbone",
+      "description": "Q4_K routed experts and backbone matrices, Q4_0 text embedding, and FP16 audio tower/codec. Experimental delivery quality.",
+      "format": "gguf",
+      "precision": "q4_k",
+      "target_directory": "Drama-3-GGUF",
+      "files": [
+        "drama-3-backbone-4bit-experts-Q4_K_S.gguf"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "format": "gguf",
+      "roots": {
+        "model": ".",
+        "weights": "$gguf"
+      },
+      "files": {
+        "config": "model:config.json",
+        "tokenizer_config": "model:tokenizer_config.json",
+        "tokenizer_json": "model:tokenizer.json"
+      },
+      "tensors": {
+        "model_weights": {
+          "source": "weights:",
+          "prefix": "model_weights"
+        },
+        "codec_weights": {
+          "source": "weights:",
+          "prefix": "codec_weights"
+        }
+      }
+    }
+  ],
+  "schema_version": 1,
+  "dependencies": []
+}

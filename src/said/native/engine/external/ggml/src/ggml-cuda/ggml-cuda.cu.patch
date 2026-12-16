@@ -1,0 +1,374 @@
+#include "ggml-cuda/expert-cpu-order.cuh"
+#include <cstring>
+
+#if defined(USE_CUDA_GRAPH) && CUDART_VERSION >= 12000 && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+#define GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS 1
+#endif
+
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+namespace {
+struct cuda_flight_event {
+    uint64_t         ordinal;
+    const char *     action;
+    const void *     owner;
+    uintptr_t        address;
+    uintptr_t        resource;
+    uint64_t         value;
+    uint64_t         extra;
+};
+
+struct cuda_flight_buffer {
+    std::array<cuda_flight_event, 1024> events{};
+    size_t written = 0;
+};
+
+std::atomic<uint64_t> cuda_flight_ordinal{0};
+thread_local cuda_flight_buffer cuda_flight;
+
+bool cuda_flight_enabled() {
+    static const bool enabled = std::getenv("GGML_CUDA_GRAPH_TRACE_FLIGHT") != nullptr &&
+        std::getenv("GGML_CUDA_GRAPH_TRACE_DIR") != nullptr;
+    return enabled;
+}
+
+void record_cuda_flight(const char * action, const void * owner, uintptr_t address = 0, uintptr_t resource = 0,
+        uint64_t value = 0, uint64_t extra = 0) {
+    if (!cuda_flight_enabled()) {
+        return;
+    }
+    const uint64_t ordinal = cuda_flight_ordinal.fetch_add(1, std::memory_order_relaxed) + 1;
+    cuda_flight.events[cuda_flight.written++ % cuda_flight.events.size()] =
+        {ordinal, action, owner, address, resource, value, extra};
+}
+
+void dump_cuda_flight(const char * label) {
+    if (!cuda_flight_enabled() || cuda_flight.written == 0) {
+        return;
+    }
+    const char * dir = std::getenv("GGML_CUDA_GRAPH_TRACE_DIR");
+    if (!dir || !*dir) {
+        return;
+    }
+    const size_t count = std::min(cuda_flight.events.size(), cuda_flight.written);
+    const size_t first = cuda_flight.written - count;
+    const auto & tail = cuda_flight.events[(cuda_flight.written - 1) % cuda_flight.events.size()];
+    const std::string path = std::string(dir) + "/" + label + "-flight-" + std::to_string(tail.ordinal) + ".tsv";
+    FILE * file = std::fopen(path.c_str(), "w");
+    if (!file) {
+        std::fprintf(stderr, "CUDA_GRAPH_TRACE flight_write_failed=%s\n", label);
+        return;
+    }
+    std::fprintf(file, "ordinal\taction\towner\taddress\tresource\tvalue\textra\n");
+    for (size_t i = first; i < cuda_flight.written; ++i) {
+        const auto & event = cuda_flight.events[i % cuda_flight.events.size()];
+        std::fprintf(file, "%" PRIu64 "\t%s\t%p\t%" PRIxPTR "\t%" PRIxPTR "\t%" PRIu64 "\t%" PRIu64 "\n",
+            event.ordinal, event.action, event.owner, event.address, event.resource, event.value, event.extra);
+    }
+    std::fclose(file);
+    std::fprintf(stderr, "CUDA_GRAPH_TRACE flight=%s events=%zu written=%zu\n", label, count, cuda_flight.written);
+}
+}  // namespace
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+    dump_cuda_flight("fatal");
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+            record_cuda_flight("vmm_release", this, pool_addr, 0, pool_size, device);
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+                record_cuda_flight("vmm_reserve", this, pool_addr, 0, CUDA_POOL_VMM_MAX_SIZE, device);
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+            record_cuda_flight("vmm_map", this, start_ptr, pool_addr, reserve_size, pool_size);
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+        record_cuda_flight("vmm_alloc", this, reinterpret_cast<uintptr_t>(ptr), pool_addr, size, pool_used);
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+        record_cuda_flight("vmm_free", this, reinterpret_cast<uintptr_t>(ptr), pool_addr, size, pool_used);
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+            record_cuda_flight("cublas_destroy", this, reinterpret_cast<uintptr_t>(cublas_handles[i]), 0, i);
+#endif
+static cublasStatus_t ggml_cuda_bind_blas_stream(ggml_backend_cuda_context & ctx, int device, cudaStream_t stream) {
+    const auto handle = ctx.cublas_handle(device);
+    const auto status = cublasSetStream(handle, stream);
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+    record_cuda_flight("cublas_set_stream", &ctx, reinterpret_cast<uintptr_t>(handle),
+            reinterpret_cast<uintptr_t>(stream), device, status);
+#endif
+    return status;
+}
+
+        CUBLAS_CHECK(ggml_cuda_bind_blas_stream(ctx, id, stream));
+        CUBLAS_CHECK(ggml_cuda_bind_blas_stream(ctx, id, stream));
+        CUBLAS_CHECK(ggml_cuda_bind_blas_stream(ctx, id, stream));
+    CUBLAS_CHECK(ggml_cuda_bind_blas_stream(ctx, ctx.device, main_stream));
+    if ((!is_mul_mat && !is_mul_mat_id) || ggml_cuda_uses_expert_cpu_order(ffn_up) ||
+        ggml_cuda_uses_expert_cpu_order(ffn_gate)) {
+    if (ggml_cuda_uses_expert_cpu_order(tensor)) {
+        return false;
+    }
+    if (ggml_cuda_uses_expert_cpu_order(dst)) {
+        ggml_cuda_mul_mat_id_expert_cpu_order(ctx, dst);
+        return;
+    }
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+    if (cuda_flight_enabled()) {
+        record_cuda_flight(ggml_op_name(dst->op), &ctx, reinterpret_cast<uintptr_t>(dst->data),
+                reinterpret_cast<uintptr_t>(ctx.stream()), ggml_nbytes(dst), dst->type);
+    }
+#endif
+                    if (std::strcmp(dst->name, "fish_drama3:q4k_cpu_swiglu") == 0) {
+                        ggml_cuda_swiglu_expert_cpu_order(ctx, dst);
+                    } else {
+                        ggml_cuda_op_swiglu(ctx, dst);
+                    }
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+// Opt-in diagnostics for the native CUDA runtime. The ordinary launch path keeps
+// its original API, capture boundaries, and error handling.
+namespace {
+struct graph_trace_counters {
+    std::atomic<uint64_t> captures{0};
+    std::atomic<uint64_t> instantiates{0};
+    std::atomic<uint64_t> updates{0};
+    std::atomic<uint64_t> launches{0};
+};
+
+graph_trace_counters graph_trace_counts;
+std::mutex graph_trace_files;
+thread_local int graph_trace_last_update = -1;
+thread_local int graph_trace_last_update_result = -1;
+thread_local const void * graph_trace_last_update_key = nullptr;
+
+const char * graph_trace_dir() {
+    static const char * dir = std::getenv("GGML_CUDA_GRAPH_TRACE_DIR");
+    return dir && *dir ? dir : nullptr;
+}
+
+void graph_trace_sync(ggml_backend_cuda_context * ctx, const char * boundary) {
+    static const char * requested = std::getenv("GGML_CUDA_GRAPH_TRACE_SYNC");
+    if (!graph_trace_dir() || !requested || std::strcmp(requested, boundary) != 0) {
+        return;
+    }
+
+    cudaError_t status;
+    cudaStreamCaptureStatus capture = cudaStreamCaptureStatusNone;
+    {
+        // The lock excludes another GGML capture starting during this diagnostic call.
+        std::lock_guard<std::mutex> lock(ggml_cuda_lock);
+        if (ggml_cuda_lock_counter.load(std::memory_order_relaxed) != 0) {
+            std::fprintf(stderr, "CUDA_GRAPH_TRACE sync_skipped=%s reason=other_ggml_capture\n", boundary);
+            return;
+        }
+        status = cudaStreamIsCapturing(ctx->stream(), &capture);
+        if (status == cudaSuccess && capture != cudaStreamCaptureStatusNone) {
+            std::fprintf(stderr, "CUDA_GRAPH_TRACE sync_skipped=%s capture=%d\n", boundary, int(capture));
+            return;
+        }
+        if (status == cudaSuccess) {
+            status = cudaStreamSynchronize(ctx->stream());
+        }
+    }
+    std::fprintf(stderr, "CUDA_GRAPH_TRACE sync=%s status=%d stream=%p\n",
+            boundary, int(status), static_cast<void *>(ctx->stream()));
+    CUDA_CHECK(status);
+}
+
+void graph_trace_tensor(FILE * file, int node, int input, const ggml_tensor * tensor) {
+    std::fprintf(file, "%d\t%d\t%s\t%s\t%s\t%" PRId64 ",%" PRId64 ",%" PRId64 ",%" PRId64
+            "\t%zu,%zu,%zu,%zu\t%p\t%p\t%p\t%p\t%zu\n",
+            node, input, tensor->name, ggml_op_name(tensor->op), ggml_type_name(tensor->type),
+            tensor->ne[0], tensor->ne[1], tensor->ne[2], tensor->ne[3],
+            tensor->nb[0], tensor->nb[1], tensor->nb[2], tensor->nb[3],
+            static_cast<const void *>(tensor), tensor->data, static_cast<void *>(tensor->buffer),
+            static_cast<void *>(tensor->view_src), tensor->view_offs);
+}
+
+void graph_trace_snapshot(const char * label, cudaGraph_t graph, const ggml_cgraph * cgraph,
+        cudaGraphNode_t error_node) {
+    const std::string prefix = std::string(graph_trace_dir()) + "/" + label;
+    std::lock_guard<std::mutex> lock(graph_trace_files);
+    size_t nodes = 0;
+    size_t edges = 0;
+    const auto node_status = graph ? cudaGraphGetNodes(graph, nullptr, &nodes) : cudaErrorInvalidValue;
+    const auto edge_status = graph ? cudaGraphGetEdges(graph, nullptr, nullptr, &edges) : cudaErrorInvalidValue;
+    const auto dot_status = graph ? cudaGraphDebugDotPrint(
+            graph, (prefix + ".dot").c_str(), cudaGraphDebugDotFlagsVerbose | cudaGraphDebugDotFlagsHandles)
+            : cudaErrorInvalidValue;
+    std::fprintf(stderr, "CUDA_GRAPH_TRACE snapshot=%s graph=%p ggml_nodes=%d cuda_nodes=%zu node_status=%d"
+            " cuda_edges=%zu edge_status=%d dot_status=%d\n", label, static_cast<void *>(graph),
+            cgraph->n_nodes, nodes, int(node_status), edges, int(edge_status), int(dot_status));
+    if (error_node) {
+        cudaGraphNodeType type{};
+        const auto type_status = cudaGraphNodeGetType(error_node, &type);
+        if (type_status == cudaSuccess && type == cudaGraphNodeTypeKernel) {
+            cudaKernelNodeParams params{};
+            const auto param_status = cudaGraphKernelNodeGetParams(error_node, &params);
+            std::fprintf(stderr, "CUDA_GRAPH_TRACE error_node=%p type=%d params_status=%d fn=%p"
+                    " grid=%u,%u,%u block=%u,%u,%u shared_bytes=%u\n",
+                    static_cast<void *>(error_node), int(type), int(param_status), params.func,
+                    params.gridDim.x, params.gridDim.y, params.gridDim.z, params.blockDim.x,
+                    params.blockDim.y, params.blockDim.z, params.sharedMemBytes);
+        } else {
+            std::fprintf(stderr, "CUDA_GRAPH_TRACE error_node=%p type=%d type_status=%d\n",
+                    static_cast<void *>(error_node), int(type), int(type_status));
+        }
+    }
+
+    FILE * file = std::fopen((prefix + ".tsv").c_str(), "w");
+    if (!file) {
+        std::fprintf(stderr, "CUDA_GRAPH_TRACE snapshot=%s tensors=write_failed\n", label);
+        return;
+    }
+    std::fprintf(file, "node\tinput\tname\top\ttype\tshape\tstrides\ttensor\tdata\tbuffer\tview\toffset\n");
+    for (int i = 0; i < cgraph->n_nodes; ++i) {
+        const ggml_tensor * node = cgraph->nodes[i];
+        graph_trace_tensor(file, i, -1, node);
+        for (int j = 0; j < GGML_MAX_SRC; ++j) {
+            if (node->src[j]) {
+                graph_trace_tensor(file, i, j, node->src[j]);
+            }
+        }
+    }
+    std::fclose(file);
+}
+
+void graph_trace_instantiate(ggml_backend_cuda_context * ctx, const ggml_cgraph * cgraph, const void * key,
+        ggml_cuda_graph * graph, const char * phase) {
+    static const bool legacy = std::getenv("GGML_CUDA_GRAPH_TRACE_LEGACY") != nullptr;
+    static const bool pre_dot = std::getenv("GGML_CUDA_GRAPH_TRACE_PRE_DOT") != nullptr;
+    const auto peek = cudaPeekAtLastError();
+    if (pre_dot) {
+        graph_trace_snapshot("candidate", graph->graph, cgraph, nullptr);
+    }
+    cudaGraphInstantiateParams params{};
+    params.result_out = cudaGraphInstantiateError;
+    auto status = legacy ? cudaGraphInstantiate(&graph->instance, graph->graph, nullptr, nullptr, 0)
+                         : cudaGraphInstantiateWithParams(&graph->instance, graph->graph, &params);
+    record_cuda_flight("instantiate", ctx, reinterpret_cast<uintptr_t>(graph->graph),
+            reinterpret_cast<uintptr_t>(key), graph->uid, status);
+    std::fprintf(stderr, "CUDA_GRAPH_TRACE instantiate=%" PRIu64 " phase=%s api=%s status=%d name=%s"
+            " result=%d err_node=%p before=%d ctx=%p device=%d key=%p uid=%" PRIu64 " graph=%p exec=%p"
+            " cache_entries=%zu captures=%" PRIu64 " updates=%" PRIu64 " launches=%" PRIu64
+            " previous_update=%d previous_update_result=%d previous_update_key=%p\n",
+            ++graph_trace_counts.instantiates, phase, legacy ? "legacy" : "with_params", int(status),
+            cudaGetErrorName(status), legacy ? -1 : int(params.result_out), static_cast<void *>(params.errNode_out),
+            int(peek), static_cast<void *>(ctx), ctx->device, key, graph->uid, static_cast<void *>(graph->graph),
+            static_cast<void *>(graph->instance), ctx->cuda_graphs.size(), graph_trace_counts.captures.load(),
+            graph_trace_counts.updates.load(), graph_trace_counts.launches.load(),
+            graph_trace_last_update, graph_trace_last_update_result, graph_trace_last_update_key);
+    if (status != cudaSuccess) {
+        // Preserve the original status while making a best-effort dump after the failure.
+        const auto last = cudaGetLastError();
+        std::fprintf(stderr, "CUDA_GRAPH_TRACE after_instantiate=%d\n", int(last));
+    }
+    static const bool record_one_success = std::getenv("GGML_CUDA_GRAPH_TRACE_FLIGHT_OK") != nullptr;
+    thread_local bool recorded_success = false;
+    if (status == cudaSuccess && record_one_success && !recorded_success && cgraph->n_nodes >= 16) {
+        dump_cuda_flight("control");
+        recorded_success = true;
+    }
+    graph_trace_snapshot(status == cudaSuccess ? "last-ok" : "failed", graph->graph, cgraph, params.errNode_out);
+    std::fflush(stderr);
+    CUDA_CHECK(status);
+}
+}  // namespace
+#endif
+
+static void ggml_cuda_graph_update_executable(ggml_backend_cuda_context * cuda_ctx, const void * graph_key,
+        const ggml_cgraph * cgraph) {
+    cudaGraphExecUpdateResultInfo result_info{};
+
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+    if (graph_trace_dir()) {
+        graph_trace_last_update = int(stat);
+        graph_trace_last_update_result = int(result_info.result);
+        graph_trace_last_update_key = graph_key;
+        record_cuda_flight("graph_update", cuda_ctx, reinterpret_cast<uintptr_t>(graph->graph),
+                reinterpret_cast<uintptr_t>(graph_key), stat, result_info.result);
+        std::fprintf(stderr, "CUDA_GRAPH_TRACE update=%" PRIu64 " status=%d result=%d err_node=%p"
+                " err_from_node=%p key=%p uid=%" PRIu64 " graph=%p exec=%p\n",
+                ++graph_trace_counts.updates, int(stat), int(result_info.result),
+                static_cast<void *>(result_info.errorNode), static_cast<void *>(result_info.errorFromNode),
+                graph_key, graph->uid, static_cast<void *>(graph->graph), static_cast<void *>(graph->instance));
+    }
+#else
+    GGML_UNUSED(cgraph);
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+        if (graph_trace_dir()) {
+            graph_trace_instantiate(cuda_ctx, cgraph, graph_key, graph, "update_fallback");
+        } else
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+            if (graph_trace_dir()) {
+                const auto before = cudaPeekAtLastError();
+                cudaStreamCaptureStatus capture = cudaStreamCaptureStatusNone;
+                unsigned long long capture_id = 0;
+                cudaGraph_t capturing = nullptr;
+                const auto query = cudaStreamGetCaptureInfo(cuda_ctx->stream(), &capture, &capture_id, &capturing);
+                const auto end = cudaStreamEndCapture(cuda_ctx->stream(), &graph->graph);
+                record_cuda_flight("capture_end", cuda_ctx, reinterpret_cast<uintptr_t>(graph->graph),
+                        reinterpret_cast<uintptr_t>(graph_key), capture_id, end);
+                std::fprintf(stderr, "CUDA_GRAPH_TRACE end=%" PRIu64 " status=%d before=%d query=%d capture=%d"
+                        " capture_id=%llu key=%p uid=%" PRIu64 " capturing=%p graph=%p stream=%p\n",
+                        ++graph_trace_counts.captures, int(end), int(before), int(query), int(capture),
+                        capture_id, graph_key, graph->uid, static_cast<void *>(capturing),
+                        static_cast<void *>(graph->graph), static_cast<void *>(cuda_ctx->stream()));
+                CUDA_CHECK(end);
+            } else
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+        if (cuda_graph_update_required) {
+            graph_trace_sync(cuda_ctx, "after_capture");
+        }
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+            if (graph_trace_dir()) {
+                graph_trace_instantiate(cuda_ctx, cgraph, graph_key, graph, "first");
+            } else
+#endif
+            ggml_cuda_graph_update_executable(cuda_ctx, graph_key, cgraph);
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+        if (graph_trace_dir()) {
+            ++graph_trace_counts.launches;
+            graph_trace_sync(cuda_ctx, "after_launch");
+        }
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+        graph_trace_sync(cuda_ctx, "before_capture");
+#endif
+#ifdef GGML_CUDA_NATIVE_GRAPH_DIAGNOSTICS
+        if (graph_trace_dir()) {
+            const auto before = cudaPeekAtLastError();
+            const auto status = cudaStreamBeginCapture(cuda_ctx->stream(), cudaStreamCaptureModeRelaxed);
+            record_cuda_flight("capture_begin", cuda_ctx, reinterpret_cast<uintptr_t>(cuda_ctx->stream()),
+                    reinterpret_cast<uintptr_t>(graph_key), cgraph->uid, status);
+            std::fprintf(stderr, "CUDA_GRAPH_TRACE begin status=%d before=%d key=%p uid=%" PRIu64 " stream=%p\n",
+                    int(status), int(before), graph_key, cgraph->uid, static_cast<void *>(cuda_ctx->stream()));
+            CUDA_CHECK(status);
+        } else
+#endif
+
+#if defined(_WIN32) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+static bool ggml_backend_cuda_get_wddm_luid(ggml_backend_t backend, char * luid, unsigned * node_mask) {
+    if (!backend || !ggml_backend_is_cuda(backend) || !luid || !node_mask) {
+        return false;
+    }
+    auto * ctx = static_cast<ggml_backend_cuda_context *>(backend->context);
+    cudaDeviceProp properties{};
+    if (cudaGetDeviceProperties(&properties, ctx->device) != cudaSuccess || properties.tccDriver ||
+            !properties.luidDeviceNodeMask) {
+        return false;
+    }
+    memcpy(luid, properties.luid, sizeof(properties.luid));
+    *node_mask = properties.luidDeviceNodeMask;
+    return true;
+}
+#endif
+#if defined(_WIN32) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+    if (strcmp(name, "ggml_backend_cuda_get_wddm_luid") == 0) {
+        return (void *)ggml_backend_cuda_get_wddm_luid;
+    }
+#endif

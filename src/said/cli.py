@@ -26,6 +26,17 @@ def build_parser(*, include_private=True):
             child.add_argument("--job", type=Path, required=True)
         return child
 
+    drama = commands("drama", "Local Drama 3 speech")
+    for action in ("preview", "benchmark"):
+        child = operation(drama, action, "Render a local Drama 3 speech sample")
+        child.add_argument("--model", type=Path, required=True)
+        child.add_argument("--text", required=action == "preview", default="Hello from the local studio.")
+        child.add_argument("--seconds", type=float, default=8)
+        child.add_argument("--threads", type=int, default=4)
+        child.add_argument("--backend", choices=("cpu", "cuda", "metal", "hip", "vulkan"), default="cpu")
+        if action == "preview":
+            child.add_argument("--out", type=Path, required=True)
+
     def browser_options(child):
         from said.ui.locales import interface_language_options
         child.add_argument("--port", type=int, help="Local interface port. Use 0 for an available port.")
@@ -548,6 +559,15 @@ def _media_audio(args):
 
 
 def dispatch(args):
+    if args.group == "drama":
+        import base64
+        from said.native.runtime import render
+        result = render(args.model, args.text, seconds=args.seconds, backend=args.backend, threads=args.threads)
+        payload = result.pop("audio")
+        if args.command == "preview":
+            with args.out.open("xb") as target:
+                target.write(base64.b64decode(payload))
+        return result
     if args.group == "capabilities":
         from said.core import capabilities
         return capabilities.dispatch(args)

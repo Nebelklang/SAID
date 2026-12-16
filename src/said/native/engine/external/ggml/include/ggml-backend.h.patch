@@ -1,0 +1,7 @@
+    // Observe the host submission of a split after its input transfers have been handled.
+    // The end notification follows submission, not completion on an asynchronous backend.
+    // Callbacks must not throw, and are not retained after the synchronous call returns.
+    typedef void (*ggml_backend_sched_split_callback)(ggml_backend_t backend, bool entering, void * user_data);
+    GGML_API enum ggml_status ggml_backend_sched_graph_compute_with_split_callback(
+        ggml_backend_sched_t sched, struct ggml_cgraph * graph,
+        ggml_backend_sched_split_callback callback, void * user_data);

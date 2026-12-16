@@ -1,0 +1,138 @@
+"""Offline regression tests for SAID's local Drama 3 path."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import wave
+
+import pytest
+
+from said.native import meaning_anchors, prosody_transfer, runtime, sources
+from said.core import model_readiness as ready
+
+
+def test_line_budget_and_role_separation():
+    plan = runtime.compile_line("Hands off, Alex!", 2, direction="quiet ending")
+    assert plan == {"frames":43, "spoken":"Hands off, Alex!", "direction":"quiet ending"}
+    for text in ("", "[speaker] example", "--model", "<role>", "a"*401):
+        with pytest.raises(ValueError):
+            runtime.compile_line(text, 2)
+
+
+def test_alignment_and_unvoiced():
+    def row(f0):
+        return {"start_s":0.0, "duration_s":0.2, "f0_hz":f0, "clear":1}
+    out = meaning_anchors.targets({"0":[1], "1":[0]}, [row(100), row(150)], [row(120), row(None)])
+    assert out[0]["shift_st"] == pytest.approx(3.86, abs=.01)
+    assert out[1]["shift_st"] == 0
+    assert len(meaning_anchors.word_offsets(out)) == 1
+    group = {"median_hz":100, "level_db":-20}
+    same = {**group, "groups":[group]}
+    assert prosody_transfer.plan(same, same)[0]["shift_st"] == 0
+
+
+def test_source_and_patch_guard(tmp_path, monkeypatch):
+    monkeypatch.setattr(sources, "SOURCE",tmp_path)
+    (tmp_path/"line.cpp.patch").write_text("new\n", encoding="utf-8")
+    sha = lambda data: hashlib.sha256(data).hexdigest()
+    pin = [sha(b"one\nold\n"), sha(b"one\nnew\n"), [[1,2,4]]]
+    assert sources.restore("line.cpp",b"one\r\nold\r\n",pin) == b"one\nnew\n"
+    with pytest.raises(ValueError,match="upstream_file_changed"):
+        sources.restore("line.cpp",b"wrong",pin)
+    (tmp_path/"line.cpp.patch").write_bytes(b"bad\n")
+    with pytest.raises(ValueError,match="native_patch_changed"):
+        sources.restore("line.cpp",b"one\nold\n",pin)
+
+
+def test_untrusted_archive(tmp_path, monkeypatch):
+    archive = tmp_path/"source"
+    archive.write_bytes(b"invalid")
+    monkeypatch.setenv("SAID_DRAMA_SOURCE_ARCHIVE",str(archive))
+    with pytest.raises(ValueError,match="upstream_hash_mismatch"):
+        sources.archive(tmp_path)
+
+
+@pytest.mark.parametrize("variant",tuple(ready.DRAMA_VARIANTS))
+def test_variant_bound_to_bytes(tmp_path, monkeypatch, variant):
+    data = b"GGUF" + variant.encode()
+    model = tmp_path / "renamed.gguf"
+    model.write_bytes(data)
+    artifact = ready.Artifact("demo.gguf",len(data),hashlib.sha256(data).hexdigest(),"")
+    monkeypatch.setattr(runtime,"DRAMA_VARIANTS",{variant:artifact})
+    monkeypatch.setattr(ready,"DRAMA_VARIANTS",{variant:artifact})
+    provider = ready.AlphaModelReadiness(tmp_path,None,None,installed_model=model)
+    provider.prepare_standard()
+    assert provider.checked_model() == model
+    assert runtime.identify(model) == (variant,artifact)
+    model.write_bytes(b"?"*len(data))
+    with pytest.raises(ValueError,match="drama_model_pin_mismatch"):
+        runtime.identify(model)
+
+
+def test_preview_checks_output_and_uses_selected_model(tmp_path, monkeypatch):
+    model = tmp_path/"test.gguf"
+    model.write_bytes(b"fixture")
+    monkeypatch.setattr(runtime,"identify",lambda f: ("q3",ready.DRAMA_VARIANTS["q3"]))
+    monkeypatch.setattr(runtime,"ensure_runtime",lambda root,backend: root/"engine")
+    def run(cmd, **kwargs):
+        assert cmd[cmd.index("--model")+1] == str(model)
+        assert cmd[cmd.index("--max-tokens")+1] == "43"
+        with wave.open(cmd[cmd.index("--out")+1],"wb") as w:
+            w.setparams((1,2,44100,0,"NONE",""))
+            w.writeframes(b"\0\1"*2048)
+        report = {"schema":"drama3_generation_v1","data":{"frames":1,"failed_chunks":0,"reached_limit":False}}
+        return subprocess.CompletedProcess(cmd,0,b"custom_schema_output="+json.dumps(report).encode())
+    monkeypatch.setattr(runtime.subprocess,"run",run)
+    result = runtime.render(model,"Hello",seconds=2,root=tmp_path)
+    assert result["samples"] == 2048 and result["variant"] == "q3" and result["review_required"]
+    assert not list(tmp_path.glob("voice-*"))
+
+
+@pytest.mark.parametrize("variant", ("q4-speech", "q5", "q6", "q8", "f16"))
+def test_integrated_codec_uses_the_selected_gguf(tmp_path, monkeypatch, variant):
+    from said.native import speech_codec
+    model = tmp_path / "selected.gguf"
+    model.write_bytes(b"fixture")
+    monkeypatch.setattr(runtime,"identify",lambda f: (variant,ready.DRAMA_VARIANTS[variant]))
+    monkeypatch.setattr(runtime,"ensure_runtime",lambda *a: pytest.fail("wrong engine"))
+    monkeypatch.setattr(speech_codec,"runtime",lambda root,backend,work: work/"speech")
+    def run(cmd, **kwargs):
+        assert cmd[1:3] == ["tts", str(model)]
+        assert cmd[cmd.index("--voice")+1] == "none"
+        assert float(cmd[cmd.index("--max-seconds")+1]) == pytest.approx(43*2048/44100)
+        with wave.open(cmd[cmd.index("-o")+1],"wb") as w:
+            w.setparams((1,2,44100,0,"NONE",""))
+            w.writeframes(b"\0\1"*2048)
+        return subprocess.CompletedProcess(cmd,3,b"")
+    monkeypatch.setattr(runtime.subprocess,"run",run)
+    result = runtime.render(model,"Hello",seconds=2,root=tmp_path)
+    assert result["samples"] == 2048 and result["variant"] == variant and result["reached_limit"]
+    assert result["engine"] == "speech.cpp" and result["review_required"]
+    assert not list(tmp_path.glob("voice-*"))
+
+
+def test_no_implicit_gpu_backend_replacement(tmp_path):
+    from said.native import speech_codec
+    with pytest.raises(ValueError,match="unsupported_speech_backend"):
+        speech_codec.runtime(tmp_path,"cuda",tmp_path)
+
+
+@pytest.mark.parametrize("state", ["check_stale", "check_mismatch", "installing", "check_failed"])
+def test_invalid_selection_blocks_previous_model(tmp_path, state):
+    from said.core.model_setup import ModelSetup
+    setup = ModelSetup(tmp_path / "setup.json")
+    setup.drama_install = {"state":state}
+    class Previous:
+        def checked_model(self):
+            pytest.fail("stale selection fell back to the previous model")
+    setup.provider = Previous()
+    with pytest.raises(ValueError,match="model_not_ready"):
+        runtime.render_selected(setup, "Hello")
+
+
+def test_selected_model_cannot_switch_to_another_valid_variant(tmp_path, monkeypatch):
+    model = tmp_path / "test.gguf"
+    model.write_bytes(b"fixture")
+    monkeypatch.setattr(runtime,"identify",lambda f: ("q3",ready.DRAMA_VARIANTS["q3"]))
+    with pytest.raises(ValueError,match="drama_model_pin_mismatch"):
+        runtime.render(model, "Hello", root=tmp_path, expected_sha256=ready.DRAMA_VARIANTS["q2"].sha256)

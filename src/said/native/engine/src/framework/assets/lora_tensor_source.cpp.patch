@@ -1,0 +1,9 @@
+    }
+
+    std::optional<MappedTensorRange> mapped_tensor_range(
+        std::string_view name,
+        TensorStorageType storage_type,
+        const std::vector<int64_t> & expected_shape) const override {
+        const std::string key(name);
+        if (overrides_.find(key) != overrides_.end() || deltas_.find(key) != deltas_.end()) return std::nullopt;
+        return base_->mapped_tensor_range(name, storage_type, expected_shape);

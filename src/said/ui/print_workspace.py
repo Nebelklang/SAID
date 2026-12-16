@@ -629,7 +629,7 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
                                 if row[size] <= available:
                                     continue
                                 hint = (
-                                    f'{label}{_said_display_copy['ui.print_workspace.message_20']}{available}{_said_display_copy['ui.print_workspace.message_21']}{axis.upper()}{_said_display_copy['ui.print_workspace.message_22']}'
+                                    f"{label}{_said_display_copy['ui.print_workspace.message_20']}{available}{_said_display_copy['ui.print_workspace.message_21']}{axis.upper()}{_said_display_copy['ui.print_workspace.message_22']}"
                                     if available >= 4
                                     else f"{axis.upper()} verkleinern. Die Seite misst "
                                     f"{im.width} × {im.height} px."
@@ -641,7 +641,7 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
                                     else f"Reduce {axis.upper()}. The page is {im.width} × {im.height} px."
                                 )
                                 raise RegionOutsidePage(
-                                    f'{_said_display_copy['ui.print_workspace.message_23']}{int(k) + 1}{_said_display_copy['ui.print_workspace.message_24']}{number}{_said_display_copy['ui.print_workspace.message_25']}{hint}',
+                                    f"{_said_display_copy['ui.print_workspace.message_23']}{int(k) + 1}{_said_display_copy['ui.print_workspace.message_24']}{number}{_said_display_copy['ui.print_workspace.message_25']}{hint}",
                                     f"Page {int(k) + 1}, region {number} extends beyond the image. {advice}",
                                 )
         if op == "confirm":
@@ -935,7 +935,7 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
                 row = rows[index]
                 if row["w"] * row["h"] > MAX_FIT_PIXELS:
                     raise studio.BookMarkupError(
-                        f'{_said_display_copy['ui.print_workspace.message_6']}{MAX_FIT_PIXELS}{_said_display_copy['ui.print_workspace.message_7']}',
+                        f"{_said_display_copy['ui.print_workspace.message_6']}{MAX_FIT_PIXELS}{_said_display_copy['ui.print_workspace.message_7']}",
                         f"Region too large. Use Adjust region to reduce the area to at most {MAX_FIT_PIXELS} pixels.",
                     )
                 try:

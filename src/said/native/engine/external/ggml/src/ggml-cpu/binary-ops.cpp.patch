@@ -1,0 +1,3 @@
+    // [drama3-fast binop-strided] the fast paths below index src0 contiguously
+    const bool is_src0_strided = nb00 != sizeof(src0_t);
+        if (!is_src0_full_shape || is_src0_strided) {

@@ -1,0 +1,990 @@
+#include "cache_snapshot.h"
+#include "expert_balance_check.h"
+#include "expert_placement.h"
+#include "expert_routes.h"
+#include "expert_graph.h"
+#include "mapped_trial.h"
+#include "lane_follower_worker.h"
+#include "expert_placement_proof.h"
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
+#include <condition_variable>
+#include <exception>
+#include <future>
+#include <mutex>
+#include <string_view>
+#include <thread>
+#include <cstdlib>
+
+#ifdef AUDIOCPP_DRAMA3_NVTX
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <nvtx3/nvToolsExt.h>
+#endif
+    bool allocate(ggml_cgraph * graph, ggml_backend_t primary, ggml_backend_t cpu,
+                  said_placement::MappedGraph * mapped = nullptr) {
+        if (mapped && !cpu) throw std::invalid_argument("missing CPU for mapped node");
+            if (mapped) mapped->pin(scheduler_, cpu);
+            if (!scheduler_ || !ggml_backend_sched_alloc_graph(scheduler_, graph)) return false;
+            if (mapped) mapped->verify(scheduler_, cpu);
+            return true;
+    ggml_status compute(ggml_backend_t primary, ggml_cgraph * graph, const char * label,
+                        ggml_backend_sched_split_callback callback = nullptr, void * user_data = nullptr) {
+        if (!scheduler_) return core::compute_backend_graph(primary, graph, nullptr, label);
+        if (callback) return ggml_backend_sched_graph_compute_with_split_callback(scheduler_, graph, callback, user_data);
+        return ggml_backend_sched_graph_compute(scheduler_, graph);
+};
+
+bool trace_lane_splits() {
+#ifdef AUDIOCPP_DRAMA3_NVTX
+    static const bool enabled = [] {
+        const auto * option = std::getenv("DRAMA3_SAID_TRACE_SPLITS");
+        return option && std::string_view(option) == "1";
+    }();
+    return enabled;
+#else
+    return false;
+#endif
+}
+
+void push_lane_range(const char * name) noexcept {
+#ifdef AUDIOCPP_DRAMA3_NVTX
+    if (trace_lane_splits()) nvtxRangePushA(name);
+#else
+    (void)name;
+#endif
+}
+
+void pop_lane_range() noexcept {
+#ifdef AUDIOCPP_DRAMA3_NVTX
+    if (trace_lane_splits()) nvtxRangePop();
+#endif
+}
+
+class LaneTraceRange {
+public:
+    explicit LaneTraceRange(const char * name) noexcept { push_lane_range(name); }
+    ~LaneTraceRange() { pop_lane_range(); }
+    LaneTraceRange(const LaneTraceRange &) = delete;
+    LaneTraceRange & operator=(const LaneTraceRange &) = delete;
+};
+
+using said_placement::LaneFollowerWorker;
+
+class LaneSplitGate {
+public:
+    struct Lane {
+        LaneSplitGate & step;
+        ggml_backend_t cpu;
+        bool first;
+        bool saw_cpu = false;
+    };
+
+    bool wait_for_start() {
+        std::unique_lock<std::mutex> lock(start_mutex_);
+        ready_.wait(lock, [this] { return started_; });
+        return proceed_;
+    }
+
+    // In staggered mode, lane 0 releases the follower at its first CPU split or at graph completion.
+    void start_second_lane(bool proceed) {
+        std::lock_guard<std::mutex> lock(start_mutex_);
+        if (started_) return;
+        proceed_ = proceed;
+        started_ = true;
+        ready_.notify_one();
+    }
+
+    static void observe(ggml_backend_t backend, bool entering, void * user_data) noexcept {
+        auto & lane = *static_cast<Lane *>(user_data);
+        if (backend != lane.cpu) return;
+        if (entering) {
+            push_lane_range(lane.first ? "Drama3/lane0/mutex" : "Drama3/lane1/mutex");
+            lane.step.cpu_.lock();
+            pop_lane_range();
+            push_lane_range(lane.first ? "Drama3/lane0/cpu_split" : "Drama3/lane1/cpu_split");
+            lane.saw_cpu = true;
+            if (lane.first) lane.step.start_second_lane(true);
+        } else {
+            pop_lane_range();
+            lane.step.cpu_.unlock();
+        }
+    }
+
+private:
+    std::condition_variable ready_;
+    std::mutex start_mutex_;
+    std::mutex cpu_;
+    bool started_ = false;
+    bool proceed_ = false;
+// Match the CPU variant that actually supplies ggml_vec_silu_f32, including
+// dynamically loaded backends. The CUDA mirror is specific to its AVX2 branch.
+static bool uses_avx2_expert_math(ggml_backend_t cpu) {
+#if defined(__x86_64__) || defined(_M_X64)
+    constexpr unsigned daz = 1u << 6;
+    if ((_mm_getcsr() & (_MM_ROUND_MASK | _MM_FLUSH_ZERO_MASK | daz)) != 0) return false;
+    const auto device = cpu ? ggml_backend_get_device(cpu) : nullptr;
+    const auto reg = device ? ggml_backend_dev_backend_reg(device) : nullptr;
+    if (!reg) return false;
+    const auto features = reinterpret_cast<ggml_backend_get_features_t>(
+        ggml_backend_reg_get_proc_address(reg, "ggml_backend_get_features"));
+    bool avx2 = false, fma = false;
+    for (auto * feature = features ? features(reg) : nullptr; feature && feature->name; ++feature) {
+        if (!feature->value || std::string_view(feature->value) != "1") continue;
+        const std::string_view name(feature->name);
+        if (name == "AVX512") return false;
+        avx2 |= name == "AVX2";
+        fma |= name == "FMA";
+    }
+    return avx2 && fma;
+#else
+    (void) cpu;
+    return false;
+#endif
+}
+
+    bool cuda_cpu_order = false;
+    uint64_t balanced_projections_per_row = 0;
+    uint64_t active_list_per_row = 0;
+    uint64_t down_rows_per_row = 0;
+    uint64_t gate_up_pairs = 0;
+    std::unique_ptr<said_placement::MappedCpuTrial> trial;
+    const auto & c = config;
+    said_placement::validate(c.layers, c.cpu_expert_layers, c.cpu_expert_layer_mask, c.cuda_cpu_order_expert_layer);
+        const bool configured_cpu = said_placement::selected(c.cpu_expert_layer_mask, c.cpu_expert_layers, layer);
+        out.cuda_cpu_order = c.cuda_cpu_order_expert_layer == layer;
+        // An explicitly selected layer uses the CPU-order CUDA projection even if the
+        // regular placement keeps it on the host. The baseline placement stays intact.
+        const bool experts_on_cpu = configured_cpu && !out.cuda_cpu_order;
+        if (out.cuda_cpu_order) {
+            if (!weights->cpu_execution || !uses_avx2_expert_math(weights->cpu_execution->backend())) {
+                throw std::runtime_error("Drama 3 CUDA CPU-order experts require the AVX2/FMA CPU backend "
+                                         "without AVX512 and round-to-nearest with gradual underflow");
+            }
+            std::fprintf(stderr, "[said-cuda-order] expert_layer=%lld backend=cuda was_cpu=%d\n",
+                         static_cast<long long>(layer), configured_cpu ? 1 : 0);
+        }
+        auto & expert_store = weights->cpu_store && experts_on_cpu ? *weights->cpu_store : *weights->store;
+        if (weights->cpu_store && experts_on_cpu) {
+            if (said_balance::eligible(*out.expert_gate.tensor) && said_balance::eligible(*out.expert_up.tensor))
+                ++weights->gate_up_pairs;
+            const auto * down = out.expert_down.tensor;
+            if (down->type == GGML_TYPE_Q4_K && down->ne[0] == 512 && down->ne[1] == 2048 &&
+                down->ne[2] >= 8 && down->ne[2] <= 256) ++weights->down_rows_per_row;
+            for (const auto * projection : {out.expert_gate.tensor, out.expert_up.tensor}) {
+                if (said_balance::eligible(*projection)) ++weights->balanced_projections_per_row;
+            }
+            for (const auto * p : {out.expert_gate.tensor, out.expert_up.tensor, out.expert_down.tensor}) {
+                if (p->type == GGML_TYPE_Q4_K && p->ne[2] >= 8 && p->ne[2] <= 256 &&
+                    (said_balance::eligible(*p) || (p->ne[0] == 512 && p->ne[1] == 2048)))
+                    ++weights->active_list_per_row;
+            }
+        }
+        if (out.cuda_cpu_order && (out.expert_gate.tensor->type != GGML_TYPE_Q4_K ||
+                                   out.expert_up.tensor->type != GGML_TYPE_Q4_K ||
+                                   out.expert_down.tensor->type != GGML_TYPE_Q4_K)) {
+            throw std::runtime_error("Drama 3 CUDA CPU-order layer requires native Q4_K expert weights");
+        }
+        const auto name = c.lm_head_prefix + ".weight";
+        std::optional<std::vector<float>> rows;
+        if (c.mapped_lm_head_rows) {
+            rows = source.try_read_mapped_f32_rows(name, {c.vocab_size, c.hidden_size},
+                {{c.lm_head_eos, 1}, {c.lm_head_first, c.lm_head_count}});
+            std::fprintf(stderr, "[drama3_backbone] mapped_lm_head_rows=%d\n", rows ? 1 : 0);
+        }
+        std::vector<float> full;
+        if (!rows) {
+            full = source.require_f32(name, {c.vocab_size, c.hidden_size});
+            rows.emplace(static_cast<size_t>((c.lm_head_count + 1) * c.hidden_size));
+            std::copy_n(full.begin() + static_cast<size_t>(c.lm_head_eos) * c.hidden_size, c.hidden_size, rows->begin());
+            std::copy_n(full.begin() + static_cast<size_t>(c.lm_head_first) * c.hidden_size,
+                        static_cast<size_t>(c.lm_head_count * c.hidden_size), rows->begin() + c.hidden_size);
+        }
+            core::TensorShape::from_dims({c.lm_head_count + 1, c.hidden_size}), std::move(*rows));
+    const char * mapped_proof = std::getenv("DRAMA3_SAID_MAPPED_EXPERT_PROOF");
+    const char * trial = std::getenv("DRAMA3_SAID_CPU_MAPPED_TRIAL");
+    if (trial && (!*trial || std::string_view(trial) == "off" || std::string_view(trial) == "0")) trial = nullptr;
+    if (trial || (mapped_proof && std::string_view(mapped_proof) == "1")) {
+        said_placement::MappedExperts mapped(source, root);
+        int verified = 0;
+        for (int64_t layer = 0; layer < c.layers; ++layer) {
+            const auto & w = weights->layers[layer];
+            if (w.cuda_cpu_order || !said_placement::selected(c.cpu_expert_layer_mask, c.cpu_expert_layers, layer)) continue;
+            mapped.bind(static_cast<int>(layer), {w.expert_gate.tensor, w.expert_up.tensor, w.expert_down.tensor});
+            ++verified;
+        }
+        if (!verified) throw std::runtime_error("No mapped host expert layers to verify");
+        if (trial) {
+            if (!weights->cpu_execution || c.experts_per_token != 8 || c.experts != 256 ||
+                c.hidden_size != 2048 || c.intermediate_size != 512)
+                throw std::runtime_error("Invalid mapped CPU trial configuration");
+            weights->trial = std::make_unique<said_placement::MappedCpuTrial>(mapped,
+                said_placement::TrialSelection::parse(trial), c.cpu_expert_layers, c.cpu_expert_layer_mask,
+                c.cuda_cpu_order_expert_layer, weights->cpu_execution->config().threads);
+        }
+        std::fprintf(stderr, "[said-mapped] verified host Q4_K triples=%d\n", verified);
+    }
+    const char * proof = std::getenv("DRAMA3_SAID_EXPERT_PLACEMENT_PROOF");
+    if (proof && std::string_view(proof) == "1") {
+        if (execution.backend_type() != core::BackendType::Cuda)
+            throw std::runtime_error("Expert placement proof requires a CUDA backend");
+        said_balance::PlacementProof placement(ggml_backend_get_default_buffer_type(execution.backend()));
+        for (const auto & layer : weights->layers) {
+            placement.layer(layer.expert_gate.tensor, layer.expert_up.tensor, layer.expert_down.tensor);
+        }
+        std::fprintf(stderr, "[said-placement] loaded q4_k gate,up,down=%s\n", placement.layout().c_str());
+    }
+    const Drama3BackboneDecoderConfig & config,
+    std::vector<ggml_tensor *> * route_tensors = nullptr,
+    said_placement::MappedGraph * mapped = nullptr, int mapped_layer = -1) {
+    const auto route = said_placement::route_graph(ctx.ggml, weights.router.tensor, hidden,
+        config.experts, config.experts_per_token, steps);
+    auto * expert_ids = route.ids;
+    if (route_tensors != nullptr) {
+        ggml_set_output(expert_ids);
+        route_tensors->push_back(expert_ids);
+    }
+    ggml_tensor * expert_output = nullptr;
+    if (mapped) {
+        expert_output = mapped->bind(ctx.ggml, mapped_layer, hidden, expert_ids);
+    } else {
+        auto * expanded_hidden = ggml_reshape_3d(ctx.ggml, hidden, config.hidden_size, 1, steps);
+        auto * expert_gate = ggml_mul_mat_id(ctx.ggml, weights.expert_gate.tensor, expanded_hidden, expert_ids);
+        auto * expert_up = ggml_mul_mat_id(ctx.ggml, weights.expert_up.tensor, expanded_hidden, expert_ids);
+        auto * expert_activated = weights.cuda_cpu_order
+            ? ggml_swiglu_split(ctx.ggml, expert_gate, expert_up)
+            : ggml_mul(ctx.ggml, ggml_silu(ctx.ggml, expert_gate), expert_up);
+        expert_output = ggml_mul_mat_id(ctx.ggml, weights.expert_down.tensor, expert_activated, expert_ids);
+        if (weights.cuda_cpu_order) {
+            ggml_set_name(expert_gate, "fish_drama3:q4k_cpu_order");
+            ggml_set_name(expert_up, "fish_drama3:q4k_cpu_order");
+            ggml_set_name(expert_activated, "fish_drama3:q4k_cpu_swiglu");
+            ggml_set_name(expert_output, "fish_drama3:q4k_cpu_order");
+        }
+    }
+    expert_output = said_placement::reduce_graph(ctx.ggml, expert_output, route.selected,
+        config.hidden_size, config.experts_per_token, steps);
+// [drama3-fast prefix] full_attention_cached for several rows (their positions as cache slots)
+core::TensorValue full_attention_block(
+    core::ModuleBuildContext & ctx,
+    const core::TensorValue & input,
+    const core::TensorValue & positions,
+    const core::TensorValue & cache_slot,
+    const core::TensorValue & attention_mask,
+    const core::TensorValue & cache_key,
+    const core::TensorValue & cache_value,
+    const FullAttentionWeights & weights,
+    const Drama3BackboneDecoderConfig & config) {
+    auto q_gate = modules::LinearModule({config.hidden_size, config.heads * config.head_dim * 2, false}).build(ctx, input, weights.q_proj);
+    q_gate = round_activation(ctx, q_gate, config);
+    q_gate = reshape_heads(ctx, q_gate, config.heads, config.head_dim * 2);
+    auto q = modules::SliceModule({3, 0, config.head_dim}).build(ctx, q_gate);
+    auto gate = modules::SliceModule({3, config.head_dim, config.head_dim}).build(ctx, q_gate);
+    gate = core::reshape_tensor(
+        ctx,
+        core::ensure_backend_addressable_layout(ctx, gate),
+        core::TensorShape::from_dims({input.shape.dims[0], input.shape.dims[1], config.heads * config.head_dim}));
+    auto k = modules::LinearModule({config.hidden_size, config.kv_heads * config.head_dim, false}).build(ctx, input, weights.k_proj);
+    auto v = modules::LinearModule({config.hidden_size, config.kv_heads * config.head_dim, false}).build(ctx, input, weights.v_proj);
+    k = round_activation(ctx, k, config);
+    v = round_activation(ctx, v, config);
+    k = reshape_heads(ctx, k, config.kv_heads, config.head_dim);
+    v = reshape_heads(ctx, v, config.kv_heads, config.head_dim);
+    q = modules::GemmaRMSNormModule({config.head_dim, config.rms_norm_eps, true, false}).build(ctx, q, weights.q_norm);
+    k = modules::GemmaRMSNormModule({config.head_dim, config.rms_norm_eps, true, false}).build(ctx, k, weights.k_norm);
+    q = round_activation(ctx, q, config);
+    k = round_activation(ctx, k, config);
+    q = apply_partial_rope(ctx, q, positions, config);
+    k = apply_partial_rope(ctx, k, positions, config);
+    q = round_activation(ctx, q, config);
+    k = round_activation(ctx, k, config);
+    k = core::ensure_backend_addressable_layout(ctx, k);
+    v = core::ensure_backend_addressable_layout(ctx, v);
+
+    const modules::FastKVSetRowsModule set_rows({modules::FastKVSetRowsMode::BackendViewOptimized});
+    auto attention_key_cache = set_rows.build_block(ctx, cache_key, k, cache_slot);
+    auto attention_value_cache = set_rows.build_block(ctx, cache_value, v, cache_slot);
+
+    auto q_heads = modules::TransposeModule({{0, 2, 1, 3}, q.shape.rank}).build(ctx, q);
+    q_heads = core::wrap_tensor(ggml_cont(ctx.ggml, q_heads.tensor), q_heads.shape, q_heads.type);
+    auto k_heads = modules::TransposeModule({{0, 2, 1, 3}, attention_key_cache.shape.rank}).build(ctx, attention_key_cache);
+    auto v_heads = modules::TransposeModule({{0, 2, 1, 3}, attention_value_cache.shape.rank}).build(ctx, attention_value_cache);
+    auto context = modules::GroupedQueryAttentionModule({
+        config.head_dim,
+        modules::GroupedQueryAttentionLowering::FlashGroupedViewKV,
+        GGML_PREC_F32,
+        modules::AttentionCausality::NonCausal,
+    }).build(ctx, q_heads, k_heads, v_heads, attention_mask);
+    context = round_activation(ctx, context, config);
+    context = core::reshape_tensor(
+        ctx,
+        core::ensure_backend_addressable_layout(ctx, context),
+        core::TensorShape::from_dims({input.shape.dims[0], input.shape.dims[1], config.heads * config.head_dim}));
+    gate = modules::SigmoidModule{}.build(ctx, gate);
+    gate = round_activation(ctx, gate, config);
+    context = modules::MulModule{}.build(ctx, context, gate);
+    context = round_activation(ctx, context, config);
+    return round_activation(ctx,
+        modules::LinearModule({config.heads * config.head_dim, config.hidden_size, false}).build(ctx, context, weights.o_proj), config);
+}
+
+    const Drama3BackboneDecoderConfig & config,
+    const core::TensorValue * conv_tail = nullptr) {  // [drama3-fast prefix] continue after these inputs, not zeros
+    if (conv_tail != nullptr) padded = modules::ConcatModule({2}).build(ctx, *conv_tail, qkv);  // [drama3-fast prefix]
+        release_batch();  // [drama3-fast batch]
+    // [drama3-fast] Every state tensor (KV caches, conv tails, recurrent states and the step inputs) whole, so a
+    // restored state is the saved one byte for byte, rows past the prompt included.
+    void save_prompt_state() {
+        saved_steps_ = 0;
+        drama3_cache::save(persistent_ctx_.get(), saved_state_);
+        saved_steps_ = valid_steps_;
+    }
+
+    void restore_prompt_state() {
+        if (saved_steps_ <= 0) throw std::runtime_error("Drama 3 backbone has no saved prompt state");
+        import_state(saved_state_, saved_steps_);
+    }
+
+    }
+
+    // [drama3-fast prefix] `steps` more prompt rows after the valid ones: positions valid_steps_.., each row seeing the
+    // cache up to itself. The result's hidden rows are these rows' (final-normed), as prefill_embeddings gives them.
+    Drama3BackboneDecoderForwardResult prefill_continue(const std::vector<float> & embeddings, int64_t steps) {
+        if (valid_steps_ <= 0 || steps <= 0 || static_cast<int64_t>(embeddings.size()) != steps * config_.hidden_size) {
+            throw std::runtime_error("Drama 3 backbone continuing prefill needs a prefilled prompt and matching rows");
+        }
+        if (valid_steps_ + steps > cache_steps_) {
+            throw std::runtime_error("Drama 3 backbone continuing prefill exceeds cache length");
+        }
+        auto & prefill = ensure_prefill(steps, true);
+        core::write_tensor_f32(core::wrap_tensor(prefill.input, core::TensorShape::from_dims({1, steps, config_.hidden_size})), embeddings);
+        std::vector<int32_t> pos(static_cast<size_t>(steps));
+        for (int64_t row = 0; row < steps; ++row) pos[static_cast<size_t>(row)] = static_cast<int32_t>(valid_steps_ + row);
+        ggml_backend_tensor_set(prefill.positions, pos.data(), 0, pos.size() * sizeof(int32_t));
+        const auto hidden_key = ggml_fp32_to_fp16(-std::numeric_limits<float>::infinity());
+        std::vector<ggml_fp16_t> mask(static_cast<size_t>(steps * cache_steps_), hidden_key);
+        for (int64_t row = 0; row < steps; ++row) {
+            for (int64_t key = 0; key <= valid_steps_ + row; ++key) mask[static_cast<size_t>(row * cache_steps_ + key)] = ggml_fp32_to_fp16(0.0F);
+        }
+        ggml_backend_tensor_set(prefill.attention_mask, mask.data(), 0, mask.size() * sizeof(ggml_fp16_t));
+        if (prefill.memory.hybrid.compute(execution_.backend(), prefill.memory.graph, "drama3_backbone.prefill_continue") != GGML_STATUS_SUCCESS) {
+            throw std::runtime_error("Drama 3 backbone continuing prefill graph compute failed");
+        }
+        Drama3BackboneDecoderForwardResult out;
+        out.steps = steps;
+        out.hidden = core::read_tensor_f32(prefill.output);
+        if (static_cast<int64_t>(out.hidden.size()) != steps * config_.hidden_size) {
+            throw std::runtime_error("Drama 3 backbone continuing prefill readback size mismatch");
+        }
+        valid_steps_ += steps;
+        return out;
+    }
+
+    // [drama3-fast prefix] every state tensor whole, as host bytes
+    std::vector<uint8_t> export_state(int64_t & steps) {
+        std::vector<uint8_t> state;
+        drama3_cache::save(persistent_ctx_.get(), state);
+        steps = valid_steps_;
+        return state;
+    }
+
+    void import_state(const std::vector<uint8_t> & state, int64_t steps) {
+        drama3_cache::restore_steps(persistent_ctx_.get(), state, steps, cache_steps_);
+        valid_steps_ = steps;
+    }
+
+    // [drama3-fast batch] the batched decode graph: row 0 on the session's own state, rows 1.. on copies of it
+    void fork_rows(int64_t rows, bool trace_expert_routes) {
+        if (rows < 1 || rows > 16) throw std::runtime_error("Drama 3 batch decode takes 1 to 16 rows");
+        if (trace_expert_routes && rows != 2) {
+            throw std::runtime_error("Drama 3 expert routes require two rows");
+        }
+        if (rows != batch_rows_ || trace_expert_routes != trace_expert_routes_) {
+            build_batch(rows, trace_expert_routes);
+        }
+        for (int64_t row = 1; row < rows; ++row) {
+            for (size_t i = 0; i < full_key_caches_.size(); ++i) {
+                ggml_backend_tensor_copy(full_key_caches_[i], batch_keys_[row][i]);
+                ggml_backend_tensor_copy(full_value_caches_[i], batch_values_[row][i]);
+            }
+            for (size_t i = 0; i < linear_conv_tails_.size(); ++i) {
+                ggml_backend_tensor_copy(linear_conv_tails_[i], batch_tails_[row][i]);
+                ggml_backend_tensor_copy(linear_recurrent_states_[i], batch_states_[row][i]);
+            }
+        }
+        ggml_backend_synchronize(execution_.backend());
+    }
+
+    std::vector<std::vector<float>> run_rows_step(const std::vector<std::vector<float>> & embeddings,
+        std::vector<int32_t> * expert_routes) {
+        if (expert_routes != nullptr && !trace_expert_routes_) {
+            throw std::runtime_error("Drama 3 expert route collection was not configured for this graph");
+        }
+        if (static_cast<int64_t>(embeddings.size()) != batch_rows_ || (batch_graph_ == nullptr && lanes_.empty())) {
+            throw std::runtime_error("Drama 3 batch decode step needs one embedding per forked row");
+        }
+        if (valid_steps_ >= cache_steps_) throw std::runtime_error("Drama 3 backbone cached decode exceeded cache length");
+        for (int64_t row = 0; row < batch_rows_; ++row) {
+            if (static_cast<int64_t>(embeddings[row].size()) != config_.hidden_size) {
+                throw std::runtime_error("Drama 3 batch decode embedding size mismatch");
+            }
+            ggml_backend_tensor_set(batch_inputs_[row], embeddings[row].data(), 0, embeddings[row].size() * sizeof(float));
+        }
+        const int32_t position = static_cast<int32_t>(valid_steps_);
+        ggml_backend_tensor_set(positions_, &position, 0, sizeof(int32_t));
+        ggml_backend_tensor_set(cache_slot_, &position, 0, sizeof(int32_t));
+        modules::write_decoder_cached_step_mask(attention_mask_, attention_mask_values_, cache_steps_, valid_steps_, valid_steps_);
+        // Allocate before advancing either row. The final route collector
+        // validates the whole step before publishing any observations.
+        std::vector<std::vector<float>> hidden(static_cast<size_t>(batch_rows_), std::vector<float>(static_cast<size_t>(config_.hidden_size)));
+        drama3_cache::advance(valid_steps_, [&] {
+            if (serialized_lane_cpu_) {
+                compute_coordinated_lanes();
+            } else if (lanes_.empty()) {
+                if (batch_allocator_.compute(execution_.backend(), batch_graph_, "drama3_backbone.batch_decode") != GGML_STATUS_SUCCESS) {
+                    throw std::runtime_error("Drama 3 backbone batch decode graph compute failed");
+                }
+            } else {
+                drama3_cache::independent_lanes(lanes_.size(), [this](size_t lane) { return compute_lane(lane); });
+            }
+            for (int64_t row = 0; row < batch_rows_; ++row) {
+                ggml_backend_tensor_get(batch_outputs_[row], hidden[row].data(), 0, hidden[row].size() * sizeof(float));
+            }
+            if (expert_routes || !said_ids_.empty()) said_collect_experts(expert_routes);
+        }, [&] {
+            release_batch();
+            reset();
+        });
+        return hidden;
+    }
+
+    // [drama3-fast batch2] row dst's caches and states become row src's
+    void copy_row(int64_t src, int64_t dst) {
+        if (src < 0 || dst < 0 || src >= batch_rows_ || dst >= batch_rows_) throw std::runtime_error("Drama 3 batch row out of range");
+        if (src == dst) return;
+        for (size_t i = 0; i < batch_keys_[src].size(); ++i) {
+            ggml_backend_tensor_copy(batch_keys_[src][i], batch_keys_[dst][i]);
+            ggml_backend_tensor_copy(batch_values_[src][i], batch_values_[dst][i]);
+        }
+        for (size_t i = 0; i < batch_tails_[src].size(); ++i) {
+            ggml_backend_tensor_copy(batch_tails_[src][i], batch_tails_[dst][i]);
+            ggml_backend_tensor_copy(batch_states_[src][i], batch_states_[dst][i]);
+        }
+    }
+
+    // [said-expert-stats] DRAMA3_SAID_EXPERT_STATS=<file>: per layer how often each expert is chosen in batch decode
+    // steps, and how many distinct experts a step reads (rows share an expert's weights); one JSON line per batch
+    static const char * said_expert_stats_path() {
+        static const char * path = [] {
+            const char * value = std::getenv("DRAMA3_SAID_EXPERT_STATS");
+            return value != nullptr && value[0] != 0 ? value : nullptr;
+        }();
+        return path;
+    }
+
+    void said_collect_experts(std::vector<int32_t> * routes) {
+        said_placement::collect_routes(said_ids_, lanes_.empty() ? 1 : lanes_.size(), batch_rows_,
+            config_.layers, config_.experts, config_.experts_per_token, routes,
+            said_expert_stats_path()!=nullptr, said_counts_, said_union_, said_steps_);
+    }
+
+    void said_write_expert_stats() {
+        const char * path = said_expert_stats_path();
+        if (path == nullptr || said_steps_ == 0) return;
+        if (std::FILE * out = std::fopen(path, "ab")) {
+            std::fprintf(out, "{\"rows\": %lld, \"steps\": %lld, \"layers\": [", static_cast<long long>(batch_rows_), static_cast<long long>(said_steps_));
+            for (size_t layer = 0; layer < said_counts_.size(); ++layer) {
+                std::fprintf(out, "%s{\"union\": %lld, \"counts\": [", layer ? ", " : "", static_cast<long long>(said_union_[layer]));
+                for (size_t e = 0; e < said_counts_[layer].size(); ++e)
+                    std::fprintf(out, "%s%lld", e ? "," : "", static_cast<long long>(said_counts_[layer][e]));
+                std::fprintf(out, "]}");
+            }
+            std::fprintf(out, "]}\n");
+            std::fclose(out);
+        }
+        said_counts_.clear();
+        said_union_.clear();
+        said_steps_ = 0;
+    }
+
+    void release_batch() {
+        lane_follower_.reset();
+        said_write_expert_stats();
+        said_ids_.clear();
+        trace_expert_routes_ = false;
+        if (batch_graph_ != nullptr) core::release_backend_graph_resources(execution_.backend(), batch_graph_, true);
+        batch_allocator_.reset();
+        // Schedulers and captured splits still reference batch state tensors.
+        for (size_t l = 0; l < lanes_.size(); ++l) {
+            if (lanes_[l]->graph != nullptr) core::release_backend_graph_resources(lane_backend(l), lanes_[l]->graph, true);
+            lanes_[l]->allocator.reset();
+        }
+        lanes_.clear();
+        if (batch_buffer_ != nullptr) ggml_backend_buffer_free(batch_buffer_);
+        batch_buffer_ = nullptr;
+        batch_graph_ = nullptr;
+        batch_ctx_.reset();
+        batch_state_ctx_.reset();
+        batch_keys_.clear();
+        batch_values_.clear();
+        batch_tails_.clear();
+        batch_states_.clear();
+        batch_inputs_.clear();
+        batch_outputs_.clear();
+        if (staggered_steps_ != 0) {
+            std::fprintf(stderr, "[said-lanes] staggered steps=%lld no_cpu_fallback=%lld\n",
+                static_cast<long long>(staggered_steps_), static_cast<long long>(staggered_fallback_steps_));
+        }
+        if (serialized_steps_ != 0) {
+            std::fprintf(stderr, "[said-lanes] serialized cpu steps=%lld no_cpu=%lld\n",
+                static_cast<long long>(serialized_steps_), static_cast<long long>(serialized_empty_steps_));
+        }
+        staggered_steps_ = 0;
+        staggered_fallback_steps_ = 0;
+        if (balance_per_lane_ && serialized_steps_ != 0) {
+            std::fprintf(stderr, "[said-lanes] balanced q4 steps=%lld per_lane=%llu lane0=%llu lane1=%llu\n",
+                         static_cast<long long>(serialized_steps_), static_cast<unsigned long long>(balance_per_lane_),
+                         static_cast<unsigned long long>(balanced_[0]), static_cast<unsigned long long>(balanced_[1]));
+        }
+        if (active_per_lane_ && serialized_steps_ != 0) {
+            std::fprintf(stderr, "[said-lanes] active list q4 steps=%lld per_lane=%llu lane0=%llu lane1=%llu\n",
+                         static_cast<long long>(serialized_steps_), static_cast<unsigned long long>(active_per_lane_),
+                         static_cast<unsigned long long>(active_[0]), static_cast<unsigned long long>(active_[1]));
+        }
+        if (down_per_lane_ && serialized_steps_ != 0) {
+            std::fprintf(stderr, "[said-lanes] down rows q4 steps=%lld per_lane=%llu lane0=%llu lane1=%llu\n",
+                         static_cast<long long>(serialized_steps_), static_cast<unsigned long long>(down_per_lane_),
+                         static_cast<unsigned long long>(down_[0]), static_cast<unsigned long long>(down_[1]));
+        }
+        if (gate_up_per_lane_ && serialized_steps_ != 0) {
+            std::fprintf(stderr, "[said-lanes] fused gate up q4 steps=%lld per_lane=%llu lane0=%llu lane1=%llu\n",
+                         static_cast<long long>(serialized_steps_), static_cast<unsigned long long>(gate_up_per_lane_),
+                         static_cast<unsigned long long>(gate_up_[0]), static_cast<unsigned long long>(gate_up_[1]));
+        }
+        gate_up_per_lane_ = gate_up_[0] = gate_up_[1] = 0;
+        down_per_lane_ = down_[0] = down_[1] = 0;
+        active_per_lane_ = active_[0] = active_[1] = 0;
+        balance_per_lane_ = balanced_[0] = balanced_[1] = 0;
+        if (weights_->trial && serialized_steps_ != 0)
+            std::fprintf(stderr, "[said-mapped] CPU trial layer=%d completed_pairs=%lld\n",
+                         weights_->trial->layer, static_cast<long long>(serialized_steps_));
+        serialized_steps_ = 0;
+        serialized_empty_steps_ = 0;
+        serialized_lane_cpu_ = false;
+        staggered_lanes_ = false;
+        batch_rows_ = 0;
+    }
+
+    // [said-lanes] the batch decode graph for a subset of rows (all rows when lanes are off). Each row keeps its own
+    // attention / DeltaNet over its own caches; the MoE of a layer runs once over the subset's rows. Same ops as before.
+    void build_rows_graph(ggml_context * gctx, ggml_cgraph * graph, const std::vector<int64_t> & row_ids,
+        std::vector<ggml_tensor *> * route_tensors = nullptr, said_placement::MappedGraph * mapped = nullptr) {
+        core::ModuleBuildContext ctx{gctx, "drama3_backbone.batch_decode", execution_.backend_type()};
+        const int64_t rows = static_cast<int64_t>(row_ids.size());
+        auto positions = core::wrap_tensor(positions_, core::TensorShape::from_dims({1}), GGML_TYPE_I32);
+        auto cache_slot = core::wrap_tensor(cache_slot_, core::TensorShape::from_dims({1}), GGML_TYPE_I32);
+        auto attention_mask = core::wrap_tensor(attention_mask_, core::TensorShape::from_dims({1, 1, 1, cache_steps_}), GGML_TYPE_F16);
+        const int64_t state_values = config_.linear_value_head_dim * config_.linear_value_head_dim * config_.linear_num_value_heads;
+        const int64_t key_dim = config_.linear_key_head_dim * config_.linear_num_key_heads;
+        const int64_t value_dim = config_.linear_value_head_dim * config_.linear_num_value_heads;
+        const int64_t conv_dim = key_dim * 2 + value_dim;
+        std::vector<core::TensorValue> xs;
+        for (int64_t i = 0; i < rows; ++i) {
+            xs.push_back(core::wrap_tensor(batch_inputs_[row_ids[i]], core::TensorShape::from_dims({1, 1, config_.hidden_size}), GGML_TYPE_F32));
+        }
+        size_t full_index = 0;
+        size_t linear_index = 0;
+        for (const auto & layer : weights_->layers) {
+            std::vector<core::TensorValue> posts;
+            for (int64_t i = 0; i < rows; ++i) {
+                const int64_t row = row_ids[i];
+                auto residual = xs[i];
+                auto h = modules::GemmaRMSNormModule({config_.hidden_size, config_.rms_norm_eps, true, false}).build(ctx, xs[i], layer.input_norm);
+                h = round_activation(ctx, h, config_);
+                if (layer.full_attention) {
+                    auto key = core::wrap_tensor(batch_keys_[row][full_index],
+                        core::TensorShape::from_dims({1, cache_steps_, config_.kv_heads, config_.head_dim}), GGML_TYPE_F32);
+                    auto value = core::wrap_tensor(batch_values_[row][full_index],
+                        core::TensorShape::from_dims({1, cache_steps_, config_.kv_heads, config_.head_dim}), GGML_TYPE_F32);
+                    h = full_attention_cached(ctx, h, positions, cache_slot, attention_mask, key, value, *layer.full, config_);
+                } else {
+                    auto tail = core::wrap_tensor(batch_tails_[row][linear_index],
+                        core::TensorShape::from_dims({1, conv_dim, config_.linear_conv_kernel_dim - 1}), GGML_TYPE_F32);
+                    auto recurrent = core::wrap_tensor(batch_states_[row][linear_index],
+                        core::TensorShape::from_dims({1, 1, state_values}), GGML_TYPE_F32);
+                    auto out = linear_attention_cached(ctx, h, tail, recurrent, *layer.linear, config_);
+                    ggml_build_forward_expand(graph, ggml_cpy(ctx.ggml, out.next_conv_tail.tensor, batch_tails_[row][linear_index]));
+                    ggml_build_forward_expand(graph, ggml_cpy(ctx.ggml, out.next_recurrent_state.tensor, batch_states_[row][linear_index]));
+                    h = std::move(out.output);
+                }
+                xs[i] = modules::AddModule{}.build(ctx, residual, h);
+                xs[i] = round_activation(ctx, xs[i], config_);
+                auto post = modules::GemmaRMSNormModule({config_.hidden_size, config_.rms_norm_eps, true, false}).build(ctx, xs[i], layer.post_norm);
+                posts.push_back(round_activation(ctx, post, config_));
+            }
+            if (layer.full_attention) ++full_index; else ++linear_index;
+            auto joined = posts[0];
+            for (int64_t i = 1; i < rows; ++i) joined = modules::ConcatModule({1}).build(ctx, joined, posts[i]);
+            const int index = static_cast<int>(&layer - weights_->layers.data());
+            auto * bridge = mapped && index == weights_->trial->layer ? mapped : nullptr;
+            auto moe = mlp(ctx, core::ensure_backend_addressable_layout(ctx, joined), layer, config_,
+                           route_tensors, bridge, index);
+            for (int64_t i = 0; i < rows; ++i) {
+                auto part = core::ensure_backend_addressable_layout(ctx, modules::SliceModule({1, i, 1}).build(ctx, moe));
+                xs[i] = modules::AddModule{}.build(ctx, xs[i], part);
+                xs[i] = round_activation(ctx, xs[i], config_);
+            }
+        }
+        for (int64_t i = 0; i < rows; ++i) {
+            auto x = modules::GemmaRMSNormModule({config_.hidden_size, config_.rms_norm_eps, true, false}).build(ctx, xs[i], weights_->final_norm);
+            x = round_activation(ctx, x, config_);
+            auto * output = core::ensure_backend_addressable_layout(ctx, x).tensor;
+            ggml_set_output(output);
+            ggml_build_forward_expand(graph, output);
+            batch_outputs_[row_ids[i]] = output;
+        }
+    }
+
+    static int64_t said_lanes_wanted() {
+        const char * value = std::getenv("DRAMA3_SAID_LANES");
+        if (value == nullptr || *value == 0) return 1;
+        const long n = std::strtol(value, nullptr, 10);
+        return n >= 1 && n <= 4 ? n : 1;
+    }
+
+    ggml_backend_t lane_backend(size_t lane) const {
+        return lane == 0 || !lanes_[lane]->gpu ? execution_.backend() : lanes_[lane]->gpu->backend();
+    }
+
+    ggml_status compute_lane(size_t lane, ggml_backend_sched_split_callback callback = nullptr, void * data = nullptr) {
+        const LaneTraceRange trace(lane == 0 ? "Drama3/lane0/backbone" :
+                                   lane == 1 ? "Drama3/lane1/backbone" : "Drama3/other_lane/backbone");
+        auto compute = [&] {
+            return lanes_[lane]->allocator.compute(lane_backend(lane), lanes_[lane]->graph,
+                                                   "drama3_backbone.batch_lane", callback, data);
+        };
+        if (lanes_[lane]->mapped) {
+            lanes_[lane]->mapped->compute(compute);
+            return GGML_STATUS_SUCCESS;
+        }
+        auto checked = [&] {
+            if (!balance_per_lane_) return compute();
+            return said_balance::checked_compute(balance_per_lane_, balanced_[lane], compute);
+        };
+        auto check_active = [&] {
+            if (!active_per_lane_) return checked();
+            return said_balance::checked_compute(active_per_lane_, active_[lane], checked, ggml_cpu_active_q4_count);
+        };
+        if (gate_up_per_lane_)
+            return said_balance::checked_compute(gate_up_per_lane_, gate_up_[lane], compute, ggml_cpu_gate_up_count);
+        if (!down_per_lane_) return check_active();
+        return said_balance::checked_compute(down_per_lane_, down_[lane], check_active, ggml_cpu_down_rows_count);
+    }
+
+    void compute_coordinated_lanes() {
+        LaneSplitGate step;
+        if (!staggered_lanes_) step.start_second_lane(true);
+        LaneSplitGate::Lane first{step, weights_->cpu_execution->backend(), true};
+        LaneSplitGate::Lane second{step, lanes_[1]->cpu->backend(), false};
+        ggml_status follower_status = GGML_STATUS_ABORTED;
+        std::exception_ptr follower_error;
+        auto run_follower = [&] {
+            try {
+                if (step.wait_for_start()) {
+                    follower_status = compute_lane(1, LaneSplitGate::observe, &second);
+                }
+            } catch (...) {
+                follower_error = std::current_exception();
+            }
+        };
+        std::thread follower;
+        std::future<void> follower_done;
+        if (lane_follower_) {
+            follower_done = lane_follower_->submit(LaneFollowerWorker::Task(run_follower));
+        } else {
+            follower = std::thread(run_follower);
+        }
+        auto finish_follower = [&] {
+            if (follower.joinable()) follower.join();
+            else follower_done.get();
+        };
+
+        ggml_status leader_status;
+        try {
+            leader_status = compute_lane(0, LaneSplitGate::observe, &first);
+        } catch (...) {
+            step.start_second_lane(false);
+            finish_follower();
+            throw;
+        }
+        // Resolve the follower even if the leader returned before any CPU split.
+        step.start_second_lane(leader_status == GGML_STATUS_SUCCESS);
+        finish_follower();
+        if (follower_error) std::rethrow_exception(follower_error);
+        if (leader_status != GGML_STATUS_SUCCESS || follower_status != GGML_STATUS_SUCCESS) {
+            throw std::runtime_error("Drama 3 coordinated batch lane compute failed");
+        }
+        ++serialized_steps_;
+        if (!first.saw_cpu || !second.saw_cpu) ++serialized_empty_steps_;
+        if (staggered_lanes_) {
+            ++staggered_steps_;
+            if (!first.saw_cpu) ++staggered_fallback_steps_;
+        }
+    }
+
+    // one decode step of `rows` rows. [said-lanes] DRAMA3_SAID_LANES=n (off by default) splits the rows into n lanes,
+    // each with its own graph, scheduler, CUDA stream and CPU expert pool, computed on their own threads at the same
+    // time: while one lane waits for its CPU experts, the GPU works on another lane. Per row the arithmetic is the same.
+    void build_batch(int64_t rows, bool trace_expert_routes) {
+        release_batch();
+        const int64_t lanes = std::min<int64_t>(said_lanes_wanted(), rows);
+        const auto * stagger = std::getenv("DRAMA3_SAID_LANE_STAGGER");
+        const bool staggered = stagger != nullptr && std::string(stagger) == "1";
+        const auto * serial = std::getenv("DRAMA3_SAID_LANE_CPU_SERIAL");
+        const bool serialize_cpu = staggered || (serial != nullptr && std::string(serial) == "1");
+        const auto * follower = std::getenv("DRAMA3_SAID_PERSISTENT_FOLLOWER");
+        const bool reuse_follower = follower != nullptr && std::string_view(follower) == "1";
+        if (weights_->trial) {
+            if (!serialize_cpu || rows != 2 || lanes != 2)
+                throw std::runtime_error("Mapped trial requires two coordinated rows");
+            for (const char * name : {"DRAMA3_SAID_CPU_DOWN_ROWS", "DRAMA3_SAID_CPU_EXPERT_ACTIVE_LIST",
+                                     "DRAMA3_SAID_CPU_GATE_UP", "DRAMA3_SAID_CPU_EXPERT_BALANCE"}) {
+                const auto * value = std::getenv(name);
+                if (value && std::string_view(value) == "1")
+                    throw std::runtime_error("Mapped trial requires isolated CPU settings");
+            }
+        }
+        if (reuse_follower && !serialize_cpu) {
+            throw std::runtime_error("Drama 3 persistent follower requires coordinated CPU lanes");
+        }
+        if (serialize_cpu && (rows != 2 || lanes != 2 || config_.cpu_expert_layers == 0 ||
+                              !weights_->cpu_execution || execution_.backend_type() != core::BackendType::Cuda)) {
+            throw std::runtime_error("Drama 3 CPU lane coordination requires two CUDA rows, two lanes, and CPU experts");
+        }
+        ggml_init_params graph_params{256ull * 1024ull * 1024ull, nullptr, true};
+        batch_ctx_.reset(ggml_init(graph_params));
+        ggml_init_params state_params{16ull * 1024ull * 1024ull, nullptr, true};
+        batch_state_ctx_.reset(ggml_init(state_params));
+        if (batch_ctx_ == nullptr || batch_state_ctx_ == nullptr) throw std::runtime_error("failed to initialize Drama 3 batch decode contexts");
+        core::ModuleBuildContext ctx{batch_ctx_.get(), "drama3_backbone.batch_decode", execution_.backend_type()};
+        core::ModuleBuildContext state{batch_state_ctx_.get(), "drama3_backbone.batch_state", execution_.backend_type()};
+        batch_keys_.assign(static_cast<size_t>(rows), {});
+        batch_values_.assign(static_cast<size_t>(rows), {});
+        batch_tails_.assign(static_cast<size_t>(rows), {});
+        batch_states_.assign(static_cast<size_t>(rows), {});
+        batch_keys_[0] = full_key_caches_;
+        batch_values_[0] = full_value_caches_;
+        batch_tails_[0] = linear_conv_tails_;
+        batch_states_[0] = linear_recurrent_states_;
+        for (int64_t row = 1; row < rows; ++row) {
+            for (auto * t : full_key_caches_) batch_keys_[row].push_back(ggml_dup_tensor(batch_state_ctx_.get(), t));
+            for (auto * t : full_value_caches_) batch_values_[row].push_back(ggml_dup_tensor(batch_state_ctx_.get(), t));
+            for (auto * t : linear_conv_tails_) batch_tails_[row].push_back(ggml_dup_tensor(batch_state_ctx_.get(), t));
+            for (auto * t : linear_recurrent_states_) batch_states_[row].push_back(ggml_dup_tensor(batch_state_ctx_.get(), t));
+        }
+        for (int64_t row = 0; row < rows; ++row) {
+            auto input = core::make_tensor(state, GGML_TYPE_F32, core::TensorShape::from_dims({1, 1, config_.hidden_size}));
+            ggml_set_input(input.tensor);
+            batch_inputs_.push_back(input.tensor);
+        }
+        batch_buffer_ = ggml_backend_alloc_ctx_tensors(batch_state_ctx_.get(), execution_.backend());
+        if (batch_buffer_ == nullptr) throw std::runtime_error("failed to allocate Drama 3 batch decode state");
+        ggml_backend_buffer_clear(batch_buffer_, 0);
+
+        batch_outputs_.assign(static_cast<size_t>(rows), nullptr);
+        ggml_backend_t cpu_backend = weights_->cpu_execution ? weights_->cpu_execution->backend() : nullptr;
+        if (lanes <= 1) {
+            batch_graph_ = ggml_new_graph_custom(batch_ctx_.get(), 131072, false);
+            std::vector<int64_t> all(static_cast<size_t>(rows));
+            for (int64_t row = 0; row < rows; ++row) all[static_cast<size_t>(row)] = row;
+            auto * route_tensors = trace_expert_routes || said_expert_stats_path() != nullptr ? &said_ids_ : nullptr;
+            build_rows_graph(batch_ctx_.get(), batch_graph_, all, route_tensors);
+            if (!batch_allocator_.allocate(batch_graph_, execution_.backend(), cpu_backend)) {
+                release_batch();
+                throw std::runtime_error("failed to allocate Drama 3 batch decode graph");
+            }
+        } else {
+            for (int64_t l = 0; l < lanes; ++l) {
+                auto lane = std::make_unique<SaidLane>();
+                if (l > 0) {
+                    lane->gpu = std::make_shared<core::ExecutionContext>(execution_.config());
+                    if (weights_->cpu_execution) lane->cpu = std::make_shared<core::ExecutionContext>(weights_->cpu_execution->config());
+                }
+                ggml_init_params lane_params{256ull * 1024ull * 1024ull, nullptr, true};
+                lane->ctx.reset(ggml_init(lane_params));
+                if (lane->ctx == nullptr) throw std::runtime_error("failed to initialize a Drama 3 batch lane context");
+                lane->graph = ggml_new_graph_custom(lane->ctx.get(), 131072, false);
+                for (int64_t row = l; row < rows; row += lanes) lane->rows.push_back(row);
+                if (trace_expert_routes && (lane->rows.size() != 1 || lane->rows.front() != l)) {
+                    throw std::runtime_error("Drama 3 expert route lane-to-row mismatch");
+                }
+                if (weights_->trial) lane->mapped = weights_->trial->graph(static_cast<size_t>(l));
+                build_rows_graph(lane->ctx.get(), lane->graph, lane->rows,
+                                 trace_expert_routes ? &said_ids_ : nullptr, lane->mapped.get());
+                lanes_.push_back(std::move(lane));
+                ggml_backend_t gpu = lane_backend(static_cast<size_t>(l));
+                ggml_backend_t cpu = l == 0 ? cpu_backend : (lanes_.back()->cpu ? lanes_.back()->cpu->backend() : nullptr);
+                if (!lanes_.back()->allocator.allocate(lanes_.back()->graph, gpu, cpu, lanes_.back()->mapped.get())) {
+                    release_batch();
+                    throw std::runtime_error("failed to allocate a Drama 3 batch lane graph");
+                }
+            }
+            std::fprintf(stderr, "[said-lanes] batch decode: %lld rows in %lld lanes\n", static_cast<long long>(rows), static_cast<long long>(lanes));
+        }
+        if (reuse_follower) {
+            lane_follower_ = std::make_unique<LaneFollowerWorker>();
+            std::fprintf(stderr, "[said-lanes] persistent follower thread enabled\n");
+        }
+        staggered_lanes_ = staggered;
+        serialized_lane_cpu_ = serialize_cpu;
+        if (serialize_cpu) {
+            const char * down = std::getenv("DRAMA3_SAID_CPU_DOWN_ROWS");
+            if (down && std::string_view(down) == "1") {
+                down_per_lane_ = weights_->down_rows_per_row;
+                if (!down_per_lane_ || config_.experts_per_token != 8)
+                    throw std::runtime_error("Q4 down rows require CPU down projections and Top-8 routing");
+            }
+            const char * active = std::getenv("DRAMA3_SAID_CPU_EXPERT_ACTIVE_LIST");
+            if (active && std::string_view(active) == "1") {
+                active_per_lane_ = weights_->active_list_per_row;
+                if (!active_per_lane_ || config_.experts_per_token != 8)
+                    throw std::runtime_error("Q4 active list requires CPU expert weights and Top-8 routing");
+            }
+            const char * fused = std::getenv("DRAMA3_SAID_CPU_GATE_UP");
+            if (fused && std::string_view(fused) == "1") {
+                gate_up_per_lane_ = weights_->gate_up_pairs;
+                const char * balance = std::getenv("DRAMA3_SAID_CPU_EXPERT_BALANCE");
+                if (!gate_up_per_lane_ || config_.experts_per_token != 8 || down_per_lane_ || active_per_lane_ ||
+                    (balance && std::string_view(balance) == "1"))
+                    throw std::runtime_error("Q4 fused gate/up requires isolated CPU Top-8 scheduling");
+            }
+            const char * mode = std::getenv("DRAMA3_SAID_CPU_EXPERT_BALANCE");
+            if (mode && std::string_view(mode) == "1") {
+                balance_per_lane_ = weights_->balanced_projections_per_row;
+                if (!balance_per_lane_ || config_.experts_per_token != 8) {
+                    throw std::runtime_error("Q4 balance requires CPU expert weights and Top-8 routing");
+                }
+            }
+        }
+        if (serialized_lane_cpu_) std::fprintf(stderr, "[said-lanes] CPU splits serialized for two rows\n");
+        if (staggered_lanes_) std::fprintf(stderr, "[said-lanes] CPU split staggering enabled for two rows\n");
+        batch_rows_ = rows;
+        trace_expert_routes_ = trace_expert_routes;
+        bool cont = false;  // [drama3-fast prefix] continues an already prefilled prompt
+    PrefillGraph & ensure_prefill(int64_t steps, bool cont = false) {
+            [steps, cont](const auto & graph) { return graph->steps == steps && graph->cont == cont; });
+        prefill.cont = cont;
+        // [drama3-fast prefix] a continuing prefill attends over the whole cache (the prompt so far and these rows)
+        const int64_t keys = cont ? cache_steps_ : steps;
+        prefill.attention_mask = ggml_new_tensor_4d(prefill.memory.input_ctx.get(), GGML_TYPE_F16, keys, steps, 1, 1);
+            core::TensorShape::from_dims({1, 1, steps, keys}),
+                auto key_cache = core::wrap_tensor(
+                    full_key_caches_[static_cast<size_t>(full_index)],
+                    core::TensorShape::from_dims({1, cache_steps_, config_.kv_heads, config_.head_dim}),
+                    GGML_TYPE_F32);
+                auto value_cache = core::wrap_tensor(
+                    full_value_caches_[static_cast<size_t>(full_index)],
+                    core::TensorShape::from_dims({1, cache_steps_, config_.kv_heads, config_.head_dim}),
+                    GGML_TYPE_F32);
+                // [drama3-fast prefix] continuing rows go into the cache at their positions and attend over it
+                h = cont ? full_attention_block(ctx, h, positions, positions, attention_mask, key_cache, value_cache,
+                                                *layer.full, config_)
+                         : full_attention_prefill_cached(ctx, prefill.memory.graph, h, positions, attention_mask, key_cache,
+                                                         value_cache, *layer.full, config_);
+                // [drama3-fast prefix] a continuing prefill starts from the prompt's state and conv tail, not from zeros
+                auto state = core::wrap_tensor(
+                    cont ? linear_recurrent_states_[static_cast<size_t>(linear_index)] : prefill_zero_state_,
+                    core::TensorShape::from_dims({1, 1, state_values}));
+                auto tail = core::wrap_tensor(linear_conv_tails_[static_cast<size_t>(linear_index)],
+                    core::TensorShape::from_dims({1, 2 * config_.linear_key_head_dim * config_.linear_num_key_heads +
+                        config_.linear_value_head_dim * config_.linear_num_value_heads, config_.linear_conv_kernel_dim - 1}));
+                auto out = linear_attention_prefill(ctx, h, state, *layer.linear, config_, cont ? &tail : nullptr);
+        if (!cont) {  // [drama3-fast prefix] a continuing graph gets its positions and mask per call
+            const auto pos = position_ids(steps);
+            ggml_backend_tensor_set(prefill.positions, pos.data(), 0, pos.size() * sizeof(int32_t));
+            const auto mask = modules::causal_prefill_mask_values(1, steps);
+            ggml_backend_tensor_set(prefill.attention_mask, mask.data(), 0, mask.size() * sizeof(ggml_fp16_t));
+        }
+    std::vector<uint8_t> saved_state_;  // [drama3-fast] prompt_state_cache
+    int64_t saved_steps_ = 0;
+    // [drama3-fast batch]
+    int64_t batch_rows_ = 0;
+    std::unique_ptr<ggml_context, GgmlContextDeleter> batch_ctx_;
+    std::unique_ptr<ggml_context, GgmlContextDeleter> batch_state_ctx_;
+    ggml_backend_buffer_t batch_buffer_ = nullptr;
+    HybridGraphAllocator batch_allocator_;
+    struct SaidLane {
+        std::shared_ptr<core::ExecutionContext> gpu;  // own CUDA backend instance (own stream); null for lane 0
+        std::shared_ptr<core::ExecutionContext> cpu;  // own CPU backend instance (own thread pool); null for lane 0
+        std::unique_ptr<said_placement::MappedGraph> mapped;
+        std::unique_ptr<ggml_context, GgmlContextDeleter> ctx;
+        ggml_cgraph * graph = nullptr;
+        HybridGraphAllocator allocator;  // declared last: released before the backends it uses
+        std::vector<int64_t> rows;
+    };
+    std::vector<std::unique_ptr<SaidLane>> lanes_;
+    std::unique_ptr<LaneFollowerWorker> lane_follower_;
+    bool serialized_lane_cpu_ = false;
+    uint64_t balance_per_lane_ = 0;
+    uint64_t balanced_[2] = {};
+    uint64_t active_per_lane_ = 0;
+    uint64_t active_[2] = {};
+    uint64_t down_per_lane_ = 0;
+    uint64_t down_[2] = {};
+    uint64_t gate_up_per_lane_ = 0;
+    uint64_t gate_up_[2] = {};
+    int64_t serialized_steps_ = 0;
+    int64_t serialized_empty_steps_ = 0;
+    bool staggered_lanes_ = false;
+    int64_t staggered_steps_ = 0;
+    int64_t staggered_fallback_steps_ = 0;
+    bool trace_expert_routes_ = false;
+    std::vector<ggml_tensor *> said_ids_;               // [said-expert-stats]
+    std::vector<std::vector<int64_t>> said_counts_;
+    std::vector<int64_t> said_union_;
+    int64_t said_steps_ = 0;
+    ggml_cgraph * batch_graph_ = nullptr;
+    std::vector<ggml_tensor *> batch_inputs_;
+    std::vector<ggml_tensor *> batch_outputs_;
+    std::vector<std::vector<ggml_tensor *>> batch_keys_;
+    std::vector<std::vector<ggml_tensor *>> batch_values_;
+    std::vector<std::vector<ggml_tensor *>> batch_tails_;
+    std::vector<std::vector<ggml_tensor *>> batch_states_;
+    void save_prompt_state() override {  // [drama3-fast]
+        graph_.get().save_prompt_state();
+    }
+
+    void restore_prompt_state() override {  // [drama3-fast]
+        graph_.get().restore_prompt_state();
+    }
+
+    std::vector<uint8_t> export_state(int64_t & steps) override {  // [drama3-fast prefix]
+        return graph_.get().export_state(steps);
+    }
+
+    void import_state(const std::vector<uint8_t> & state, int64_t steps) override {  // [drama3-fast prefix]
+        graph_.get().import_state(state, steps);
+    }
+
+    Drama3BackboneDecoderForwardResult prefill_continue(const std::vector<float> & embeddings, int64_t steps) override {
+        return graph_.get().prefill_continue(embeddings, steps);  // [drama3-fast prefix]
+    }
+
+    void fork_rows(int64_t rows, bool trace_expert_routes) override {
+        graph_.get().fork_rows(rows, trace_expert_routes);
+    }
+
+    std::vector<std::vector<float>> run_rows_step(const std::vector<std::vector<float>> & embeddings,
+        std::vector<int32_t> * expert_routes) override {
+        return graph_.get().run_rows_step(embeddings, expert_routes);
+    }
+
+    void copy_row(int64_t src, int64_t dst) override {  // [drama3-fast batch2]
+        graph_.get().copy_row(src, dst);
+    }
+

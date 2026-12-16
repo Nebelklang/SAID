@@ -1,0 +1,32 @@
+#elif defined(__AVX2__)
+    // [win-avx2] AVX2 + F16C + FMA (Intel Raptor Lake has no AVX-512): the same exact code -> FP16 trick
+    const __m256i sign_mask = _mm256_set1_epi16(0x80);
+    const __m256i magnitude_mask = _mm256_set1_epi16(0x7F);
+    __m256 total = _mm256_setzero_ps();
+    for (int ib = 0; ib < nb; ++ib) {
+        const uint8_t * GGML_RESTRICT q = x[ib].qs;
+        const float * GGML_RESTRICT yb = y + ib*QK_F8_E4M3_B128;
+        __m256 acc0 = _mm256_setzero_ps();
+        __m256 acc1 = _mm256_setzero_ps();
+        __m256 acc2 = _mm256_setzero_ps();
+        __m256 acc3 = _mm256_setzero_ps();
+        for (int j = 0; j < QK_F8_E4M3_B128; j += 32) {
+            const __m256i c0 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *) (q + j)));
+            const __m256i c1 = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *) (q + j + 16)));
+            const __m256i h0 = _mm256_or_si256(_mm256_slli_epi16(_mm256_and_si256(c0, sign_mask), 8),
+                                               _mm256_slli_epi16(_mm256_and_si256(c0, magnitude_mask), 7));
+            const __m256i h1 = _mm256_or_si256(_mm256_slli_epi16(_mm256_and_si256(c1, sign_mask), 8),
+                                               _mm256_slli_epi16(_mm256_and_si256(c1, magnitude_mask), 7));
+            acc0 = _mm256_fmadd_ps(_mm256_cvtph_ps(_mm256_castsi256_si128(h0)), _mm256_loadu_ps(yb + j), acc0);
+            acc1 = _mm256_fmadd_ps(_mm256_cvtph_ps(_mm256_extracti128_si256(h0, 1)), _mm256_loadu_ps(yb + j + 8), acc1);
+            acc2 = _mm256_fmadd_ps(_mm256_cvtph_ps(_mm256_castsi256_si128(h1)), _mm256_loadu_ps(yb + j + 16), acc2);
+            acc3 = _mm256_fmadd_ps(_mm256_cvtph_ps(_mm256_extracti128_si256(h1, 1)), _mm256_loadu_ps(yb + j + 24), acc3);
+        }
+        // 256 undoes the 2^-8 of the FP16 reinterpretation (exact)
+        total = _mm256_fmadd_ps(_mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3)),
+                                _mm256_set1_ps(x[ib].d * 256.0f), total);
+    }
+    __m128 r = _mm_add_ps(_mm256_castps256_ps128(total), _mm256_extractf128_ps(total, 1));
+    r = _mm_add_ps(r, _mm_movehl_ps(r, r));
+    r = _mm_add_ss(r, _mm_movehdup_ps(r));
+    *s = _mm_cvtss_f32(r);

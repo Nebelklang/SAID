@@ -1,0 +1,2 @@
+    // [drama3-zerocopy] true when data() is a read-only file mapping, not an owned copy
+    [[nodiscard]] bool is_mapped() const noexcept { return mapped_ != nullptr; }

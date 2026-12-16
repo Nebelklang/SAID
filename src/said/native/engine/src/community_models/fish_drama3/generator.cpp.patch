@@ -1,0 +1,1839 @@
+
+#include "wddm_memory.h"
+#include "expert_placement.h"
+#include "prompt_snapshot.h"
+#include <cstdlib>
+#include <limits>
+#include <string_view>
+// [drama3-tower-logits] the tower's own draw on the host: softmax(logits / T), ranks by descending probability, the first top_k
+// ranks, a rank dropped once the cumulative probability exceeds top_p (never rank 0), inverse CDF with the book's uniform
+int32_t tower_draw(const float * logits, int64_t width, float temperature, int top_k, float top_p, float uniform) {
+    std::vector<int32_t> order(static_cast<size_t>(width));
+    std::iota(order.begin(), order.end(), 0);
+    const int64_t kept_ranks = std::min<int64_t>(top_k, width);
+    if (temperature <= 0.0F || kept_ranks == 1) return static_cast<int32_t>(std::max_element(logits, logits + width) - logits);
+    float top = logits[0];
+    for (int64_t i = 1; i < width; ++i) top = std::max(top, logits[i]);
+    std::vector<float> p(static_cast<size_t>(width));
+    float total = 0;
+    for (int64_t i = 0; i < width; ++i) { p[static_cast<size_t>(i)] = std::exp((logits[i] - top) / temperature); total += p[static_cast<size_t>(i)]; }
+    for (auto & value : p) value /= total;
+    std::stable_sort(order.begin(), order.end(), [&](int32_t a, int32_t b) { return p[static_cast<size_t>(a)] > p[static_cast<size_t>(b)]; });
+    std::vector<float> kept(static_cast<size_t>(kept_ranks));
+    float cumulative = 0;
+    for (int64_t rank = 0; rank < kept_ranks; ++rank) {
+        cumulative += p[static_cast<size_t>(order[static_cast<size_t>(rank)])];
+        kept[static_cast<size_t>(rank)] = (rank > 0 && cumulative - top_p > 0.0F) ? 0.0F : p[static_cast<size_t>(order[static_cast<size_t>(rank)])];
+    }
+    std::vector<float> cdf(static_cast<size_t>(kept_ranks));
+    float sum = 0;
+    for (int64_t rank = 0; rank < kept_ranks; ++rank) { sum += kept[static_cast<size_t>(rank)]; cdf[static_cast<size_t>(rank)] = sum; }
+    const float threshold = sum * uniform;
+    int64_t rank = 0;
+    for (int64_t i = 0; i < kept_ranks; ++i) if (threshold - cdf[static_cast<size_t>(i)] > 0.0F) ++rank;
+    return order[static_cast<size_t>(std::clamp<int64_t>(rank, 0, kept_ranks - 1))];
+}
+
+// [drama3-coupling] the tower's draw distribution itself (same rule as tower_draw), indexed by code
+std::vector<float> tower_distribution(const float * logits, int64_t width, float temperature, int top_k, float top_p) {
+    std::vector<int32_t> order(static_cast<size_t>(width));
+    std::iota(order.begin(), order.end(), 0);
+    const int64_t kept_ranks = std::min<int64_t>(top_k, width);
+    float top = logits[0];
+    for (int64_t i = 1; i < width; ++i) top = std::max(top, logits[i]);
+    std::vector<float> p(static_cast<size_t>(width));
+    float total = 0;
+    for (int64_t i = 0; i < width; ++i) { p[static_cast<size_t>(i)] = std::exp((logits[i] - top) / temperature); total += p[static_cast<size_t>(i)]; }
+    for (auto & value : p) value /= total;
+    std::stable_sort(order.begin(), order.end(), [&](int32_t a, int32_t b) { return p[static_cast<size_t>(a)] > p[static_cast<size_t>(b)]; });
+    std::vector<float> out(static_cast<size_t>(width), 0.0F);
+    float cumulative = 0, sum = 0;
+    for (int64_t rank = 0; rank < kept_ranks; ++rank) {
+        const auto code = static_cast<size_t>(order[static_cast<size_t>(rank)]);
+        cumulative += p[code];
+        if (rank > 0 && cumulative - top_p > 0.0F) continue;
+        out[code] = p[code];
+        sum += p[code];
+    }
+    for (auto & value : out) value /= sum;
+    return out;
+}
+
+// [drama3-coupling] maximal coupling: keep the base decision whenever the steered distribution allows it
+int32_t tower_coupled_draw(const float * base_logits, const float * steered_logits, int64_t width, float temperature, int top_k,
+                           float top_p, float uniform, std::mt19937 & extra) {
+    const int32_t base_pick = tower_draw(base_logits, width, temperature, top_k, top_p, uniform);
+    if (temperature <= 0.0F || std::min<int64_t>(top_k, width) == 1)
+        return static_cast<int32_t>(std::max_element(steered_logits, steered_logits + width) - steered_logits);
+    const auto p = tower_distribution(base_logits, width, temperature, top_k, top_p);
+    const auto q = tower_distribution(steered_logits, width, temperature, top_k, top_p);
+    const float accept = std::generate_canonical<float, 24>(extra);
+    if (accept * p[static_cast<size_t>(base_pick)] <= q[static_cast<size_t>(base_pick)]) return base_pick;
+    double rest = 0;
+    for (int64_t i = 0; i < width; ++i) rest += std::max(0.0F, q[static_cast<size_t>(i)] - p[static_cast<size_t>(i)]);
+    if (!(rest > 0)) return base_pick;
+    double threshold = rest * std::generate_canonical<double, 53>(extra), running = 0;
+    int32_t last = base_pick;
+    for (int64_t i = 0; i < width; ++i) {
+        const float part = std::max(0.0F, q[static_cast<size_t>(i)] - p[static_cast<size_t>(i)]);
+        if (part <= 0.0F) continue;
+        running += part;
+        last = static_cast<int32_t>(i);
+        if (running >= threshold) break;
+    }
+    return last;
+}
+
+// [drama3-steer-end] the probability sample() gives to `index` (same order, temperature, top_k and top_p cut)
+double sample_probability(const std::vector<float> & logits, float temperature, int top_k, float top_p, int32_t index) {
+    std::vector<int32_t> order(logits.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](int32_t left, int32_t right) { return logits[left] > logits[right]; });
+    if (temperature == 0 || top_k == 1) return order.front() == index ? 1.0 : 0.0;
+    const double maximum = logits[order.front()] / temperature;
+    std::vector<double> probabilities(order.size());
+    double total = 0;
+    for (size_t rank = 0; rank < order.size(); ++rank) {
+        probabilities[rank] = std::exp(logits[order[rank]] / temperature - maximum);
+        total += probabilities[rank];
+    }
+    double cumulative = 0, kept = 0, wanted = 0;
+    for (size_t rank = 0; rank < order.size(); ++rank) {
+        cumulative += probabilities[rank] / total;
+        if (rank > 0 && (cumulative > top_p || rank >= static_cast<size_t>(top_k))) probabilities[rank] = 0;
+        kept += probabilities[rank];
+        if (order[rank] == index) wanted = probabilities[rank];
+    }
+    return kept > 0 ? wanted / kept : 0.0;
+}
+
+    }
+    return out;
+}
+
+// [drama3-dub] frames forced as a take's beginning: {"vq_codes": [10 codebooks][T]} (the reference-code layout), or
+// rows of 10 codes, or rows of 11 values (teacher layout: main token id, then the 10 codes)
+std::vector<Drama3Frame> read_dub_prefix(const std::filesystem::path & path, int32_t semantic_begin) {
+    const auto root = io::json::parse_file(path);
+    std::vector<Drama3Frame> out;
+    if (!root.is_array() && root.find("vq_codes") != nullptr) {
+        const auto & books = root.find("vq_codes")->as_array();
+        if (books.size() != 10) throw std::runtime_error("dub prefix: vq_codes needs 10 codebooks: " + path.string());
+        const size_t frames = books[0].as_array().size();
+        out.resize(frames);
+        for (size_t book = 0; book < 10; ++book) {
+            const auto & values = books[book].as_array();
+            if (values.size() != frames) throw std::runtime_error("dub prefix: codebooks differ in length");
+            for (size_t i = 0; i < frames; ++i) out[i][book + 1] = static_cast<int32_t>(values[i].as_i64());
+        }
+        for (auto & frame : out) frame[0] = semantic_begin + frame[1];
+        return out;
+    }
+    const auto * rows = root.is_array() ? &root : root.find("frames");
+    if (rows == nullptr) throw std::runtime_error("dub prefix json needs vq_codes or a frames array: " + path.string());
+    for (const auto & row : rows->as_array()) {
+        const auto & values = row.as_array();
+        if (values.size() != 10 && values.size() != 11) throw std::runtime_error("dub prefix frames need 10 or 11 values per row");
+        Drama3Frame frame{};
+        const size_t shift = values.size() == 10 ? 1 : 0;
+        for (size_t i = 0; i < values.size(); ++i) frame[i + shift] = static_cast<int32_t>(values[i].as_i64());
+        if (shift) frame[0] = semantic_begin + frame[1];
+        out.push_back(frame);
+    }
+    return out;
+}
+
+// [drama3-vc] per-frame lists of allowed semantic token ids: [[id, ...], ...] or {"candidates": [...]}
+std::vector<std::vector<int32_t>> read_candidates(const std::filesystem::path & path) {
+    const auto root = io::json::parse_file(path);
+    const auto * rows = root.is_array() ? &root : root.find("candidates");
+    if (rows == nullptr) throw std::runtime_error("semantic candidates json needs a candidates array: " + path.string());
+    std::vector<std::vector<int32_t>> out;
+    for (const auto & row : rows->as_array()) {
+        std::vector<int32_t> ids;
+        for (const auto & value : row.as_array()) ids.push_back(static_cast<int32_t>(value.as_i64()));
+        if (ids.empty()) throw std::runtime_error("semantic candidates: empty row");
+        out.push_back(std::move(ids));
+    }
+    return out;
+}
+
+// [drama3-vc] per-frame candidate preferences: [[b, ...], ...] matching the candidates
+std::vector<std::vector<float>> read_bonus(const std::filesystem::path & path) {
+    const auto root = io::json::parse_file(path);
+    std::vector<std::vector<float>> out;
+    for (const auto & row : root.as_array()) {
+        std::vector<float> values;
+        for (const auto & value : row.as_array()) values.push_back(static_cast<float>(value.as_number()));
+        out.push_back(std::move(values));
+// [drama3-fast batch2] decodes the takes of a batch on a worker thread, one after another on the one codec stream, each
+// as soon as it is submitted (when its take ends)
+class RowCodecQueue {
+public:
+    RowCodecQueue(codecs::FishDacCodecRuntime & codec, size_t rows) : codec_(codec), audio_(rows), streams_(rows) {
+        static const bool streaming = [] {  // [said-codec-stream] DRAMA3_SAID_CODEC_STREAM=1: decode while the takes run
+            const char * value = std::getenv("DRAMA3_SAID_CODEC_STREAM");
+            return value != nullptr && value[0] == '1';
+        }();
+        stream_ = streaming && !whole_take();
+        worker_ = std::thread([this] { stream_ ? run_streaming() : run(); });
+    }
+
+    ~RowCodecQueue() {
+        if (!worker_.joinable()) return;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            closed_ = true;
+            aborted_ = true;
+            queue_.clear();
+        }
+        ready_.notify_one();
+        worker_.join();
+    }
+
+    // [said-codec-stream] the first `safe` frames of a running take can no longer change: the codec may start on them.
+    // Every row decodes on its own stream state, frame by frame in order, exactly as submit() would decode it later.
+    void feed(size_t row, const std::vector<Drama3Frame> & frames, size_t safe) {
+        if (!stream_) return;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto & stream = streams_[row];
+            if (stream.closed) return;
+            for (size_t i = stream.frames.size(); i < safe && i < frames.size(); ++i) stream.frames.push_back(frames[i]);
+        }
+        ready_.notify_one();
+    }
+
+    void submit(size_t row, std::vector<Drama3Frame> frames) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (stream_) {
+                auto & stream = streams_[row];
+                if (frames.size() < stream.taken) {
+                    error_ = std::make_exception_ptr(std::runtime_error("said-codec-stream: a take lost frames the codec already decoded"));
+                } else {
+                    stream.frames = std::move(frames);
+                }
+                stream.closed = true;
+            } else {
+                queue_.emplace_back(row, std::move(frames));
+            }
+        }
+        ready_.notify_one();
+    }
+
+    // Waits for every submitted take; one audio buffer per row (empty for a row never submitted).
+    std::vector<runtime::AudioBuffer> finish() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            closed_ = true;
+        }
+        ready_.notify_one();
+        worker_.join();
+        codec_.reset_decode_stream();
+        if (stream_) {
+            for (size_t r = 0; r < streams_.size(); ++r) {
+                codec_.reset_decode_stream_slot(r);
+                if (!streams_[r].closed) audio_[r] = runtime::AudioBuffer{};  // as without streaming: never submitted
+            }
+        }
+        if (error_) std::rethrow_exception(error_);
+        return std::move(audio_);
+    }
+
+private:
+    static bool whole_take() {
+        static const bool whole = [] {  // [drama3-dub v12d] trial: one decode for the whole take
+            const char * value = std::getenv("DRAMA3_CODEC_WHOLE");
+            return value != nullptr && value[0] == '1';
+        }();
+        return whole;
+    }
+
+    void run() {
+        try {
+            for (;;) {
+                std::pair<size_t, std::vector<Drama3Frame>> item;
+                {
+                    std::unique_lock<std::mutex> lock(mutex_);
+                    ready_.wait(lock, [this] { return closed_ || !queue_.empty(); });
+                    if (queue_.empty()) return;
+                    item = std::move(queue_.front());
+                    queue_.pop_front();
+                }
+                codec_.reset_decode_stream();
+                runtime::AudioBuffer audio;
+                if (whole_take() && !item.second.empty()) {
+                    const size_t count = item.second.size();
+                    codecs::FishDacCodes codes;
+                    codes.codebooks = 10;
+                    codes.frames = static_cast<int64_t>(count);
+                    codes.codes.resize(count * 10);
+                    for (size_t book = 0; book < 10; ++book) {
+                        for (size_t i = 0; i < count; ++i) codes.codes[book * count + i] = item.second[i][book + 1];
+                    }
+                    audio = codec_.decode_codes(codes);
+                } else {
+                    for (const auto & frame : item.second) {
+                        codecs::FishDacCodes codes;
+                        codes.codebooks = 10;
+                        codes.frames = 1;
+                        codes.codes.assign(frame.begin() + 1, frame.end());
+                        runtime::append_audio_buffer(audio, codec_.decode_stream(codes));
+                    }
+                }
+                audio_[item.first] = std::move(audio);
+            }
+        } catch (...) {
+            error_ = std::current_exception();
+        }
+    }
+
+    // [said-codec-stream] decodes whatever frames are ready, row by row, each row on its own stream slot
+    void run_streaming() {
+        try {
+            for (;;) {
+                std::vector<std::pair<size_t, Drama3Frame>> work;
+                {
+                    std::unique_lock<std::mutex> lock(mutex_);
+                    auto pending = [this] {
+                        for (const auto & stream : streams_)
+                            if (stream.taken < stream.frames.size()) return true;
+                        return false;
+                    };
+                    ready_.wait(lock, [&] { return closed_ || pending(); });
+                    if (aborted_ || (closed_ && !pending())) return;
+                    for (size_t r = 0; r < streams_.size(); ++r) {
+                        auto & stream = streams_[r];
+                        for (; stream.taken < stream.frames.size(); ++stream.taken) work.emplace_back(r, stream.frames[stream.taken]);
+                    }
+                }
+                for (const auto & [row, frame] : work) {
+                    auto & stream = streams_[row];
+                    if (!stream.started) {
+                        codec_.reset_decode_stream_slot(row);
+                        stream.started = true;
+                    }
+                    codecs::FishDacCodes codes;
+                    codes.codebooks = 10;
+                    codes.frames = 1;
+                    codes.codes.assign(frame.begin() + 1, frame.end());
+                    runtime::append_audio_buffer(audio_[row], codec_.decode_stream_slot(codes, row));
+                }
+            }
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            error_ = std::current_exception();
+        }
+    }
+
+    struct RowStream {
+        std::vector<Drama3Frame> frames;
+        size_t taken = 0;      // frames handed to the codec (worker side)
+        bool closed = false;   // the take has ended and its frames are final
+        bool started = false;  // worker side: the slot was reset for this take
+    };
+
+    codecs::FishDacCodecRuntime & codec_;
+    std::thread worker_;
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::deque<std::pair<size_t, std::vector<Drama3Frame>>> queue_;
+    bool closed_ = false;
+    bool aborted_ = false;
+    bool stream_ = false;
+    std::vector<runtime::AudioBuffer> audio_;
+    std::vector<RowStream> streams_;
+    std::exception_ptr error_;
+};
+
+    if (const auto value = runtime::find_option(options.options, {"fish_drama3.mapped_lm_head_rows"})) {
+        backbone_config.mapped_lm_head_rows = runtime::parse_bool_option(*value, "fish_drama3.mapped_lm_head_rows");
+    }
+    if (const auto value = runtime::find_option(options.options, {"fish_drama3.prompt_state_cache"})) {  // [drama3-fast]
+        prompt_state_cache_ = runtime::parse_bool_option(*value, "fish_drama3.prompt_state_cache");
+    }
+    prefix_cache_entries_ = runtime::parse_i64_option(options.options, {"fish_drama3.prefix_cache"}).value_or(0);  // [drama3-fast prefix]
+    if (const auto value = runtime::find_option(options.options, {"fish_drama3.prefix_check"})) {  // [drama3-fast check]
+        prefix_check_ = runtime::parse_bool_option(*value, "fish_drama3.prefix_check");
+    }
+    if (prefix_cache_entries_ < 0 || prefix_cache_entries_ > 64) throw std::runtime_error("fish_drama3.prefix_cache must be 0 to 64");
+    {  // [drama3-dub v10]
+        const char * part = std::getenv("DRAMA3_DUB_PART_PREFIX");
+        dub_part_prefix_ = part != nullptr && std::string(part) == "1";
+    }
+    if (const auto value = runtime::find_option(options.options, {"fish_drama3.teacher_semantic_only"})) {  // [drama3-vc]
+        teacher_semantic_only_ = runtime::parse_bool_option(*value, "fish_drama3.teacher_semantic_only");
+    }
+    if (const auto value = runtime::find_option(options.options, {"fish_drama3.semantic_candidates"})) {  // [drama3-vc]
+        semantic_candidates_path_ = *value;
+    }
+    const auto encoder_choice = runtime::find_option(options.options, {"fish_drama3.reference_encoder"}).value_or("cpu");
+    if (encoder_choice != "cpu" && encoder_choice != "same") {
+        throw std::runtime_error("fish_drama3.reference_encoder requires cpu or same");
+    }
+    const bool separate_encoder = encoder_choice == "cpu" && codec_backend.type != core::BackendType::Cpu;
+    const auto split_weights_option = runtime::find_option(options.options, {"fish_drama3.split_codec_weights"});
+    const bool split_weights_requested = split_weights_option &&
+        runtime::parse_bool_option(*split_weights_option, "fish_drama3.split_codec_weights");
+    // [said-placement] fish_drama3.cpu_expert_placement: first (default) | last | a layer list such as 24-39 or 0,5,30-39.
+    // Only the place of whole layers' experts changes, never what is computed; the count stays cpu_expert_layers.
+    if (const auto value = runtime::find_option(options.options, {"fish_drama3.cpu_expert_placement"}); value && *value != "first") {
+        const int64_t layers = backbone_config.layers, count = backbone_config.cpu_expert_layers;
+        backbone_config.cpu_expert_layer_mask = said_placement::parse(*value, layers, count);
+        std::fprintf(stderr, "[said-placement] cpu experts on layers: %s\n", value->c_str());
+    }
+    if (const auto cpu_order_layer = runtime::parse_i64_option(
+            options.options, {"fish_drama3.cuda_cpu_order_expert_layer"})) {
+        if (*cpu_order_layer < -1 || *cpu_order_layer >= backbone_config.layers ||
+            (*cpu_order_layer >= 0 && execution.backend_type() != core::BackendType::Cuda)) {
+            throw std::runtime_error("fish_drama3.cuda_cpu_order_expert_layer needs -1 or a valid CUDA layer index");
+        }
+        if (*cpu_order_layer >= 0 && !expert_layers) {
+            throw std::runtime_error("fish_drama3.cuda_cpu_order_expert_layer needs an explicit CPU layer budget");
+        }
+        backbone_config.cuda_cpu_order_expert_layer = *cpu_order_layer;
+        std::fprintf(stderr, "[fish_drama3] cuda_cpu_order_expert_layer=%lld\n",
+                     static_cast<long long>(*cpu_order_layer));
+    }
+    wddm_memory_ = WddmMemoryProbe::create(execution.backend());
+    if (wddm_memory_) wddm_memory_->sample("before_weights");
+    if (wddm_memory_) wddm_memory_->sample("backbone_ready");
+    if (wddm_memory_) wddm_memory_->sample("tower_ready");
+    const bool split_codec_weights = split_weights_requested && separate_encoder &&
+        codec_execution_->backend_type() != core::BackendType::Cpu;
+    if (split_codec_weights) codec_options.weight_role = codecs::FishDacCodecWeightRole::Decode;
+    if (split_weights_option) {
+        std::cerr << "[fish_drama3] split_codec_weights=" << (split_codec_weights ? 1 : 0) << '\n';
+    }
+    if (separate_encoder) {
+        if (split_codec_weights) codec_options.weight_role = codecs::FishDacCodecWeightRole::Encode;
+    if (wddm_memory_) wddm_memory_->sample("weights_ready");
+// [drama3-fast batch] generate()'s prompt setup and prefill (prompt state and voice-prefix caches included)
+Drama3Generator::PreparedPrompt Drama3Generator::prepare_prompt(const std::string & text,
+    const std::vector<Drama3Take> & references, const std::vector<Drama3Take> & history, int64_t max_frames,
+    const std::function<void(const char *)> & mark_phase) {
+    size_t system_rows = 0;  // [drama3-fast prefix]
+    const auto prompt = build_drama3_prompt(*assets_, tokenizer_, text, references, history, &system_rows);
+    if (max_frames > cache_steps_ ||
+        prompt.size() > static_cast<size_t>(cache_steps_ - max_frames)) {
+        throw std::runtime_error("Drama 3 prompt plus max_tokens exceeds fish_drama3.context_length; increase it or shorten history");
+    }
+    auto decoder = backbone_->create_decode_session(cache_steps_);
+    decoder->reset();
+    tower_->reset();
+    mark_phase("setup_ms");
+    std::vector<float> hidden;
+    if (prompt_state_cache_ && !cached_prompt_.empty() && prompt == cached_prompt_) {
+        // [drama3-fast] the prompt of the last take (another seed of the same line): its state instead of a prefill
+        drama3_cache::restore_prompt(*decoder, *tower_, cached_prompt_, cached_prompt_hidden_,
+                                     assets_->backbone.hidden_size);
+        hidden = cached_prompt_hidden_;
+        mark_phase("prompt_state_restore_ms");
+    } else if (prefix_cache_entries_ > 0 && system_rows > 0 && system_rows + 1 < prompt.size()) {
+        // [drama3-fast prefix] the system turn (instruction + references) is the same for every line of a voice: its
+        // state is kept per system turn, and only the rest of the prompt is prefilled on top of it
+        const std::vector<Drama3Frame> prefix(prompt.begin(), prompt.begin() + static_cast<std::ptrdiff_t>(system_rows));
+        std::vector<float> check_hidden;  // [drama3-fast check] the plain prefill's last row, to compare with
+        if (prefix_check_) {
+            std::vector<int32_t> all_ids;
+            for (const auto & frame : prompt) all_ids.push_back(frame[0]);
+            auto all = backbone_->token_embedding(all_ids);
+            tower_->mix_backbone_embeddings(all, prompt);
+            const auto full = decoder->prefill_embeddings(all, static_cast<int64_t>(prompt.size())).hidden;
+            check_hidden = last_hidden(full, assets_->backbone.hidden_size);
+            // control: the prefix alone through the plain prefill (another graph shape, same causal content) against
+            // the whole prompt's row of its last token; its spread is what rounding alone does
+            decoder->reset();
+            std::vector<float> head(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(system_rows * assets_->backbone.hidden_size));
+            const auto alone = last_hidden(decoder->prefill_embeddings(head, static_cast<int64_t>(system_rows)).hidden,
+                                           assets_->backbone.hidden_size);
+            double d2 = 0, n2 = 0;
+            const size_t base = (system_rows - 1) * static_cast<size_t>(assets_->backbone.hidden_size);
+            for (size_t i = 0; i < alone.size(); ++i) {
+                const double d = static_cast<double>(alone[i]) - full[base + i];
+                d2 += d * d;
+                n2 += static_cast<double>(full[base + i]) * full[base + i];
+            }
+            std::fprintf(stderr, "[drama3.prefix_check] control: prefix alone vs whole prompt at row %zu: hidden_rel=%.3e\n",
+                         system_rows - 1, std::sqrt(d2 / std::max(n2, 1e-30)));
+            // reference continuation: the rest of the prompt row by row through the decode graph
+            std::vector<float> stepped;
+            for (size_t row = system_rows; row < prompt.size(); ++row) {
+                std::vector<float> one(all.begin() + static_cast<std::ptrdiff_t>(row * assets_->backbone.hidden_size),
+                                       all.begin() + static_cast<std::ptrdiff_t>((row + 1) * assets_->backbone.hidden_size));
+                stepped = decoder->run_embedding_step(one);
+            }
+            double s2 = 0;
+            for (size_t i = 0; i < stepped.size(); ++i) {
+                const double d = static_cast<double>(stepped[i]) - check_hidden[i];
+                s2 += d * d;
+            }
+            double c2 = 0;
+            for (size_t i = 0; i < stepped.size(); ++i) c2 += static_cast<double>(check_hidden[i]) * check_hidden[i];
+            std::fprintf(stderr, "[drama3.prefix_check] decode-step continuation vs whole prompt: hidden_rel=%.3e\n",
+                         std::sqrt(s2 / std::max(c2, 1e-30)));
+            decoder->reset();
+            tower_->reset();
+        }
+        auto found = std::find_if(prefix_cache_.begin(), prefix_cache_.end(), [&](const PrefixState & s) { return s.rows == prefix; });
+        if (found != prefix_cache_.end()) {
+            drama3_cache::restore_prefix(*decoder, *tower_, prefix_cache_, found);
+            mark_phase("prefix_restore_ms");
+        } else {
+            // [drama3-dub v10] part prefix: reuse the state after the common head of this and an earlier system turn
+            size_t start = 0;
+            static const bool role_prefix = [] {  // [drama3-dub v12f] always split after the first reference
+                const char * value = std::getenv("DRAMA3_DUB_ROLE_PREFIX");
+                return value != nullptr && value[0] == '1';
+            }();
+            if (dub_part_prefix_ || role_prefix) {
+                auto part = prefix_parts_.end();
+                for (auto it = prefix_parts_.begin(); it != prefix_parts_.end(); ++it) {
+                    if (it->rows.size() < prefix.size() && std::equal(it->rows.begin(), it->rows.end(), prefix.begin()) &&
+                        (part == prefix_parts_.end() || it->rows.size() > part->rows.size())) part = it;
+                }
+                if (part != prefix_parts_.end()) {
+                    drama3_cache::restore_prefix(*decoder, *tower_, prefix_parts_, part);
+                    start = prefix_parts_.front().rows.size();
+                    mark_phase("part_prefix_restore_ms");
+                } else {
+                    size_t split = 0;
+                    if (role_prefix) {  // [drama3-dub v12f] the head is the system turn up to the end of reference 1
+                        if (references.size() >= 2) {
+                            size_t head_rows = 0;
+                            const auto head_prompt = build_drama3_prompt(*assets_, tokenizer_, text, {references.front()}, {}, &head_rows);
+                            const size_t n = std::min(prefix.size(), head_rows);
+                            while (split < n && prefix[split] == head_prompt[split]) ++split;
+                        }
+                    } else {
+                        const size_t n = std::min(prefix.size(), last_prefix_rows_.size());
+                        while (split < n && prefix[split] == last_prefix_rows_[split]) ++split;
+                    }
+                    if (split >= 48 && split < prefix.size()) {
+                        const std::vector<Drama3Frame> head_rows(prefix.begin(), prefix.begin() + static_cast<std::ptrdiff_t>(split));
+                        std::vector<int32_t> head_ids;
+                        for (const auto & frame : head_rows) head_ids.push_back(frame[0]);
+                        auto head_emb = backbone_->token_embedding(head_ids);
+                        tower_->mix_backbone_embeddings(head_emb, head_rows);
+                        const auto part_head = decoder->prefill_embeddings(head_emb, static_cast<int64_t>(split));
+                        tower_->prefill_range(part_head.hidden, prompt, 0, static_cast<int64_t>(split));
+                        PrefixState snap;
+                        snap.rows = head_rows;
+                        snap.backbone = decoder->export_state(snap.steps);
+                        snap.tower = tower_->export_state();
+                        prefix_parts_.push_front(std::move(snap));
+                        while (prefix_parts_.size() > 8) prefix_parts_.pop_back();
+                        start = split;
+                        std::fprintf(stderr, "[drama3.dub] part prefix stored: %zu of %zu system rows\n", split, prefix.size());
+                        mark_phase("part_prefix_prefill_ms");
+                    }
+                }
+                last_prefix_rows_ = prefix;
+            }
+            if (start > 0) {
+                const std::vector<Drama3Frame> mid(prefix.begin() + static_cast<std::ptrdiff_t>(start), prefix.end());
+                std::vector<int32_t> mid_ids;
+                for (const auto & frame : mid) mid_ids.push_back(frame[0]);
+                auto mid_emb = backbone_->token_embedding(mid_ids);
+                tower_->mix_backbone_embeddings(mid_emb, mid);
+                const auto mid_out = decoder->prefill_continue(mid_emb, static_cast<int64_t>(mid.size()));
+                tower_->prefill_range(mid_out.hidden, prompt, static_cast<int64_t>(start), static_cast<int64_t>(mid.size()));
+            } else {
+            std::vector<int32_t> ids;
+            for (const auto & frame : prefix) ids.push_back(frame[0]);
+            auto embeddings = backbone_->token_embedding(ids);
+            tower_->mix_backbone_embeddings(embeddings, prefix);
+            const auto head = decoder->prefill_embeddings(embeddings, static_cast<int64_t>(prefix.size()));
+            tower_->prefill_range(head.hidden, prompt, 0, static_cast<int64_t>(prefix.size()));
+            }
+            PrefixState state;
+            state.rows = prefix;
+            state.backbone = decoder->export_state(state.steps);
+            state.tower = tower_->export_state();
+            prefix_cache_.push_front(std::move(state));
+            while (static_cast<int64_t>(prefix_cache_.size()) > prefix_cache_entries_) prefix_cache_.pop_back();
+            mark_phase("prefix_prefill_ms");
+        }
+        const std::vector<Drama3Frame> rest(prompt.begin() + static_cast<std::ptrdiff_t>(system_rows), prompt.end());
+        std::vector<int32_t> ids;
+        for (const auto & frame : rest) ids.push_back(frame[0]);
+        auto embeddings = backbone_->token_embedding(ids);
+        tower_->mix_backbone_embeddings(embeddings, rest);
+        const auto tail = decoder->prefill_continue(embeddings, static_cast<int64_t>(rest.size()));
+        tower_->prefill_range(tail.hidden, prompt, static_cast<int64_t>(system_rows), static_cast<int64_t>(rest.size()) - 1);
+        hidden = last_hidden(tail.hidden, assets_->backbone.hidden_size);
+        mark_phase("suffix_prefill_ms");
+        if (!check_hidden.empty()) {  // [drama3-fast check]
+            double diff = 0, norm = 0, worst = 0;
+            for (size_t i = 0; i < hidden.size(); ++i) {
+                const double d = static_cast<double>(hidden[i]) - check_hidden[i];
+                diff += d * d;
+                norm += static_cast<double>(check_hidden[i]) * check_hidden[i];
+                worst = std::max(worst, std::abs(d));
+            }
+            const auto a = backbone_->candidate_logits(check_hidden, assets_->eos, assets_->tower.semantic_begin,
+                                                       static_cast<int32_t>(assets_->tower.codebook_size));
+            const auto b = backbone_->candidate_logits(hidden, assets_->eos, assets_->tower.semantic_begin,
+                                                       static_cast<int32_t>(assets_->tower.codebook_size));
+            double logit_worst = 0;
+            for (size_t i = 0; i < a.size(); ++i) logit_worst = std::max(logit_worst, std::abs(static_cast<double>(a[i]) - b[i]));
+            const auto top_a = std::max_element(a.begin(), a.end()) - a.begin();
+            const auto top_b = std::max_element(b.begin(), b.end()) - b.begin();
+            std::fprintf(stderr, "[drama3.prefix_check] rows=%zu prefix=%zu hidden_rel=%.3e hidden_max=%.3e logit_max=%.3e top=%lld/%lld\n",
+                         prompt.size(), system_rows, std::sqrt(diff / std::max(norm, 1e-30)), worst, logit_worst,
+                         static_cast<long long>(top_a), static_cast<long long>(top_b));
+        }
+        if (prompt_state_cache_) {
+            drama3_cache::save_prompt(*decoder, *tower_, cached_prompt_, cached_prompt_hidden_,
+                                      prompt, hidden, assets_->backbone.hidden_size);
+        }
+    } else {
+        std::vector<int32_t> ids;
+        for (const auto & frame : prompt) ids.push_back(frame[0]);
+        auto embeddings = backbone_->token_embedding(ids);
+        tower_->mix_backbone_embeddings(embeddings, prompt);
+        mark_phase("embedding_ms");
+        const auto prefill = decoder->prefill_embeddings(embeddings, static_cast<int64_t>(prompt.size()));
+        mark_phase("backbone_prefill_ms");
+        tower_->prefill(prefill.hidden, prompt);
+        mark_phase("tower_prefill_ms");
+        hidden = last_hidden(prefill.hidden, assets_->backbone.hidden_size);
+        if (prompt_state_cache_) {
+            drama3_cache::save_prompt(*decoder, *tower_, cached_prompt_, cached_prompt_hidden_,
+                                      prompt, hidden, assets_->backbone.hidden_size);
+            mark_phase("prompt_state_save_ms");
+        }
+    }
+    return {prompt, std::move(decoder), std::move(hidden)};
+}
+
+// [drama3-fast batch]
+std::vector<Drama3Generation> Drama3Generator::generate_batch(const std::string & text,
+    const std::vector<Drama3Take> & references, const std::vector<Drama3Take> & history,
+    const std::vector<Drama3Sampling> & samplings, io::json::Value::Object request_metadata) {
+    const auto rows = static_cast<int64_t>(samplings.size());
+    if (rows < 1 || rows > 16) throw std::runtime_error("Drama 3 batch needs 1 to 16 seeds");
+    const char * route_setting = std::getenv("DRAMA3_SAID_EXPERT_ROUTES");
+    const bool trace_expert_routes = route_setting != nullptr && std::string_view(route_setting) == "1";
+    std::ostringstream route_trace;
+    std::string route_path;
+    size_t route_steps = 0;
+    std::vector<int32_t> expert_routes;
+    if (trace_expert_routes) {
+        if (rows != 2 || request_dub_dump_.empty()) {
+            throw std::runtime_error("Drama 3 expert routes require two seeds and a per-request dump prefix");
+        }
+        route_path = request_dub_dump_ + "expert-routes.jsonl";
+        if (std::filesystem::exists(route_path)) {
+            throw std::runtime_error("Drama 3 expert route trace already exists");
+        }
+        const auto & config = assets_->backbone;
+        route_trace << "{\"schema\":\"said.drama3.expert-routes.v1\",\"rows\":2,\"layers\":" << config.layers
+                    << ",\"experts\":" << config.experts << ",\"top_k\":" << config.experts_per_token << "}\n";
+    }
+    int64_t max_frames = 0;
+    for (const auto & s : samplings) {
+        if (!std::isfinite(s.temperature) || s.temperature < 0 || !std::isfinite(s.top_p) || s.top_p <= 0 || s.top_p > 1 ||
+            s.top_k <= 0 || s.max_frames <= 0) throw std::runtime_error("invalid Drama 3 sampling parameters");
+        max_frames = std::max(max_frames, s.max_frames);
+    }
+    // [drama3-vc] voice conversion in the seed batch: per frame the main token is the teacher's (semantic only) or a
+    // draw among the frame's semantic candidates; the take has exactly the template's frame count (no EOS, no stall cut)
+    const auto & vc_teacher_path = request_teacher_frames_.empty() ? teacher_frames_path_ : request_teacher_frames_;
+    const auto & vc_candidates_path = request_candidates_.empty() ? semantic_candidates_path_ : request_candidates_;
+    const auto vc_teacher = vc_teacher_path.empty() ? std::vector<Drama3Frame>{} : read_frames(vc_teacher_path);
+    const auto vc_allowed = vc_candidates_path.empty() ? std::vector<std::vector<int32_t>>{} : read_candidates(vc_candidates_path);
+    const auto vc_bonus = request_semantic_bonus_.empty() ? std::vector<std::vector<float>>{} : read_bonus(request_semantic_bonus_);
+    if (!vc_bonus.empty() && vc_bonus.size() != vc_allowed.size())
+        throw std::runtime_error("Drama 3 batch: semantic bonus and candidates differ in length");
+    const bool vc_active = !vc_teacher.empty() || !vc_allowed.empty();
+    if (!vc_teacher.empty() && !(teacher_semantic_only_ || request_semantic_only_))
+        throw std::runtime_error("Drama 3 batch: teacher frames need teacher_semantic_only (residuals are drawn)");
+    if (!vc_teacher.empty() && !vc_allowed.empty() && vc_teacher.size() != vc_allowed.size())
+        throw std::runtime_error("Drama 3 batch: teacher frames and semantic candidates differ in length");
+    if (vc_active) {
+        const auto frames = static_cast<int64_t>(vc_allowed.empty() ? vc_teacher.size() : vc_allowed.size());
+        if (max_frames < frames) throw std::runtime_error("Drama 3 batch: max_tokens below the conversion's frame count");
+        max_frames = frames;
+    }
+    const float guide_gain = request_dub_soft_guide_gain_;
+    if (!std::isfinite(guide_gain) || guide_gain < 0 || guide_gain > 8 ||
+        request_dub_soft_guide_radius_ < 0 || request_dub_soft_guide_radius_ > 2 ||
+        request_dub_soft_guide_ramp_ < 0 || request_dub_soft_guide_ramp_ > 1024)
+        throw std::runtime_error("invalid dub soft guide parameters");
+    std::vector<std::vector<int32_t>> guide;
+    if (guide_gain > 0) {
+        if (request_dub_soft_guide_.empty() || vc_active)
+            throw std::runtime_error("dub_soft_guide_gain needs a guide and cannot be combined with hard VC");
+        const auto source = read_candidates(request_dub_soft_guide_);
+        if (source.empty()) throw std::runtime_error("dub soft guide is empty");
+        for (const auto & sampling : samplings) {
+            if (source.size() > static_cast<size_t>(sampling.max_frames))
+                throw std::runtime_error("dub soft guide exceeds a row's max_tokens");
+        }
+        for (const auto & ids : source) {
+            if (ids.empty()) throw std::runtime_error("empty dub soft guide frame");
+            for (int32_t id : ids) {
+                const int64_t column = static_cast<int64_t>(id) - assets_->tower.semantic_begin + 1;
+                if (column < 1 || column > assets_->tower.codebook_size)
+                    throw std::runtime_error("dub soft guide needs semantic TOKEN IDs, not raw codec indices");
+            }
+        }
+        guide.resize(source.size());
+        const auto radius = static_cast<size_t>(request_dub_soft_guide_radius_);
+        for (size_t t = 0; t < source.size(); ++t) {
+            const size_t first = t > radius ? t - radius : 0;
+            const size_t last = std::min(source.size() - 1, t + radius);
+            auto & ids = guide[t];
+            for (size_t u = first; u <= last; ++u) ids.insert(ids.end(), source[u].begin(), source[u].end());
+            std::sort(ids.begin(), ids.end());
+            ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        }
+    }
+    // [drama3-dub] forced beginning, end-token window and code dump (see set_request_dub); not combined with [drama3-vc]
+    auto dub_prefix = request_dub_prefix_.empty() ? std::vector<Drama3Frame>{}
+        : read_dub_prefix(request_dub_prefix_, assets_->tower.semantic_begin);
+    if (request_dub_prefix_frames_ > 0 && !dub_prefix.empty()) {  // cut or filled to the asked frame count
+        const auto want = static_cast<size_t>(request_dub_prefix_frames_);
+        if (dub_prefix.size() > want) {
+            dub_prefix.resize(want);
+        } else if (dub_prefix.size() < want) {
+            const auto pad = request_dub_pad_.empty() ? std::vector<Drama3Frame>{dub_prefix.back()}
+                : read_dub_prefix(request_dub_pad_, assets_->tower.semantic_begin);
+            if (pad.empty()) throw std::runtime_error("Drama 3 batch: dub_pad holds no frames");
+            for (size_t i = 0; dub_prefix.size() < want; ++i) dub_prefix.push_back(pad[i % pad.size()]);
+        }
+    }
+    const int64_t dub_prefix_frames = static_cast<int64_t>(dub_prefix.size());
+    const int64_t dub_min_frames = std::max<int64_t>(request_dub_min_frames_, 0);
+    const int64_t dub_eos_from = request_dub_eos_from_;
+    const float dub_eos_bonus = request_dub_eos_bonus_;
+    if (vc_active && (dub_prefix_frames > 0 || dub_min_frames > 0 || dub_eos_from >= 0))
+        throw std::runtime_error("Drama 3 batch: dub controls cannot be combined with teacher frames or semantic candidates");
+    // [drama3-dub] the tower's own sampling values and the repetition rule's window (see set_request_dub_sampling)
+    Drama3TowerSampling dub_tower{
+        request_dub_residual_temperature_ >= 0 ? request_dub_residual_temperature_ : samplings[0].temperature,
+        request_dub_residual_top_k_ > 0 ? request_dub_residual_top_k_ : samplings[0].top_k,
+        request_dub_residual_top_p_ > 0 ? request_dub_residual_top_p_ : samplings[0].top_p};
+    const bool dub_tower_set = request_dub_residual_temperature_ >= 0 || request_dub_residual_top_k_ > 0 || request_dub_residual_top_p_ > 0 ||
+        request_dub_residual_legal_ || request_dub_residual_greedy_from_ != -1;
+    if (request_dub_residual_greedy_from_ != -1 &&
+        (request_dub_residual_greedy_from_ < 1 || request_dub_residual_greedy_from_ > assets_->tower.residual_layers))
+        throw std::runtime_error("dub_residual_greedy_from must be -1 or a residual book number 1..9");
+    if (request_dub_residual_legal_) {
+        const auto legal = assets_->codec.residual_codebook_size;
+        if (legal < 1 || legal > assets_->tower.codebook_size)
+            throw std::runtime_error("invalid codec residual vocabulary size");
+        dub_tower.valid_codes = static_cast<int>(legal);
+        for (const auto & frame : dub_prefix) {
+            for (size_t book = 2; book < frame.size(); ++book) {
+                if (frame[book] < 0 || frame[book] >= legal)
+                    throw std::runtime_error("dub prefix residual outside the codec vocabulary");
+            }
+        }
+    }
+    dub_tower.greedy_from = request_dub_residual_greedy_from_;
+    if ((request_dub_residual_legal_ || request_dub_residual_greedy_from_ != -1) &&
+        !std::all_of(samplings.begin(), samplings.end(), [&](const Drama3Sampling & s) {
+            return s.temperature == samplings[0].temperature && s.top_k == samplings[0].top_k && s.top_p == samplings[0].top_p;
+        })) throw std::runtime_error("dub residual policy requires identical sampling settings across seed rows");
+    const size_t dub_repeat_window = request_dub_repeat_window_ >= 0 ? static_cast<size_t>(request_dub_repeat_window_) : 16;
+    if (dub_prefix_frames >= max_frames && dub_prefix_frames > 0)
+        throw std::runtime_error("Drama 3 batch: max_tokens must exceed the dub prefix's frame count");
+    for (const auto & frame : dub_prefix) {
+        if (frame[1] < 0 || frame[1] >= static_cast<int32_t>(assets_->tower.codebook_size))
+            throw std::runtime_error("Drama 3 batch: dub prefix code outside the codebook");
+    }
+    if (request_dub_prefix_consistent_) {
+        if (dub_prefix.empty()) throw std::runtime_error("dub_prefix_consistent requires dub_prefix");
+        const auto residual_codes = assets_->codec.residual_codebook_size;
+        if (residual_codes <= 0 || residual_codes > assets_->tower.codebook_size)
+            throw std::runtime_error("invalid codec residual codebook size");
+        for (const auto & frame : dub_prefix) {
+            if (frame[0] != assets_->tower.semantic_begin + frame[1])
+                throw std::runtime_error("dub prefix semantic token and q0 disagree");
+            for (size_t book = 2; book < frame.size(); ++book) {
+                if (frame[book] < 0 || frame[book] >= residual_codes)
+                    throw std::runtime_error("dub prefix residual outside the codec vocabulary");
+            }
+        }
+    }
+    if (request_dub_ref_bias_ < -4.0F || request_dub_ref_bias_ > 4.0F) throw std::runtime_error("dub_ref_bias must lie in -4..4");
+    // [drama3-dub v13a] separate values for the role reference (first block) and the line reference (later blocks)
+    // [drama3-dub v13b] environment defaults for runs whose jobs name no reference bias at all
+    const auto env_bias = [](const char * name) {
+        const char * value = std::getenv(name);
+        return value == nullptr || value[0] == '\0' ? 0.0F : std::strtof(value, nullptr);
+    };
+    const bool job_names_bias = request_dub_ref_bias_ != 0.0F || !std::isnan(request_dub_ref_bias_role_) || !std::isnan(request_dub_ref_bias_line_);
+    const float dub_ref_bias_role = !std::isnan(request_dub_ref_bias_role_) ? request_dub_ref_bias_role_
+        : job_names_bias ? request_dub_ref_bias_ : env_bias("DRAMA3_DUB_REF_BIAS_ROLE");
+    const float dub_ref_bias_line = !std::isnan(request_dub_ref_bias_line_) ? request_dub_ref_bias_line_
+        : job_names_bias ? request_dub_ref_bias_ : env_bias("DRAMA3_DUB_REF_BIAS_LINE");
+    if (dub_ref_bias_role < -4.0F || dub_ref_bias_role > 4.0F || dub_ref_bias_line < -4.0F || dub_ref_bias_line > 4.0F)
+        throw std::runtime_error("dub_ref_bias_role and dub_ref_bias_line must lie in -4..4");
+    // [drama3-dub v12c] every code of every frame is given: each take is the teacher frames themselves. No prompt, no backbone,
+    // no tower; one codec pass, the same audio for every row. DRAMA3_CODEC_ONLY=0 keeps the full path.
+    {
+        const char * value = std::getenv("DRAMA3_CODEC_ONLY");
+        const auto & tower = assets_->tower;
+        bool codec_only = (value == nullptr || value[0] != '0') && !vc_teacher.empty() && vc_allowed.empty() &&
+            dub_prefix_frames == 0 && request_dub_steer_gain_ == 0.0F && request_dub_hidden_dump_.empty() &&
+            std::clamp<int64_t>(request_dub_teacher_books_, 0, tower.residual_layers) == tower.residual_layers &&
+            static_cast<int64_t>(vc_teacher.size()) >= max_frames && max_frames > 0;
+        for (int64_t i = 0; codec_only && i < max_frames; ++i) {
+            const auto & frame = vc_teacher[static_cast<size_t>(i)];
+            if (frame[0] < tower.semantic_begin || frame[0] >= tower.semantic_begin + static_cast<int32_t>(tower.codebook_size)) codec_only = false;
+            for (size_t book = 2; book < frame.size(); ++book) {
+                if (frame[book] < 0 || frame[book] >= static_cast<int32_t>(tower.codebook_size)) codec_only = false;
+            }
+        }
+        if (codec_only) {
+            if (trace_expert_routes) throw std::runtime_error("Drama 3 expert routes require backbone decode");
+            const auto t_codec_only = std::chrono::steady_clock::now();
+            std::vector<Drama3Frame> frames(vc_teacher.begin(), vc_teacher.begin() + static_cast<std::ptrdiff_t>(max_frames));
+            for (auto & frame : frames) frame[1] = frame[0] - tower.semantic_begin;  // q0 as the loop sets it
+            RowCodecQueue only_codec(*codec_, 1);
+            only_codec.submit(0, frames);
+            auto decoded = only_codec.finish();
+            const size_t samples = frames.size() * static_cast<size_t>(assets_->codec.frame_length);
+            if (decoded[0].samples.size() > samples) decoded[0].samples.resize(samples);
+            std::vector<Drama3Generation> results;
+            for (int64_t r = 0; r < rows; ++r) {
+                Drama3Generation result;
+                result.codes.codebooks = 10;
+                result.codes.frames = static_cast<int64_t>(frames.size());
+                result.codes.codes.resize(frames.size() * 10);
+                for (int64_t book = 0; book < 10; ++book) {
+                    for (size_t i = 0; i < frames.size(); ++i) result.codes.codes[book * frames.size() + i] = frames[i][book + 1];
+                }
+                if (!request_dub_dump_.empty()) {
+                    std::ofstream dump(request_dub_dump_ + std::to_string(r + 1) + ".codes.json", std::ios::binary);
+                    dump << "{\"prefix_frames\": 0, \"vq_codes\": [";
+                    for (int64_t book = 0; book < 10; ++book) {
+                        dump << (book ? ",[" : "[");
+                        for (size_t i = 0; i < frames.size(); ++i) dump << (i ? "," : "") << frames[i][book + 1];
+                        dump << ']';
+                    }
+                    dump << "]}";
+                }
+                result.audio = decoded[0];
+                results.push_back(std::move(result));
+            }
+            std::cerr << "[drama3.batch_profile] rows=" << rows << " steps=" << frames.size() << " codec_only=1 codec_ms="
+                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_codec_only).count() << std::endl;
+            return results;
+        }
+    }
+    // [drama3-steer] each branch's prompt is prefilled first and its backbone state kept as host bytes; the base prompt comes last,
+    // so the tower holds the base prompt's state
+    const auto & ctl = drama3_steer();
+    const int64_t ctl_branches = static_cast<int64_t>(ctl.size());
+    // [drama3-shared] every branch reads the base's hidden row: no extra backbone rows while generating
+    const bool ctl_shared = !ctl.empty() && std::all_of(ctl.begin(), ctl.end(), [](const Drama3SteerBranch & b) { return b.tower_base_hidden; });
+    if (ctl_shared && std::any_of(ctl.begin(), ctl.end(), [](const Drama3SteerBranch & b) {
+            return std::any_of(b.gain.begin(), b.gain.end(), [](float g) { return g != 0.0F; }) || !b.tower_gain.empty(); }))
+        throw std::runtime_error("steering: tower_base_hidden excludes gain and tower_gain");
+    std::vector<std::vector<uint8_t>> ctl_states;
+    std::vector<std::vector<float>> ctl_hidden0;
+    std::vector<size_t> ctl_lengths;
+    if (ctl_branches > 0 && !ctl_shared && rows * (1 + ctl_branches) > 16) throw std::runtime_error("steering: takes * (1 + branches) must not exceed 16");
+    // [drama3-tower-bank] a tower slot per branch and take, filled with the tower state after the branch's own prompt
+    const bool tower_bank = std::any_of(ctl.begin(), ctl.end(), [](const Drama3SteerBranch & b) { return !b.tower_switch.empty() || !b.tower_logit_gain.empty(); });
+    static const bool tower_cpu = [] {  // [drama3-tower-logits] test hook: the per-book path without any weight
+        const char * value = std::getenv("DRAMA3_TOWER_CPU");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (tower_bank) tower_->ensure_slots(rows * (1 + ctl_branches));
+    for (const auto & branch : ctl) {
+        auto side = prepare_prompt(branch.text.empty() ? text : branch.text, branch.references, history, max_frames, [](const char *) {});
+        int64_t side_steps = 0;
+        ctl_states.push_back(side.decoder->export_state(side_steps));
+        ctl_hidden0.push_back(side.hidden);
+        ctl_lengths.push_back(side.prompt.size());
+        if (tower_bank) for (int64_t r = 0; r < rows; ++r) tower_->save_slot(rows * static_cast<int64_t>(ctl_lengths.size()) + r);  // [drama3-tower-bank]
+    }
+    if (wddm_memory_) wddm_memory_->sample("batch_before_prompt");
+    const auto t_prepare = std::chrono::steady_clock::now();  // [drama3-dub v12b]
+    std::ostringstream prepare_phases;  // [drama3-dub v12e]
+    auto t_phase = t_prepare;
+    auto prepared = prepare_prompt(text, references, history, max_frames, [&](const char * name) {
+        const auto now = std::chrono::steady_clock::now();
+        prepare_phases << ' ' << name << '=' << std::chrono::duration<double, std::milli>(now - t_phase).count();
+        t_phase = now;
+    });
+    if (wddm_memory_) wddm_memory_->sample("batch_prompt_ready");
+    std::cerr << "[drama3.batch_profile] prepare_ms="
+              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_prepare).count()
+              << " prompt_rows=" << prepared.prompt.size() << " phases:" << prepare_phases.str() << std::endl;
+    tower_->set_reference_bias_parts(dub_ref_bias_role, dub_ref_bias_line, prepared.prompt);  // [drama3-dub v8, v13a]
+    if (dub_ref_bias_role != 0.0F || dub_ref_bias_line != 0.0F)
+        std::fprintf(stderr, "[drama3.dub] ref_bias role=%.3f on %lld rows, line=%.3f on %lld rows, of %zu prompt rows\n",
+                     dub_ref_bias_role, static_cast<long long>(tower_->reference_key_count_part(1)), dub_ref_bias_line,
+                     static_cast<long long>(tower_->reference_key_count_part(2)), prepared.prompt.size());
+    auto & decoder = prepared.decoder;
+    // [drama3-dub v12b] every take feeds the same codes back into the backbone (q0 and the fed-back residual books all come
+    // from the teacher frames): one backbone row serves all takes, they differ only in the tower's draws.
+    // DRAMA3_SHARED_BACKBONE=<n>: 0 keeps one backbone row per take, n >= 1 is the number of (identical) backbone rows.
+    bool shared_backbone = false;
+    int64_t backbone_rows = rows;
+    {
+        const char * value = std::getenv("DRAMA3_SHARED_BACKBONE");
+        const int64_t wanted = value == nullptr ? 0 : std::atoi(value);
+        // [v12b2] add_codes(frame, 1, 1 + backbone_codebooks) counts books: q1..q<backbone_codebooks> go back into the backbone
+        const int64_t fed_back = assets_->tower.backbone_codebooks;
+        shared_backbone = wanted >= 1 && wanted < rows && !vc_teacher.empty() && vc_allowed.empty() &&
+            dub_prefix_frames == 0 && request_dub_steer_gain_ == 0.0F &&
+            std::clamp<int64_t>(request_dub_teacher_books_, 0, assets_->tower.residual_layers) >= fed_back &&
+            static_cast<int64_t>(vc_teacher.size()) >= max_frames;
+        for (size_t i = 0; shared_backbone && i < vc_teacher.size(); ++i) {
+            if (vc_teacher[i][0] < 0) shared_backbone = false;  // [drama3-dub v14] a free step: the takes differ from here on
+            for (int64_t book = 0; book < fed_back; ++book) {
+                if (vc_teacher[i][static_cast<size_t>(2 + book)] < 0) shared_backbone = false;
+            }
+        }
+        if (shared_backbone) backbone_rows = wanted;
+    }
+    // [drama3-fork] DRAMA3_LATE_FORK=1: one backbone row and one tower row while every cell of the teacher frame is given
+    // (the takes are identical there); at the first free frame the state is copied to every take
+    int64_t fork_at = 0;
+    bool prefix_phase = false;
+    {
+        const char * value = std::getenv("DRAMA3_LATE_FORK");
+        const bool wanted = value != nullptr && value[0] == '1';
+        const char * score = std::getenv("DRAMA3_DUB_SCORE");  // scoring reads every take's tower: no shared stretch
+        const bool scoring_wanted = !request_dub_dump_.empty() && score != nullptr && score[0] == '1';
+        if (wanted && ctl_branches == 0 && !shared_backbone && rows > 1 && !vc_teacher.empty() && vc_allowed.empty() && dub_prefix_frames == 0 &&
+            request_dub_steer_gain_ == 0.0F && guide_gain == 0.0F && !scoring_wanted &&
+            std::clamp<int64_t>(request_dub_teacher_books_, 0, assets_->tower.residual_layers) == assets_->tower.residual_layers) {
+            const auto given = [](const Drama3Frame & frame) {
+                if (frame[0] < 0) return false;
+                for (size_t cell = 2; cell < frame.size(); ++cell) if (frame[cell] < 0) return false;
+                return true;
+            };
+            while (static_cast<size_t>(fork_at) < vc_teacher.size() && given(vc_teacher[static_cast<size_t>(fork_at)])) ++fork_at;
+            if (fork_at >= 2) {
+                prefix_phase = true;
+                backbone_rows = 1;
+            }
+        }
+    }
+    if (ctl_branches > 0) {  // [drama3-steer] rows [0, rows) base, then per branch one row per take
+        for (const size_t length : ctl_lengths) {
+            if (length != prepared.prompt.size())
+                throw std::runtime_error("steering: a branch prompt must have the base prompt's length (same reference frames and text tokens)");
+        }
+        shared_backbone = false;
+        backbone_rows = ctl_shared ? rows : rows * (1 + ctl_branches);
+    }
+    if (trace_expert_routes && (shared_backbone || prefix_phase || ctl_branches > 0)) {
+        throw std::runtime_error("Drama 3 expert routes require independent rows without steering or late fork");
+    }
+    decoder->fork_rows(backbone_rows, trace_expert_routes);
+    if (ctl_branches > 0 && !ctl_shared) {
+        int64_t base_steps = 0;
+        const auto base_state = decoder->export_state(base_steps);
+        for (int64_t k = 0; k < ctl_branches; ++k) {
+            decoder->import_state(ctl_states[static_cast<size_t>(k)], base_steps);
+            for (int64_t r = 0; r < rows; ++r) decoder->copy_row(0, rows * (1 + k) + r);
+        }
+        decoder->import_state(base_state, base_steps);
+        ctl_states.clear();
+        std::cerr << "[drama3.steer] branches=" << ctl_branches << " backbone_rows=" << backbone_rows << " prompt_rows=" << prepared.prompt.size() << std::endl;
+    }
+    tower_->ensure_slots(rows);
+    for (int64_t r = 0; r < rows; ++r) tower_->save_slot(r);
+    struct Row {
+        std::mt19937 random;
+        std::deque<int32_t> recent;
+        int64_t repeat_run = 0;
+        std::vector<Drama3Frame> frames;
+        Drama3Frame current{};
+        std::vector<float> hidden;
+        bool ended = false;
+        int64_t guard_used = 0;  // [drama3-dub v6] frames the end token was held back
+        int64_t tail_left = -1;  // [drama3-dub v5] -1: no end token yet; >0: tail frames to go; 0: end now
+        Drama3Generation result;
+        std::vector<float> hidden_log;  // [drama3-dub v9]
+        std::vector<float> score_logp;  // [drama3-dub v14]
+        std::vector<int32_t> score_rank;
+        std::vector<float> score_ent;  // [drama3-dub v17] entropy (nat) of the main-token distribution per step
+        std::vector<std::vector<float>> ctl_hidden;  // [drama3-steer] the branches' last hidden rows
+        std::vector<float> score_eos;  // [drama3-infra] log p(end token) per step, the ending step included
+        std::vector<float> logit_log;  // [drama3-infra] DRAMA3_LOGIT_DUMP=1: the raw main-token logits of every step
+        std::string origin;            // [drama3-infra] per kept frame 10 chars (main/q0, q1..q9): F given, G generated
+        std::vector<float> tower_logp;  // [drama3-dub v16] per decided step one value per residual book (q1..q9)
+        std::vector<int32_t> tower_rank;
+        std::vector<float> tower_ent;  // [drama3-dub v17]
+        std::vector<float> tower_logit_log;  // [drama3-tower-dump]
+    };
+    std::vector<Row> state(static_cast<size_t>(rows));
+    // [drama3-dub v9] activation steering: a direction added to the backbone's last hidden state before the main token
+    // is chosen, and a dump of that (unsteered) state per row
+    std::vector<float> dub_steer;
+    const float dub_steer_gain = request_dub_steer_gain_;
+    if (dub_steer_gain != 0.0F) {
+        std::ifstream in(request_dub_steer_, std::ios::binary);
+        dub_steer.resize(static_cast<size_t>(assets_->backbone.hidden_size));
+        const auto bytes = static_cast<std::streamsize>(dub_steer.size() * sizeof(float));
+        in.read(reinterpret_cast<char *>(dub_steer.data()), bytes);
+        if (!in || in.gcount() != bytes || in.peek() != std::char_traits<char>::eof())
+            throw std::runtime_error("dub_steer must be a float32 file with hidden_size values");
+        std::fprintf(stderr, "[drama3.dub] steer gain=%.3f tower=%d\n", dub_steer_gain, request_dub_steer_tower_ ? 1 : 0);
+    }
+    std::vector<float> dub_steer_schedule;  // [drama3-steer-schedule] per-step factor of dub_steer_gain
+    if (dub_steer_gain != 0.0F) {
+        std::ifstream in(request_dub_steer_ + ".schedule.f32", std::ios::binary | std::ios::ate);
+        if (in) {
+            const auto bytes = static_cast<size_t>(in.tellg());
+            if (bytes == 0 || bytes % sizeof(float) != 0) throw std::runtime_error("dub_steer schedule must be float32 values");
+            dub_steer_schedule.resize(bytes / sizeof(float));
+            in.seekg(0);
+            in.read(reinterpret_cast<char *>(dub_steer_schedule.data()), static_cast<std::streamsize>(bytes));
+            std::fprintf(stderr, "[drama3.dub] steer schedule steps=%zu\n", dub_steer_schedule.size());
+        }
+    }
+    // [drama3-steer-regler] target of the projection on the normalised direction, per step; one moving mean per take
+    std::vector<float> dub_steer_target;
+    float dub_steer_norm = 1.0F, dub_steer_ema_frames = 16.0F, dub_steer_limit = 3.0F;
+    if (dub_steer_gain != 0.0F) {
+        std::ifstream in(request_dub_steer_ + ".target.f32", std::ios::binary | std::ios::ate);
+        if (in) {
+            const auto bytes = static_cast<size_t>(in.tellg());
+            if (bytes == 0 || bytes % sizeof(float) != 0) throw std::runtime_error("dub_steer target must be float32 values");
+            dub_steer_target.resize(bytes / sizeof(float));
+            in.seekg(0);
+            in.read(reinterpret_cast<char *>(dub_steer_target.data()), static_cast<std::streamsize>(bytes));
+            double sum = 0.0;
+            for (const float v : dub_steer) sum += static_cast<double>(v) * v;
+            dub_steer_norm = static_cast<float>(std::sqrt(sum));
+            if (!(dub_steer_norm > 0.0F)) throw std::runtime_error("dub_steer direction has no length");
+            if (const char * v = std::getenv("DRAMA3_STEER_EMA")) dub_steer_ema_frames = std::max(1.0F, static_cast<float>(std::atof(v)));
+            if (const char * v = std::getenv("DRAMA3_STEER_LIMIT")) dub_steer_limit = std::max(0.0F, static_cast<float>(std::atof(v)));
+            std::fprintf(stderr, "[drama3.dub] steer target steps=%zu ema=%.1f limit=%.2f norm=%.4f\n", dub_steer_target.size(),
+                         dub_steer_ema_frames, dub_steer_limit, dub_steer_norm);
+        }
+    }
+    std::vector<float> dub_steer_ema;  // empty until the first controlled step
+    const bool dub_hidden_dumping = !request_dub_hidden_dump_.empty();
+    // [drama3-dub v14] DRAMA3_DUB_SCORE=1 with dub_dump: per step the chosen main token's log probability (softmax over the end
+    // token and all semantic tokens, temperature 1, before any dub adjustment) and its rank -> <dub_dump><n>.score.json
+    const bool dub_scoring = !request_dub_dump_.empty() && [] {
+        const char * value = std::getenv("DRAMA3_DUB_SCORE");
+        return value != nullptr && value[0] == '1';
+    }();
+    const int64_t dub_tail = vc_active ? 0 : std::clamp<int64_t>(request_dub_tail_frames_, 0, 64);
+    // [drama3-dub v11] the first N residual codebooks come from the teacher frames too (q1 feeds the backbone)
+    const int64_t dub_teacher_books = vc_teacher.empty() ? 0 : std::clamp<int64_t>(request_dub_teacher_books_, 0, assets_->tower.residual_layers);
+    // [drama3-dub v6] silence codes for the end-token guard
+    std::vector<char> dub_silence;
+    if (!vc_active && !request_dub_eos_guard_.empty()) {
+        const auto root = io::json::parse_file(request_dub_eos_guard_);
+        const auto * codes = root.find("codes");
+        if (codes == nullptr) throw std::runtime_error("dub_eos_guard json needs a codes array");
+        dub_silence.assign(static_cast<size_t>(assets_->tower.codebook_size), 0);
+        for (const auto & value : codes->as_array()) {
+            const auto code = value.as_i64();
+            if (code < 0 || code >= assets_->tower.codebook_size) throw std::runtime_error("dub_eos_guard code outside the codebook");
+            dub_silence[static_cast<size_t>(code)] = 1;
+        }
+    }
+    const int64_t dub_guard_max = std::clamp<int64_t>(request_dub_eos_guard_max_, 0, 256);
+    // [drama3-dub v19] q1-aware choice of a free main token: weight p(q0) * p(q1 | q0)^lambda over the backbone's top K
+    static const float dub_q0q1_lambda = [] {
+        const char * value = std::getenv("DRAMA3_Q0Q1_LAMBDA");
+        return value == nullptr ? 0.0F : std::max(0.0F, static_cast<float>(std::atof(value)));
+    }();
+    static const int32_t dub_q0q1_k = [] {
+        const char * value = std::getenv("DRAMA3_Q0Q1_K");
+        return value == nullptr ? 32 : std::clamp(std::atoi(value), 1, 4096);
+    }();
+    int64_t q0q1_frames = 0;
+    double q0q1_chosen = 0, q0q1_top = 0;
+    for (int64_t r = 0; r < rows; ++r) {
+        state[r].random.seed(samplings[r].seed);
+        state[r].current = prepared.prompt.back();
+        state[r].hidden = prepared.hidden;
+        state[r].ctl_hidden = ctl_hidden0;  // [drama3-steer]
+    }
+    RowCodecQueue row_codec(*codec_, static_cast<size_t>(rows));  // [drama3-fast batch2] takes decode as they end
+    std::vector<int64_t> shadow(static_cast<size_t>(rows), -1);  // the running row a finished row copies
+    const auto & config = assets_->tower;
+    using BatchClock = std::chrono::steady_clock;  // [drama3-fast batch] per-step time split
+    double head_ms = 0, tower_ms = 0, slot_ms = 0, backbone_ms = 0;
+    int64_t steps_run = 0;
+    // [drama3-fast batch3] the tower as one graph for all rows needs one temperature / top_k / top_p
+    const bool batched_tower = rows > 1 && std::all_of(samplings.begin(), samplings.end(), [&](const Drama3Sampling & s) {
+        return s.temperature == samplings[0].temperature && s.top_k == samplings[0].top_k && s.top_p == samplings[0].top_p;
+    });
+    const auto since = [](BatchClock::time_point t) { return std::chrono::duration<double, std::milli>(BatchClock::now() - t).count(); };
+    // [drama3-feedback] a virtual q1 per step for the backbone's input; the drawn q1 stays the output
+    std::vector<std::vector<int32_t>> feedback_q1;
+    int64_t feedback_used = 0;
+    std::string feedback_prefix;  // [drama3-feedback-request]
+    if (const char * value = std::getenv("DRAMA3_FEEDBACK_Q1"); value != nullptr && value[0] != 0) {
+        feedback_prefix = value;
+        if (feedback_prefix == "@dump") {
+            feedback_prefix = request_dub_dump_.empty() ? std::string() : request_dub_dump_ + "spur";
+            if (!feedback_prefix.empty() && !std::ifstream(feedback_prefix + "1.q1.i32", std::ios::binary)) feedback_prefix.clear();
+        }
+    }
+    if (const char * prefix = feedback_prefix.empty() ? nullptr : feedback_prefix.c_str(); prefix != nullptr) {
+        for (int64_t r = 0; r < rows; ++r) {
+            const std::string name = std::string(prefix) + std::to_string(r + 1) + ".q1.i32";
+            std::ifstream in(name, std::ios::binary | std::ios::ate);
+            if (!in) throw std::runtime_error("feedback: cannot read " + name);
+            const auto bytes = static_cast<size_t>(in.tellg());
+            if (bytes == 0 || bytes % sizeof(int32_t) != 0) throw std::runtime_error("feedback: " + name + " is no int32 list");
+            std::vector<int32_t> values(bytes / sizeof(int32_t));
+            in.seekg(0);
+            in.read(reinterpret_cast<char *>(values.data()), static_cast<std::streamsize>(bytes));
+            for (const int32_t v : values)
+                if (v >= assets_->tower.codebook_size) throw std::runtime_error("feedback: code outside the codebook");
+            feedback_q1.push_back(std::move(values));
+        }
+    }
+    // [drama3-feedback-mix] optional weight per step between the drawn and the virtual q1 embedding
+    std::vector<std::vector<float>> feedback_alpha(feedback_q1.size());
+    for (size_t r = 0; r < feedback_q1.size(); ++r) {
+        std::ifstream in(feedback_prefix + std::to_string(r + 1) + ".alpha.f32", std::ios::binary | std::ios::ate);
+        if (!in) continue;
+        const auto bytes = static_cast<size_t>(in.tellg());
+        if (bytes % sizeof(float) != 0) throw std::runtime_error("feedback: alpha must be float32 values");
+        feedback_alpha[r].resize(bytes / sizeof(float));
+        in.seekg(0);
+        in.read(reinterpret_cast<char *>(feedback_alpha[r].data()), static_cast<std::streamsize>(bytes));
+        for (const float v : feedback_alpha[r])
+            if (!(v >= 0.0F && v <= 1.0F)) throw std::runtime_error("feedback: alpha must lie in 0..1");
+    }
+    // [drama3-replay] stored hidden rows of an earlier run replace the base's hidden state step by step
+    std::vector<std::vector<float>> replay_hidden;
+    int64_t replay_used = 0;
+    if (const char * prefix = std::getenv("DRAMA3_REPLAY_HIDDEN"); prefix != nullptr && prefix[0] != 0) {
+        const auto width = static_cast<size_t>(assets_->backbone.hidden_size);
+        for (int64_t r = 0; r < rows; ++r) {
+            const std::string name = std::string(prefix) + std::to_string(r + 1) + ".hidden.f32";
+            std::ifstream in(name, std::ios::binary | std::ios::ate);
+            if (!in) throw std::runtime_error("replay: cannot read " + name);
+            const auto bytes = static_cast<size_t>(in.tellg());
+            if (bytes == 0 || bytes % (width * sizeof(float)) != 0) throw std::runtime_error("replay: " + name + " is no list of hidden rows");
+            std::vector<float> values(bytes / sizeof(float));
+            in.seekg(0);
+            in.read(reinterpret_cast<char *>(values.data()), static_cast<std::streamsize>(bytes));
+            replay_hidden.push_back(std::move(values));
+        }
+    }
+    for (int64_t step = 0; step < max_frames; ++step) {
+        ++steps_run;
+        if (prefix_phase && step == fork_at) {  // [drama3-fork] from here on every take has its own state
+            backbone_rows = rows;
+            decoder->fork_rows(rows);
+            tower_->load_slot(0);
+            for (int64_t r = 1; r < rows; ++r) tower_->save_slot(r);
+            prefix_phase = false;
+        }
+        // [drama3-fast batch3] 1. per row: the main token and the tower's draws (each row its own generator, generate()'s order)
+        std::vector<Drama3Frame> nexts(static_cast<size_t>(rows));
+        std::vector<std::vector<float>> tower_hidden(static_cast<size_t>(rows));  // [drama3-steer-tower] empty: the row's own
+        std::vector<std::vector<float>> extras(static_cast<size_t>(rows)), draws(static_cast<size_t>(rows));
+        std::vector<char> stepping(static_cast<size_t>(rows), 0);
+        const int64_t position = decoder->valid_steps() - 1;
+        auto t_head = BatchClock::now();
+        for (int64_t r = 0; r < rows; ++r) {
+            auto & row = state[r];
+            const auto & sampling = samplings[r];
+            if (row.ended) continue;
+            if (!replay_hidden.empty()) {  // [drama3-replay]
+                const auto & log = replay_hidden[static_cast<size_t>(r)];
+                const size_t width = row.hidden.size(), at = static_cast<size_t>(step) * width;
+                if (at + width <= log.size()) {
+                    row.hidden.assign(log.begin() + static_cast<std::ptrdiff_t>(at), log.begin() + static_cast<std::ptrdiff_t>(at + width));
+                    ++replay_used;
+                }
+            }
+            if (dub_hidden_dumping) row.hidden_log.insert(row.hidden_log.end(), row.hidden.begin(), row.hidden.end());  // [drama3-dub v9]
+            std::vector<float> steered;
+            if (!dub_steer.empty() && step >= dub_prefix_frames) {
+                steered = row.hidden;
+                const float factor = dub_steer_schedule.empty() ? 1.0F  // [drama3-steer-schedule]
+                    : static_cast<size_t>(step) < dub_steer_schedule.size() ? dub_steer_schedule[static_cast<size_t>(step)] : 0.0F;
+                float amount = dub_steer_gain * factor;
+                if (!dub_steer_target.empty()) {  // [drama3-steer-regler]
+                    double dot = 0.0;
+                    for (size_t i = 0; i < steered.size(); ++i) dot += static_cast<double>(row.hidden[i]) * dub_steer[i];
+                    const float projection = static_cast<float>(dot) / dub_steer_norm;
+                    if (dub_steer_ema.empty()) dub_steer_ema.assign(static_cast<size_t>(rows), std::numeric_limits<float>::quiet_NaN());
+                    float & mean = dub_steer_ema[static_cast<size_t>(r)];
+                    mean = std::isnan(mean) ? projection : mean + (projection - mean) / dub_steer_ema_frames;
+                    const float target = dub_steer_target[std::min(static_cast<size_t>(step), dub_steer_target.size() - 1)];
+                    amount = std::isnan(target) ? 0.0F
+                        : std::clamp(dub_steer_gain * (target - mean), -dub_steer_limit, dub_steer_limit) / dub_steer_norm;
+                }
+                for (size_t i = 0; i < steered.size(); ++i) steered[i] += amount * dub_steer[i];
+                if (request_dub_steer_tower_) row.hidden = steered;
+            }
+            auto candidates = backbone_->candidate_logits(
+                steered.empty() ? row.hidden : steered, assets_->eos, config.semantic_begin, static_cast<int32_t>(config.codebook_size));
+            for (int64_t k = 0; k < ctl_branches; ++k) {  // [drama3-steer-tower] base + sum tower_gain * (branch - reference)
+                const auto & gain = ctl[static_cast<size_t>(k)].tower_gain;
+                const float g = gain.empty() ? 0.0F : gain.size() == 1 ? gain[0] : (static_cast<size_t>(step) < gain.size() ? gain[static_cast<size_t>(step)] : 0.0F);
+                if (g == 0.0F) continue;
+                auto & mixed = tower_hidden[static_cast<size_t>(r)];
+                if (mixed.empty()) mixed = row.hidden;
+                const int against = ctl[static_cast<size_t>(k)].against;
+                const auto & reference = against < 0 ? row.hidden : row.ctl_hidden[static_cast<size_t>(against)];
+                const auto & branch = row.ctl_hidden[static_cast<size_t>(k)];
+                for (size_t i = 0; i < mixed.size(); ++i) mixed[i] += g * (branch[i] - reference[i]);
+            }
+            bool ctl_force_end = false;  // [drama3-steer-end]
+            if (ctl_branches > 0 && !ctl_shared) {  // [drama3-steer] base + sum gain * (branch - reference), before every other adjustment
+                bool active = dub_scoring;
+                bool steered_now = false;
+                std::vector<float> gains(static_cast<size_t>(ctl_branches), 0.0F);
+                for (int64_t k = 0; k < ctl_branches; ++k) {
+                    const auto & gain = ctl[static_cast<size_t>(k)].gain;
+                    gains[static_cast<size_t>(k)] = gain.size() == 1 ? gain[0] : (static_cast<size_t>(step) < gain.size() ? gain[static_cast<size_t>(step)] : 0.0F);
+                    if (gains[static_cast<size_t>(k)] != 0.0F) { active = true; steered_now = true; }
+                }
+                if (active) {
+                    const std::vector<float> base_logits = candidates;
+                    std::vector<std::vector<float>> side(static_cast<size_t>(ctl_branches));
+                    for (int64_t k = 0; k < ctl_branches; ++k)
+                        side[static_cast<size_t>(k)] = backbone_->candidate_logits(row.ctl_hidden[static_cast<size_t>(k)], assets_->eos,
+                            config.semantic_begin, static_cast<int32_t>(config.codebook_size));
+                    for (int64_t k = 0; k < ctl_branches; ++k) {
+                        const float g = gains[static_cast<size_t>(k)];
+                        if (g == 0.0F) continue;
+                        const int against = ctl[static_cast<size_t>(k)].against;
+                        const auto & reference = against < 0 ? base_logits : side[static_cast<size_t>(against)];
+                        const auto & branch = side[static_cast<size_t>(k)];
+                        for (size_t i = 0; i < candidates.size(); ++i) candidates[i] += g * (branch[i] - reference[i]);
+                    }
+                    // [drama3-steer] the end decision stays the base's: column 0 is set so that p(end) equals the base's, and
+                    // only the distribution among the audio tokens (given that the take goes on) is steered.
+                    // DRAMA3_STEER_END=1 lets the steering move the end token too.
+                    static const bool steer_end = [] {
+                        const char * value = std::getenv("DRAMA3_STEER_END");
+                        return value != nullptr && value[0] == '1';
+                    }();
+                    if (!steer_end && candidates.size() > 1) {
+                        const auto audio_lse = [](const std::vector<float> & logits) {
+                            double top = logits[1];
+                            for (size_t i = 2; i < logits.size(); ++i) top = std::max<double>(top, logits[i]);
+                            double total = 0;
+                            for (size_t i = 1; i < logits.size(); ++i) total += std::exp(static_cast<double>(logits[i]) - top);
+                            return top + std::log(total);
+                        };
+                        candidates[0] = static_cast<float>(static_cast<double>(base_logits[0]) - audio_lse(base_logits) + audio_lse(candidates));
+                    }
+                    // [drama3-steer-end] free generation: the end decision is drawn with the base's own probability after
+                    // temperature, top_k and top_p; if the take goes on, the end token is shut out of the steered draw
+                    if (!steer_end && steered_now && !vc_active && step >= dub_prefix_frames && step >= dub_min_frames) {
+                        const double end_probability = sample_probability(base_logits, sampling.temperature, sampling.top_k, sampling.top_p, 0);
+                        const double u = std::generate_canonical<double, 53>(row.random);
+                        if (u < end_probability) ctl_force_end = true;
+                        else candidates[0] = -1.0e30F;
+                    }
+                }
+            }
+            const std::vector<float> score_raw = dub_scoring ? candidates : std::vector<float>{};  // [drama3-dub v14]
+            if (dub_scoring) {  // [drama3-infra] the end token's probability before any adjustment; optional full logits
+                static const bool logit_dumping = [] {
+                    const char * value = std::getenv("DRAMA3_LOGIT_DUMP");
+                    return value != nullptr && value[0] == '1';
+                }();
+                double top = score_raw[0];
+                for (const float value : score_raw) top = std::max<double>(top, value);
+                double total = 0;
+                for (const float value : score_raw) total += std::exp(static_cast<double>(value) - top);
+                row.score_eos.push_back(static_cast<float>(score_raw[0] - top - std::log(total)));
+                if (logit_dumping) row.logit_log.insert(row.logit_log.end(), score_raw.begin(), score_raw.end());
+            }
+            // [drama3-dub] the end token (column 0): shut out before min_frames, favoured from eos_from on
+            if (step < dub_min_frames) candidates[0] = -1.0e30F;
+            else if (dub_eos_from >= 0 && step >= dub_eos_from) candidates[0] += dub_eos_bonus * static_cast<float>(step - dub_eos_from + 1);
+            // The guide changes preferences, not the allowed support or stopping rules.
+            // Frame zero is the utterance start, including any forced prefix.
+            if (static_cast<size_t>(step) < guide.size()) {
+                float envelope = 1.0F;
+                if (request_dub_soft_guide_ramp_ > 0) {
+                    const auto ramp = static_cast<float>(request_dub_soft_guide_ramp_);
+                    envelope = std::min(1.0F, std::min(static_cast<float>(step + 1),
+                        static_cast<float>(guide.size() - static_cast<size_t>(step))) / ramp);
+                }
+                for (int32_t id : guide[static_cast<size_t>(step)])
+                    candidates[static_cast<size_t>(id - config.semantic_begin + 1)] += guide_gain * envelope;
+            }
+            int32_t selected;
+            if (!vc_allowed.empty()) {  // [drama3-vc] among this frame's candidates, all K, own temperature, no top-p
+                const auto & ids = vc_allowed[static_cast<size_t>(step)];
+                std::vector<float> restricted;
+                restricted.reserve(ids.size());
+                for (const int32_t id : ids) {
+                    const int32_t column = id - config.semantic_begin + 1;
+                    if (column < 1 || column >= static_cast<int32_t>(candidates.size()))
+                        throw std::runtime_error("semantic candidate outside the semantic range");
+                    restricted.push_back(candidates[static_cast<size_t>(column)]);
+                }
+                const float temperature = request_semantic_temperature_ >= 0 ? request_semantic_temperature_ : sampling.temperature;
+                if (!vc_bonus.empty()) {  // logit / T + b == (logit + b * T) / T
+                    const auto & bonus = vc_bonus[static_cast<size_t>(step)];
+                    for (size_t i = 0; i < restricted.size() && i < bonus.size(); ++i) restricted[i] += bonus[i] * temperature;
+                }
+                const int32_t pick = sample(restricted, temperature, static_cast<int>(ids.size()), 1.0F, row.random);
+                selected = ids[static_cast<size_t>(pick)] - config.semantic_begin + 1;
+            } else if (!vc_teacher.empty() && vc_teacher[static_cast<size_t>(step)][0] < 0) {
+                // [drama3-dub v14] a free step inside teacher frames (main token below 0): drawn like a free take, no end token
+                candidates[0] = -1.0e30F;
+                const auto & tframe = vc_teacher[static_cast<size_t>(step)];
+                const int32_t keep_q1 = tframe.size() > 2 ? tframe[2] : -1;
+                if (dub_q0q1_lambda > 0.0F && keep_q1 >= 0) {  // [drama3-dub v19]
+                    std::vector<int32_t> cols(candidates.size() - 1);
+                    for (size_t i = 0; i < cols.size(); ++i) cols[i] = static_cast<int32_t>(i + 1);
+                    const size_t k = std::min<size_t>(static_cast<size_t>(dub_q0q1_k), cols.size());
+                    std::partial_sort(cols.begin(), cols.begin() + static_cast<std::ptrdiff_t>(k), cols.end(),
+                                      [&](int32_t a, int32_t b) { return candidates[static_cast<size_t>(a)] > candidates[static_cast<size_t>(b)]; });
+                    cols.resize(k);
+                    if (rows > 1) tower_->load_slot(r);
+                    const Drama3TowerSampling probe =
+                        dub_tower_set ? dub_tower : Drama3TowerSampling{sampling.temperature, sampling.top_k, sampling.top_p};
+                    const auto probe_extra = tower_->shared_input({row.current});
+                    const std::vector<float> probe_draws(static_cast<size_t>(config.residual_layers), 0.5F);
+                    const float temperature = sampling.temperature > 0.0F ? sampling.temperature : 1.0F;
+                    std::vector<float> restricted(k);
+                    std::vector<float> q1_logp(k);
+                    for (size_t i = 0; i < k; ++i) {
+                        const auto probe_step = tower_->run_step(row.hidden, cols[i] - 1, probe_extra, position, probe_draws, nullptr, probe, true);
+                        const int64_t books = static_cast<int64_t>(probe_step.codes.size());
+                        const int64_t width = books > 0 ? static_cast<int64_t>(probe_step.logits.size()) / books : 0;
+                        const int64_t valid = probe.valid_codes > 0 ? std::min<int64_t>(probe.valid_codes, width) : width;
+                        float lp = -1000.0F;
+                        if (keep_q1 < valid) {
+                            const float * lg = probe_step.logits.data();  // book 0 of the tower = q1
+                            double top = lg[0];
+                            for (int64_t c = 1; c < valid; ++c) top = std::max<double>(top, lg[c]);
+                            double total = 0;
+                            for (int64_t c = 0; c < valid; ++c) total += std::exp(static_cast<double>(lg[c]) - top);
+                            lp = static_cast<float>(lg[keep_q1] - top - std::log(total));
+                        }
+                        q1_logp[i] = lp;
+                        restricted[i] = candidates[static_cast<size_t>(cols[i])] + dub_q0q1_lambda * lp * temperature;  // logit/T + b == (logit + b*T)/T
+                    }
+                    const int32_t pick = sample(restricted, temperature, static_cast<int>(k), 1.0F, row.random);
+                    selected = cols[static_cast<size_t>(pick)];
+                    ++q0q1_frames;
+                    q0q1_chosen += q1_logp[static_cast<size_t>(pick)];
+                    q0q1_top += q1_logp[0];
+                } else {
+                    selected = sample(candidates, sampling.temperature, sampling.top_k, sampling.top_p, row.random);
+                }
+            } else if (!vc_teacher.empty()) {
+                selected = vc_teacher[static_cast<size_t>(step)][0] - config.semantic_begin + 1;
+            } else {
+                const int32_t first = sample(candidates, sampling.temperature, sampling.top_k, sampling.top_p, row.random);
+                const int32_t second = sample(candidates, 1.0F, 30, 0.95F, row.random);
+                const int32_t first_token = first == 0 ? assets_->eos : config.semantic_begin + first - 1;
+                // [drama3-dub] the rule looks at the last dub_repeat_window main tokens (16 as before, 0 = off)
+                const auto recent_from = row.recent.size() > dub_repeat_window ? row.recent.end() - static_cast<std::ptrdiff_t>(dub_repeat_window)
+                                                                               : row.recent.begin();
+                const bool repeats = first != 0 && std::find(recent_from, row.recent.end(), first_token) != row.recent.end();
+                selected = repeats ? second : first;
+            }
+            // [drama3-dub] a prefix frame replaces the draw (the draws above still ran, so each row's random stream is
+            // the one of an unforced take: a take's own first frames as prefix with its seed give that take again)
+            if (step < dub_prefix_frames) selected = dub_prefix[static_cast<size_t>(step)][1] + 1;
+            if (ctl_force_end) selected = 0;  // [drama3-steer-end]
+            // [drama3-dub v7] end-token guard: an end token chosen right after a speech frame is shut out and the main token
+            // drawn again, at most dub_eos_guard_max times per take (v6 counted every speech frame and ran out after 24)
+            if (selected == 0 && !dub_silence.empty() && !row.frames.empty() && step >= dub_prefix_frames &&
+                row.guard_used < dub_guard_max && !dub_silence[static_cast<size_t>(row.frames.back()[1])]) {
+                ++row.guard_used;
+                candidates[0] = -1.0e30F;
+                selected = sample(candidates, sampling.temperature, sampling.top_k, sampling.top_p, row.random);
+            }
+            // [drama3-dub v5] release tail (the draws above ran as always, so the frames before the tail are the unpatched take's)
+            if (dub_tail > 0 && step >= dub_prefix_frames) {
+                if (row.tail_left < 0 && selected == 0) row.tail_left = dub_tail;
+                if (row.tail_left > 0) {
+                    --row.tail_left;
+                    selected = static_cast<int32_t>(std::max_element(candidates.begin() + 1, candidates.end()) - candidates.begin());
+                } else if (row.tail_left == 0) {
+                    selected = 0;
+                }
+            }
+            if (selected == 0) {
+                row.ended = true;
+                if (!row.frames.empty()) row_codec.submit(static_cast<size_t>(r), row.frames);
+                continue;
+            }
+            if (dub_scoring) {  // [drama3-dub v14]
+                double top = score_raw[0];
+                for (const float value : score_raw) top = std::max<double>(top, value);
+                double total = 0;
+                int32_t rank = 0;
+                for (const float value : score_raw) {
+                    total += std::exp(static_cast<double>(value) - top);
+                    if (value > score_raw[static_cast<size_t>(selected)]) ++rank;
+                }
+                row.score_logp.push_back(static_cast<float>(score_raw[static_cast<size_t>(selected)] - top - std::log(total)));
+                row.score_rank.push_back(rank);
+                double weighted = 0;  // [drama3-dub v17] H = log(total) - sum p * (v - top)
+                for (const float value : score_raw) weighted += std::exp(static_cast<double>(value) - top) * (static_cast<double>(value) - top);
+                row.score_ent.push_back(static_cast<float>(std::log(total) - weighted / total));
+            }
+            nexts[r][0] = config.semantic_begin + selected - 1;
+            nexts[r][1] = selected - 1;
+            extras[r] = tower_->shared_input({row.current});
+            draws[r].resize(static_cast<size_t>(config.residual_layers));
+            for (auto & value : draws[r]) value = std::min(std::generate_canonical<float, 24>(row.random), 0.99999994F);
+            stepping[r] = 1;
+        }
+        head_ms += since(t_head);
+        // 2. the tower: one graph for all rows when they share their sampling settings, else row by row
+        auto t_tower = BatchClock::now();
+        std::vector<std::vector<int32_t>> drawn_codes(static_cast<size_t>(rows));
+        // run_step_rows has no forced-code input. Use the existing per-row path only for prefix frames.
+        const bool force_prefix = request_dub_prefix_consistent_ && step < dub_prefix_frames;
+        std::vector<int32_t> forced_residuals;
+        if (force_prefix) {
+            const auto & frame = dub_prefix[static_cast<size_t>(step)];
+            forced_residuals.assign(frame.begin() + 2, frame.end());
+        }
+        // [drama3-dub v11] -1 = draw this codebook
+        // [drama3-dub v18] a free main token may still keep given residual books (q0 free, q1 kept): frame [-1, -1, q1, -1, ...]
+        const bool force_books = !force_prefix && dub_teacher_books > 0 && static_cast<size_t>(step) < vc_teacher.size() &&
+            (vc_teacher[static_cast<size_t>(step)][0] >= 0 ||
+             std::any_of(vc_teacher[static_cast<size_t>(step)].begin() + 2, vc_teacher[static_cast<size_t>(step)].end(),
+                         [](auto code) { return code >= 0; }));  // [drama3-dub v14] a fully free step draws every code
+        if (force_books) {
+            const auto & frame = vc_teacher[static_cast<size_t>(step)];
+            forced_residuals.assign(static_cast<size_t>(config.residual_layers), -1);
+            for (int64_t b = 0; b < dub_teacher_books; ++b) forced_residuals[static_cast<size_t>(b)] = frame[static_cast<size_t>(2 + b)];
+        }
+        // [drama3-dub v12] steps with given codes run as one graph too; DRAMA3_FORCED_ROWS=0 keeps the row-by-row path
+        static const bool forced_rows_enabled = [] {
+            const char * value = std::getenv("DRAMA3_FORCED_ROWS");
+            return value == nullptr || value[0] != '0';
+        }();
+        static const bool forced_rows_always = [] {  // test hook, see patch_v12b
+            const char * value = std::getenv("DRAMA3_FORCED_ROWS");
+            return value != nullptr && value[0] == '2';
+        }();
+        const bool forced_step = force_prefix || force_books;
+        // [drama3-dub v16] with scoring the tower runs row by row: the one-row graph already computes the logits of every book
+        if (batched_tower && !tower_bank && !prefix_phase && !dub_scoring && (!forced_step || forced_rows_enabled) && std::any_of(stepping.begin(), stepping.end(), [](char s) { return s != 0; })) {
+            std::vector<std::vector<float>> hiddens;
+            std::vector<int32_t> firsts;
+            for (int64_t r = 0; r < rows; ++r) {
+                hiddens.push_back(tower_hidden[static_cast<size_t>(r)].empty() ? state[r].hidden : tower_hidden[static_cast<size_t>(r)]);  // [drama3-steer-tower]
+                firsts.push_back(stepping[r] ? nexts[r][1] : 0);
+                if (!stepping[r]) {  // a finished row rides along; its codes are not used
+                    extras[r].assign(static_cast<size_t>(config.hidden_size), 0.0F);
+                    draws[r].assign(static_cast<size_t>(config.residual_layers), 0.0F);
+                }
+            }
+            std::vector<std::vector<int32_t>> forced_rows;  // [drama3-dub v12] here every row gets the same frame
+            if (forced_step) forced_rows.assign(static_cast<size_t>(rows), forced_residuals);
+            else if (forced_rows_always)
+                forced_rows.assign(static_cast<size_t>(rows), std::vector<int32_t>(static_cast<size_t>(config.residual_layers), -1));
+            drawn_codes = tower_->run_step_rows(hiddens, firsts, extras, position, draws,
+                                                dub_tower,  // [drama3-dub] the request's values unless set apart
+                                                (forced_step || forced_rows_always) ? &forced_rows : nullptr);
+        } else {
+            for (int64_t r = 0; r < rows; ++r) {
+                if (!stepping[r] || (prefix_phase && r > 0)) continue;  // [drama3-fork] the shared stretch runs row 0 only
+                auto t_slot = BatchClock::now();
+                if (rows > 1) tower_->load_slot(r);
+                slot_ms += since(t_slot);
+                const Drama3TowerSampling tower_sampling =
+                    dub_tower_set ? dub_tower : Drama3TowerSampling{samplings[r].temperature, samplings[r].top_k, samplings[r].top_p};
+                // [drama3-tower-logits] every residual book decided on the combined logits of the towers
+                std::vector<int32_t> contrast_codes;
+                if (tower_bank && !force_prefix && !force_books) {
+                    std::vector<float> gains(static_cast<size_t>(ctl_branches), 0.0F);
+                    bool weighted = tower_cpu;
+                    for (int64_t k = 0; k < ctl_branches; ++k) {
+                        const auto & gain = ctl[static_cast<size_t>(k)].tower_logit_gain;
+                        gains[static_cast<size_t>(k)] = gain.empty() ? 0.0F : gain.size() == 1 ? gain[0] : (static_cast<size_t>(step) < gain.size() ? gain[static_cast<size_t>(step)] : 0.0F);
+                        if (gains[static_cast<size_t>(k)] != 0.0F) weighted = true;
+                    }
+                    if (weighted) {
+                        std::vector<char> needed(static_cast<size_t>(ctl_branches), 0);
+                        for (int64_t k = 0; k < ctl_branches; ++k) {
+                            if (gains[static_cast<size_t>(k)] == 0.0F) continue;
+                            needed[static_cast<size_t>(k)] = 1;
+                            if (ctl[static_cast<size_t>(k)].against >= 0) needed[static_cast<size_t>(ctl[static_cast<size_t>(k)].against)] = 1;
+                        }
+                        const auto & own_hidden = tower_hidden[static_cast<size_t>(r)].empty() ? state[r].hidden : tower_hidden[static_cast<size_t>(r)];
+                        const int64_t books = config.residual_layers;
+                        contrast_codes.assign(static_cast<size_t>(books), -1);
+                        for (int64_t b = 0; b < books; ++b) {
+                            tower_->load_slot(r);
+                            const auto base_step = tower_->run_step(own_hidden, nexts[r][1], extras[r], position, draws[r], &contrast_codes, tower_sampling, true);
+                            const int64_t full = static_cast<int64_t>(base_step.logits.size()) / books;
+                            const int64_t width = tower_sampling.valid_codes > 0 ? std::min<int64_t>(tower_sampling.valid_codes, full) : full;
+                            std::vector<float> mixed(base_step.logits.begin() + b * full, base_step.logits.begin() + b * full + width);
+                            const std::vector<float> base_logits = mixed;
+                            std::vector<std::vector<float>> side(static_cast<size_t>(ctl_branches));
+                            for (int64_t k = 0; k < ctl_branches; ++k) {
+                                if (!needed[static_cast<size_t>(k)]) continue;
+                                tower_->load_slot(rows * (1 + k) + r);
+                                const auto step_k = tower_->run_step(ctl_shared ? state[r].hidden : state[r].ctl_hidden[static_cast<size_t>(k)], nexts[r][1], extras[r], position, draws[r], &contrast_codes, tower_sampling, true);
+                                side[static_cast<size_t>(k)].assign(step_k.logits.begin() + b * full, step_k.logits.begin() + b * full + width);
+                            }
+                            for (int64_t k = 0; k < ctl_branches; ++k) {
+                                const float g = gains[static_cast<size_t>(k)];
+                                if (g == 0.0F) continue;
+                                const int against = ctl[static_cast<size_t>(k)].against;
+                                const auto & reference = against < 0 ? base_logits : side[static_cast<size_t>(against)];
+                                for (int64_t i = 0; i < width; ++i) mixed[static_cast<size_t>(i)] += g * (side[static_cast<size_t>(k)][static_cast<size_t>(i)] - reference[static_cast<size_t>(i)]);
+                            }
+                            const bool greedy = tower_sampling.greedy_from > 0 && b + 1 >= tower_sampling.greedy_from;
+                            static const bool coupling = [] {  // [drama3-coupling]
+                                const char * value = std::getenv("DRAMA3_TOWER_COUPLING");
+                                return value != nullptr && value[0] == '1';
+                            }();
+                            if (coupling) {
+                                std::mt19937 extra(samplings[r].seed ^ (static_cast<uint32_t>(step * books + b + 1) * 2654435761U));
+                                contrast_codes[static_cast<size_t>(b)] = tower_coupled_draw(base_logits.data(), mixed.data(), width,
+                                    greedy ? 0.0F : tower_sampling.temperature, tower_sampling.top_k, tower_sampling.top_p, draws[r][static_cast<size_t>(b)], extra);
+                            } else {
+                                contrast_codes[static_cast<size_t>(b)] = tower_draw(mixed.data(), width, greedy ? 0.0F : tower_sampling.temperature, tower_sampling.top_k, tower_sampling.top_p, draws[r][static_cast<size_t>(b)]);
+                            }
+                        }
+                    }
+                }
+                // [drama3-tower-bank] which tower draws this frame: a branch whose tower_switch is on, else the base
+                int64_t bank_pick = -1;
+                if (tower_bank) {
+                    for (int64_t k = 0; k < ctl_branches && bank_pick < 0; ++k) {
+                        const auto & on = ctl[static_cast<size_t>(k)].tower_switch;
+                        const float value = on.empty() ? 0.0F : on.size() == 1 ? on[0] : (static_cast<size_t>(step) < on.size() ? on[static_cast<size_t>(step)] : 0.0F);
+                        if (value > 0.5F) bank_pick = k;
+                    }
+                    if (!contrast_codes.empty()) bank_pick = -1;  // [drama3-tower-logits] the codes are decided: every tower takes them over
+                    tower_->load_slot(bank_pick < 0 ? r : rows * (1 + bank_pick) + r);
+                }
+                const auto & base_tower_hidden = tower_hidden[static_cast<size_t>(r)].empty() ? state[r].hidden : tower_hidden[static_cast<size_t>(r)];  // [drama3-steer-tower]
+                auto tower_step = tower_->run_step(bank_pick < 0 || ctl_shared ? base_tower_hidden : state[r].ctl_hidden[static_cast<size_t>(bank_pick)],
+                    nexts[r][1], extras[r], position, draws[r],
+                    !contrast_codes.empty() ? &contrast_codes : (force_prefix || force_books) ? &forced_residuals : nullptr, tower_sampling,
+                    dub_scoring);  // [drama3-dub v16] read the logits only when scoring
+                if (tower_bank) {  // every other tower takes the same step with exactly the chosen codes
+                    tower_->save_slot(bank_pick < 0 ? r : rows * (1 + bank_pick) + r);
+                    const std::vector<int32_t> chosen = tower_step.codes;
+                    for (int64_t k = 0; k < ctl_branches; ++k) {
+                        if (k == bank_pick) continue;
+                        tower_->load_slot(rows * (1 + k) + r);
+                        (void)tower_->run_step(ctl_shared ? state[r].hidden : state[r].ctl_hidden[static_cast<size_t>(k)], nexts[r][1], extras[r], position, draws[r], &chosen, tower_sampling, false);
+                        tower_->save_slot(rows * (1 + k) + r);
+                    }
+                    tower_->load_slot(r);
+                    if (bank_pick >= 0) {
+                        (void)tower_->run_step(base_tower_hidden, nexts[r][1], extras[r], position, draws[r], &chosen, tower_sampling, false);
+                        tower_->save_slot(r);
+                    }
+                }
+                drawn_codes[r] = tower_step.codes;
+                if (dub_scoring && !tower_step.logits.empty()) {  // [drama3-tower-dump]
+                    static const bool tower_dumping = [] {
+                        const char * value = std::getenv("DRAMA3_LOGIT_DUMP");
+                        return value != nullptr && value[0] == '1';
+                    }();
+                    if (tower_dumping) state[r].tower_logit_log.insert(state[r].tower_logit_log.end(), tower_step.logits.begin(), tower_step.logits.end());
+                }
+                if (dub_scoring && !tower_step.codes.empty() && !tower_step.logits.empty()) {  // [drama3-dub v16]
+                    const int64_t books = static_cast<int64_t>(tower_step.codes.size());
+                    const int64_t width = static_cast<int64_t>(tower_step.logits.size()) / books;
+                    const int64_t valid = tower_sampling.valid_codes > 0 ? std::min<int64_t>(tower_sampling.valid_codes, width) : width;
+                    for (int64_t b = 0; b < books; ++b) {
+                        const float * lg = tower_step.logits.data() + b * width;
+                        const int32_t used = tower_step.codes[static_cast<size_t>(b)];
+                        if (used < 0 || used >= valid) {  // outside the legal codes: no probability
+                            state[r].tower_logp.push_back(-1000.0F);
+                            state[r].tower_rank.push_back(static_cast<int32_t>(valid));
+                            state[r].tower_ent.push_back(-1.0F);  // [drama3-dub v17]
+                            continue;
+                        }
+                        double top = lg[0];
+                        for (int64_t k = 1; k < valid; ++k) top = std::max<double>(top, lg[k]);
+                        double total = 0;
+                        int32_t rank = 0;
+                        for (int64_t k = 0; k < valid; ++k) {
+                            total += std::exp(static_cast<double>(lg[k]) - top);
+                            if (lg[k] > lg[used]) ++rank;
+                        }
+                        state[r].tower_logp.push_back(static_cast<float>(lg[used] - top - std::log(total)));
+                        state[r].tower_rank.push_back(rank);
+                        double weighted = 0;  // [drama3-dub v17]
+                        for (int64_t k = 0; k < valid; ++k) weighted += std::exp(static_cast<double>(lg[k]) - top) * (static_cast<double>(lg[k]) - top);
+                        state[r].tower_ent.push_back(static_cast<float>(std::log(total) - weighted / total));
+                    }
+                }
+                t_slot = BatchClock::now();
+                if (rows > 1) tower_->save_slot(r);
+                slot_ms += since(t_slot);
+            }
+            if (prefix_phase) {  // [drama3-fork] every code was given: the other takes get the same frame
+                for (int64_t r = 1; r < rows; ++r) if (stepping[r]) drawn_codes[r] = drawn_codes[0];
+            }
+        }
+        tower_ms += since(t_tower);
+        // 3. per row: the frame, then stall and limit
+        for (int64_t r = 0; r < rows; ++r) {
+            if (!stepping[r]) continue;
+            auto & row = state[r];
+            const auto & sampling = samplings[r];
+            auto next = nexts[r];
+            std::copy(drawn_codes[r].begin(), drawn_codes[r].end(), next.begin() + 2);
+            if (step < dub_prefix_frames) next = dub_prefix[static_cast<size_t>(step)];  // [drama3-dub] the whole frame
+            row.frames.push_back(next);
+            {  // [drama3-infra] where this frame's codes came from
+                const bool main_given = step < dub_prefix_frames ||
+                    (!vc_teacher.empty() && static_cast<size_t>(step) < vc_teacher.size() && vc_teacher[static_cast<size_t>(step)][0] >= 0);
+                row.origin.push_back(main_given ? 'F' : 'G');
+                for (int64_t b = 0; b < config.residual_layers; ++b) {
+                    const bool given = step < dub_prefix_frames ||
+                        ((force_prefix || force_books) && static_cast<size_t>(b) < forced_residuals.size() && forced_residuals[static_cast<size_t>(b)] >= 0);
+                    row.origin.push_back(given ? 'F' : 'G');
+                }
+            }
+            row.repeat_run = row.frames.size() > 1 && row.frames[row.frames.size() - 2][0] == next[0] ? row.repeat_run + 1 : 1;
+            row.recent.push_back(next[0]);
+            if (row.recent.size() > 16) row.recent.pop_front();
+            row.current = next;
+            if (vc_active) {  // [drama3-vc] exactly the template's frames; repeated codes can be a real pause
+                if (step + 1 == max_frames) row.ended = true;
+            } else if (step < dub_prefix_frames) {  // [drama3-dub] a forced pause is no stall
+                if (step + 1 == sampling.max_frames) { row.result.reached_limit = true; row.ended = true; }
+            } else if (sampling.stall_frames > 0 && row.repeat_run >= sampling.stall_frames) {
+                row.frames.resize(row.frames.size() - static_cast<size_t>(row.repeat_run) + std::min<size_t>(row.repeat_run, 8));
+                row.result.stalled = true;
+                row.ended = true;
+            } else if (step + 1 == sampling.max_frames) {
+                row.result.reached_limit = true;
+                row.ended = true;
+            }
+            if (row.ended) {
+                row_codec.submit(static_cast<size_t>(r), row.frames);
+            } else {  // [said-codec-stream] a stall can still cut the running repeat down to its first 8 frames
+                const size_t run = static_cast<size_t>(std::max<int64_t>(row.repeat_run, 0));
+                row_codec.feed(static_cast<size_t>(r), row.frames, row.frames.size() - run + std::min<size_t>(run, 8));
+            }
+        }
+        if (std::all_of(state.begin(), state.end(), [](const Row & row) { return row.ended; }) || step + 1 == max_frames) break;
+        // a finished row shadows a running one (its state and its input): the MoE reads no experts for it
+        for (int64_t r = 0; ctl_branches == 0 && !shared_backbone && !prefix_phase && r < rows; ++r) {
+            if (!state[r].ended || (shadow[r] >= 0 && !state[shadow[r]].ended)) continue;
+            for (int64_t s = 0; s < rows; ++s) {
+                if (state[s].ended) continue;
+                decoder->copy_row(s, r);
+                shadow[r] = s;
+                break;
+            }
+        }
+        std::vector<std::vector<float>> embeddings;
+        for (int64_t r = 0; r < backbone_rows; ++r) {  // [drama3-dub v12b] shared: every backbone row gets take 0's input
+            const auto & row = ctl_branches > 0 ? state[static_cast<size_t>(r % rows)]  // [drama3-steer] the take's own frame
+                : shared_backbone ? state[0] : state[state[r].ended && shadow[r] >= 0 ? shadow[r] : r];
+            auto embedding = backbone_->token_embedding({row.current[0]});
+            Drama3Frame fed = row.current;  // [drama3-feedback]
+            if (!feedback_q1.empty() && ctl_branches == 0 && !shared_backbone) {
+                const auto & list = feedback_q1[static_cast<size_t>(r % rows)];
+                if (static_cast<size_t>(step) < list.size() && list[static_cast<size_t>(step)] >= 0) {
+                    fed[2] = list[static_cast<size_t>(step)];
+                    ++feedback_used;
+                }
+            }
+            float mix = 1.0F;  // [drama3-feedback-mix]
+            if (fed[2] != row.current[2]) {
+                const auto & weights = feedback_alpha[static_cast<size_t>(r % rows)];
+                if (static_cast<size_t>(step) < weights.size()) mix = weights[static_cast<size_t>(step)];
+            }
+            if (mix <= 0.0F) {
+                tower_->mix_backbone_embeddings(embedding, {row.current});
+            } else if (mix >= 1.0F) {
+                tower_->mix_backbone_embeddings(embedding, {fed});
+            } else {
+                auto real = embedding;
+                tower_->mix_backbone_embeddings(real, {row.current});
+                tower_->mix_backbone_embeddings(embedding, {fed});
+                for (size_t i = 0; i < embedding.size(); ++i) embedding[i] = (1.0F - mix) * real[i] + mix * embedding[i];
+            }
+            embeddings.push_back(std::move(embedding));
+        }
+        auto t_backbone = BatchClock::now();
+        auto hidden = decoder->run_rows_step(embeddings, trace_expert_routes ? &expert_routes : nullptr);
+        backbone_ms += since(t_backbone);
+        if (trace_expert_routes) {
+            const int active_mask = (state[0].ended ? 0 : 1) | (state[1].ended ? 0 : 2);
+            route_trace << "{\"step\":" << route_steps++ << ",\"active_mask\":" << active_mask
+                        << ",\"cache_slot\":" << (decoder->valid_steps() - 1) << ",\"ids\":[";
+            for (size_t i = 0; i < expert_routes.size(); ++i) {
+                if (i != 0) route_trace << ',';
+                route_trace << expert_routes[i];
+            }
+            route_trace << "]}\n";
+        }
+        if (ctl_branches > 0) {  // [drama3-steer]
+            for (int64_t k = 0; !ctl_shared && k < ctl_branches; ++k)
+                for (int64_t r = 0; r < rows; ++r) state[r].ctl_hidden[static_cast<size_t>(k)] = hidden[static_cast<size_t>(rows * (1 + k) + r)];
+            for (int64_t r = 0; r < rows; ++r) state[r].hidden = std::move(hidden[static_cast<size_t>(r)]);
+        } else if (shared_backbone || prefix_phase) {  // [drama3-fork]
+            for (int64_t r = 0; r < rows; ++r) state[r].hidden = hidden[0];
+        } else {
+            for (int64_t r = 0; r < rows; ++r) state[r].hidden = std::move(hidden[r]);
+        }
+    }
+    std::cerr << "[drama3.batch_profile] rows=" << rows << " steps=" << steps_run << " per step: backbone_ms="
+              << backbone_ms / steps_run << " tower_ms=" << tower_ms / steps_run << " (slot copies " << slot_ms / steps_run
+              << ") head_sample_ms=" << head_ms / steps_run;
+    if (shared_backbone) std::cerr << " shared_backbone=" << backbone_rows;
+    if (fork_at >= 2) std::cerr << " late_fork_at=" << fork_at;  // [drama3-fork]
+    if (!replay_hidden.empty()) std::cerr << " replay_hidden_rows=" << replay_used;  // [drama3-replay]
+    if (!feedback_q1.empty()) std::cerr << " feedback_q1_steps=" << feedback_used;  // [drama3-feedback]
+    std::cerr << std::endl;
+    if (q0q1_frames > 0)  // [drama3-dub v19]
+        std::cerr << "[drama3.dub.v19] q1-aware main tokens=" << q0q1_frames << " lambda=" << dub_q0q1_lambda << " k=" << dub_q0q1_k
+                  << " mean logp(q1): chosen=" << q0q1_chosen / q0q1_frames << " backbone_top=" << q0q1_top / q0q1_frames << std::endl;
+    auto t_codec = BatchClock::now();
+    if (wddm_memory_) wddm_memory_->sample("batch_before_codec_join");
+    auto audios = row_codec.finish();
+    if (wddm_memory_) wddm_memory_->sample("batch_finished");
+    std::vector<Drama3Generation> results;
+    for (size_t index = 0; index < state.size(); ++index) {
+        auto & row = state[index];
+        auto & result = row.result;
+        result.codes.codebooks = 10;
+        result.codes.frames = static_cast<int64_t>(row.frames.size());
+        result.codes.codes.resize(row.frames.size() * 10);
+        for (int64_t book = 0; book < 10; ++book) {
+            for (size_t i = 0; i < row.frames.size(); ++i) result.codes.codes[book * row.frames.size() + i] = row.frames[i][book + 1];
+        }
+        if (dub_scoring && !row.score_logp.empty()) {  // [drama3-dub v14]
+            std::ofstream score(request_dub_dump_ + std::to_string(index + 1) + ".score.json", std::ios::binary);
+            score << "{\"logp\": [";
+            for (size_t i = 0; i < row.score_logp.size(); ++i) score << (i ? "," : "") << row.score_logp[i];
+            score << "], \"rank\": [";
+            for (size_t i = 0; i < row.score_rank.size(); ++i) score << (i ? "," : "") << row.score_rank[i];
+            score << "], \"ent\": [";  // [drama3-dub v17]
+            for (size_t i = 0; i < row.score_ent.size(); ++i) score << (i ? "," : "") << row.score_ent[i];
+            score << "], \"eos\": [";  // [drama3-infra]
+            for (size_t i = 0; i < row.score_eos.size(); ++i) score << (i ? "," : "") << row.score_eos[i];
+            score << "], \"logit_width\": " << (row.score_eos.empty() ? 0 : row.logit_log.size() / row.score_eos.size()) << "}";
+        }
+        if (dub_scoring && !row.logit_log.empty()) {  // [drama3-infra]
+            std::ofstream logits(request_dub_dump_ + std::to_string(index + 1) + ".logits.f32", std::ios::binary);
+            logits.write(reinterpret_cast<const char *>(row.logit_log.data()), static_cast<std::streamsize>(row.logit_log.size() * sizeof(float)));
+        }
+        if (!request_dub_dump_.empty() && !row.origin.empty()) {  // [drama3-infra]
+            const size_t width = static_cast<size_t>(config.residual_layers) + 1;
+            std::ofstream origin(request_dub_dump_ + std::to_string(index + 1) + ".herkunft.json", std::ios::binary);
+            origin << "{\"books\": " << width << ", \"frames\": [";
+            for (size_t i = 0; i < row.frames.size() && (i + 1) * width <= row.origin.size(); ++i)
+                origin << (i ? "," : "") << '"' << row.origin.substr(i * width, width) << '"';
+            origin << "]";
+            if (!request_metadata.empty()) {
+                const auto & sampling = samplings[index];
+                using io::json::Value;
+                request_metadata["sampling"] = Value::make_object({
+                    {"temperature", Value::make_number(sampling.temperature)},
+                    {"top_p", Value::make_number(sampling.top_p)},
+                    {"top_k", Value::make_number(sampling.top_k)},
+                    {"max_frames", Value::make_number(static_cast<double>(sampling.max_frames))},
+                    {"seed", Value::make_number(static_cast<double>(sampling.seed))},
+                    {"stall_frames", Value::make_number(static_cast<double>(sampling.stall_frames))}});
+                origin << ", \"anfrage\": " << io::json::stringify(Value::make_object(request_metadata));
+            }
+            origin << "}";
+        }
+        if (dub_scoring && !row.tower_logp.empty()) {  // [drama3-dub v16] q1..q9, flat, residual_layers values per decided step
+            std::ofstream tower_score(request_dub_dump_ + std::to_string(index + 1) + ".tower_score.json", std::ios::binary);
+            tower_score << "{\"books\": " << config.residual_layers << ", \"logp\": [";
+            for (size_t i = 0; i < row.tower_logp.size(); ++i) tower_score << (i ? "," : "") << row.tower_logp[i];
+            tower_score << "], \"rank\": [";
+            for (size_t i = 0; i < row.tower_rank.size(); ++i) tower_score << (i ? "," : "") << row.tower_rank[i];
+            tower_score << "], \"ent\": [";  // [drama3-dub v17]
+            for (size_t i = 0; i < row.tower_ent.size(); ++i) tower_score << (i ? "," : "") << row.tower_ent[i];
+            tower_score << "], \"logit_width\": " << (row.tower_logp.empty() ? 0 : row.tower_logit_log.size() / row.tower_logp.size()) << "}";  // [drama3-tower-dump]
+            if (!row.tower_logit_log.empty()) {
+                std::ofstream logits(request_dub_dump_ + std::to_string(index + 1) + ".tower_logits.f32", std::ios::binary);
+                logits.write(reinterpret_cast<const char *>(row.tower_logit_log.data()), static_cast<std::streamsize>(row.tower_logit_log.size() * sizeof(float)));
+            }
+        }
+        if (dub_hidden_dumping && !row.hidden_log.empty())  // [drama3-dub v9] one hidden row per decided step
+            write_f32(request_dub_hidden_dump_ + std::to_string(index + 1) + ".hidden.f32", row.hidden_log);
+        if (!request_dub_dump_.empty() && !row.frames.empty()) {  // [drama3-dub] the row's codes, reference-code layout
+            std::ofstream dump(request_dub_dump_ + std::to_string(index + 1) + ".codes.json", std::ios::binary);
+            dump << "{\"prefix_frames\": " << std::min<int64_t>(dub_prefix_frames, static_cast<int64_t>(row.frames.size()))
+                 << ", \"vq_codes\": [";
+            for (int64_t book = 0; book < 10; ++book) {
+                dump << (book ? ",[" : "[");
+                for (size_t i = 0; i < row.frames.size(); ++i) dump << (i ? "," : "") << row.frames[i][book + 1];
+                dump << ']';
+            }
+            dump << "]}";
+        }
+        if (!row.frames.empty()) {
+            result.audio = std::move(audios[index]);  // [drama3-fast batch2]
+            const size_t samples = row.frames.size() * static_cast<size_t>(assets_->codec.frame_length);
+            if (result.audio.samples.size() > samples) result.audio.samples.resize(samples);
+        }
+        results.push_back(std::move(result));
+    }
+    std::cerr << "[drama3.batch_profile] codec_ms=" << since(t_codec) << std::endl;
+    if (trace_expert_routes) {
+        if (route_steps == 0) throw std::runtime_error("Drama 3 found no backbone decode steps to trace");
+        route_trace << "{\"complete_steps\":" << route_steps << "}\n";
+        if (!route_trace) throw std::runtime_error("Drama 3 could not format expert route trace");
+        const auto data = route_trace.str();
+        std::FILE * out = std::fopen(route_path.c_str(), "wbx");
+        if (out == nullptr) throw std::runtime_error("Drama 3 could not create expert route trace");
+        const bool written = std::fwrite(data.data(), 1, data.size(), out) == data.size();
+        if (std::fclose(out) != 0 || !written) throw std::runtime_error("Drama 3 could not write expert route trace");
+    }
+    return results;
+}
+
+    if (request_dub_prefix_consistent_)
+        throw std::runtime_error("dub_prefix_consistent is supported only by offline generate_batch");
+    if (request_dub_soft_guide_gain_ != 0.0F)
+        throw std::runtime_error("dub_soft_guide is supported only by offline generate_batch");
+    if (request_dub_residual_legal_ || request_dub_residual_greedy_from_ != -1)
+        throw std::runtime_error("dub residual policy is supported only by offline generate_batch");
+    if (request_dub_ref_bias_ != 0.0F || (!std::isnan(request_dub_ref_bias_role_) && request_dub_ref_bias_role_ != 0.0F) ||
+        (!std::isnan(request_dub_ref_bias_line_) && request_dub_ref_bias_line_ != 0.0F))
+        throw std::runtime_error("dub_ref_bias is supported only by offline generate_batch");
+    if (request_dub_steer_gain_ != 0.0F) throw std::runtime_error("dub_steer is supported only by offline generate_batch");
+    if (wddm_memory_) wddm_memory_->sample("single_before_prompt");
+    auto prepared = prepare_prompt(text, references, history, sampling.max_frames, mark_phase);  // [drama3-fast batch]
+    if (wddm_memory_) wddm_memory_->sample("single_prompt_ready");
+    tower_->set_reference_bias(0.0F, prepared.prompt);  // [drama3-dub v8]
+    const auto & prompt = prepared.prompt;
+    auto & decoder = prepared.decoder;
+    auto hidden = std::move(prepared.hidden);
+    const auto & teacher_path = request_teacher_frames_.empty() ? teacher_frames_path_ : request_teacher_frames_;  // [drama3-vc]
+    const auto & candidates_path = request_candidates_.empty() ? semantic_candidates_path_ : request_candidates_;
+    const bool semantic_only = teacher_semantic_only_ || request_semantic_only_;
+    const auto teacher = teacher_path.empty() ? std::vector<Drama3Frame>{} : read_frames(teacher_path);
+    const auto allowed = candidates_path.empty() ? std::vector<std::vector<int32_t>>{} : read_candidates(candidates_path);
+        if (!allowed.empty() && step >= static_cast<int64_t>(allowed.size())) break;  // [drama3-vc]
+        if (!allowed.empty()) {  // [drama3-vc] the backbone chooses among this frame's candidates
+            std::vector<float> masked(candidates.size(), -std::numeric_limits<float>::infinity());
+            for (const int32_t id : allowed[static_cast<size_t>(step)]) {
+                const int32_t column = id - assets_->tower.semantic_begin + 1;
+                if (column < 1 || column >= static_cast<int32_t>(candidates.size()))
+                    throw std::runtime_error("semantic candidate outside the semantic range");
+                masked[static_cast<size_t>(column)] = candidates[static_cast<size_t>(column)];
+            }
+            const float semantic_temperature = request_semantic_temperature_ >= 0 ? request_semantic_temperature_
+                                                                                   : sampling.temperature;
+            selected = sample(masked, semantic_temperature, static_cast<int>(allowed[static_cast<size_t>(step)].size()),
+                              1.0F, random);
+        }
+        const bool force_residuals = !teacher.empty() && !semantic_only;  // [drama3-vc]
+        if (force_residuals) forced.assign(teacher[static_cast<size_t>(step)].begin() + 2, teacher[static_cast<size_t>(step)].end());
+                                            force_residuals ? &forced : nullptr,
+    if (wddm_memory_) wddm_memory_->sample("single_before_codec_join");
+    if (wddm_memory_) wddm_memory_->sample("single_finished");

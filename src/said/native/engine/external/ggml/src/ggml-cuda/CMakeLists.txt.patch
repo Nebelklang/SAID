@@ -1,0 +1,6 @@
+    # Keep the CPU-order projections and activation free of fast-math substitutions.
+    set(FAST_MATH_SOURCES ${GGML_SOURCES_CUDA})
+    list(REMOVE_ITEM FAST_MATH_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/expert-cpu-order.cu")
+    set_property(SOURCE ${FAST_MATH_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -use_fast_math)
+    set(CUDA_FLAGS -extended-lambda)
+    set_source_files_properties(expert-cpu-order.cu PROPERTIES COMPILE_OPTIONS "--ftz=false;--prec-div=true;--fmad=false")

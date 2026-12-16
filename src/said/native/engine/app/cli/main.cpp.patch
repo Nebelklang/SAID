@@ -1,0 +1,54 @@
+#include <thread>
+            // [drama3-dub v15] DRAMA3_SERVE_DIR=<dir>: stay loaded and run every further request sequence <name>.json that
+            // appears in <dir> (name order); <name>.json.done after each; the file "stop" ends the service.
+            if (const char * serve_dir = std::getenv("DRAMA3_SERVE_DIR");
+                serve_dir != nullptr && serve_dir[0] != '\0' && optional_path_arg(argc, argv, "--request-sequence").has_value()) {
+                const std::filesystem::path dir(serve_dir);
+                std::cout << "serve_ready=" << dir.string() << std::endl;
+                while (!std::filesystem::exists(dir / "stop")) {
+                    std::vector<std::filesystem::path> files;
+                    for (const auto & entry : std::filesystem::directory_iterator(dir)) {
+                        if (entry.path().extension() == ".json" && !std::filesystem::exists(entry.path().string() + ".done"))
+                            files.push_back(entry.path());
+                    }
+                    if (files.empty()) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                        continue;
+                    }
+                    std::sort(files.begin(), files.end());
+                    for (const auto & file : files) {
+                        std::string status = "ok";
+                        for (int attempt = 0; attempt < 60; ++attempt) {  // [v15b] a file just moved here may still be locked
+                            if (std::ifstream probe(file, std::ios::binary); probe.good()) break;
+                            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                        }
+                        try {
+                            std::vector<std::string> args(argv, argv + argc);
+                            for (size_t i = 0; i + 1 < args.size(); ++i) {
+                                if (args[i] == "--request-sequence") args[i + 1] = file.string();
+                            }
+                            std::vector<char *> pointers;
+                            for (auto & arg : args) pointers.push_back(arg.data());
+                            const auto next_request = build_batch_request_from_cli(
+                                static_cast<int>(pointers.size()), pointers.data(), engine::runtime::TaskRequest{}, batch_audio_role);
+                            const auto next_result = minitts::app::run_offline_batch(
+                                *session, *offline, next_request, merge_mode,
+                                [&](size_t index, const minitts::app::AppRequestResult & item) {
+                                    minitts::app::emit_batch_item_result(index, item, outputs);
+                                    if (metrics_requested) {
+                                        minitts::app::emit_task_metrics(
+                                            item.result, audio_metrics_info(next_request.requests[index].request), item.wall_ms,
+                                            "metrics[" + minitts::app::safe_output_name(item.id) + "]");
+                                    }
+                                });
+                            minitts::app::emit_batch_summary(next_result, outputs);
+                        } catch (const std::exception & ex) {
+                            status = std::string("error: ") + ex.what();
+                            std::cerr << "serve request failed: " << ex.what() << std::endl;
+                        }
+                        std::ofstream(file.string() + ".done") << status << "\n";
+                        std::cout << "serve_done=" << file.filename().string() << " " << status << std::endl;
+                    }
+                }
+                std::cout << "serve_stopped=1" << std::endl;
+            }

@@ -33,9 +33,10 @@ from the same model. Start with a short recording. Confirm the dialogue
 track and check the first and last words before starting a long job.
 Hosts with the optional Parakeet v3 worker can also select a local
 `parakeet-tdt-0.6b-v3.nemo` file. Keep Faster Whisper configured for
-unsupported languages and uncertain passages. The public installer does
-not install the Parakeet worker or a voice synthesis engine.
-Do not infer their availability from a catalogue entry.
+unsupported languages and uncertain passages. Install the Parakeet worker
+separately. For a [Drama 3 sentence preview](../README.md#using-drama-3-as-a-language-compiler),
+check the model and build prerequisites before the first run. A catalogue
+entry alone does not establish that the runtime is ready.
 
 ## Manual offline setup
 

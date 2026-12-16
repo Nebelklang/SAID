@@ -1,0 +1,224 @@
+#ifdef AUDIOCPP_DRAMA3_NVTX
+#include <nvtx3/nvToolsExt.h>
+#endif
+    bool said_q4_active_list;
+    bool said_q4_down_rows;
+    bool said_q4_gate_up;
+#if defined(_MSC_VER)
+static __declspec(thread) uint64_t balanced_q4_count, active_q4_count, down_rows_count, gate_up_count;
+#else
+static _Thread_local uint64_t balanced_q4_count, active_q4_count, down_rows_count, gate_up_count;
+#endif
+
+uint64_t ggml_cpu_gate_up_count(void) {
+    return gate_up_count;
+}
+
+uint64_t ggml_cpu_down_rows_count(void) {
+    return down_rows_count;
+}
+
+uint64_t ggml_cpu_active_q4_count(void) {
+    return active_q4_count;
+}
+
+uint64_t ggml_cpu_balanced_q4_count(void) {
+    return balanced_q4_count;
+}
+
+    // Top-8 down has only two Q8_K blocks per activation. Distribute whole
+    // slots instead. The existing mapping barrier publishes all eight slots.
+    const bool down_rows = params->threadpool->said_q4_down_rows && nth >= 2 && nth <= 8 &&
+        type == GGML_TYPE_Q4_K && vec_dot_type == GGML_TYPE_Q8_K && src1->type == GGML_TYPE_F32 &&
+        ne00 == 512 && ne01 == 2048 && ne10 == 512 && ne11 == 8 && ne12 == 1 && ne13 == 1 &&
+        n_ids == 8 && ids->ne[1] == 1 && n_as >= 8 && n_as <= 256;
+    if (down_rows) {
+        const size_t stride = ggml_row_size(vec_dot_type, ne10);
+        for (int slot = ith; slot < 8; slot += nth) {
+            from_float((const float *)((const char *)src1->data + slot*nb11),
+                       (char *)params->wdata + slot*stride, ne10);
+        }
+    } else if (src1->type != vec_dot_type) {
+    const bool sparse = params->threadpool->said_q4_active_list &&
+        type == GGML_TYPE_Q4_K && ids->ne[1] == 1 && n_ids == 8 && n_as >= 8 && n_as <= 256 &&
+        ((ne00 == 2048 && ne01 == 512) || (ne00 == 512 && ne01 == 2048)) &&
+        CACHE_LINE_SIZE >= sizeof(atomic_int) + 9;
+    // Keep the list away from the shared balance queue in line zero. Only
+    // worker zero writes it, and all workers consume it after the usual barrier.
+    unsigned char * active = sparse ? (unsigned char *)&atomic_current_chunk[1][sizeof(atomic_int)] : NULL;
+        if (sparse) active[0] = 0;
+        else memset(matrix_row_counts, 0, n_as*sizeof(int64_t));
+                if (sparse) {
+                    GGML_ASSERT(i02 >= 0 && i02 < n_as);
+                    int at = 1;
+                    while (at <= active[0] && active[at] < i02) ++at;
+                    if (at > active[0] || active[at] != i02) {
+                        for (int j = active[0]; j >= at; --j) active[j + 1] = active[j];
+                        active[at] = (unsigned char)i02;
+                        ++active[0];
+                        matrix_row_counts[i02] = 0;
+                    }
+                } else {
+                    assert(i02 >= 0 && i02 < n_as);
+                }
+    // Publish one scheduling decision in the first counter's unused padding.
+    // Only the coordinator reads the environment, before the existing barrier.
+    GGML_ASSERT(n_as > 0 && CACHE_LINE_SIZE > sizeof(atomic_int));
+    char * balance_flag = &atomic_current_chunk[0][sizeof(atomic_int)];
+    if (ith == 0) {
+        *balance_flag = 0;
+        if (type == GGML_TYPE_Q4_K && ne00 == 2048 && ne01 == 512 &&
+                ids->ne[1] == 1 && n_ids > 0 && n_ids <= 32 && nth >= 2 && nth <= 8) {
+            const char * mode = getenv("DRAMA3_SAID_CPU_EXPERT_BALANCE");
+            if (mode && strcmp(mode, "1") == 0 && !ggml_is_numa()) {
+                *balance_flag = 1;
+                static atomic_int logged = 0;
+                if (!atomic_load(&logged) && atomic_fetch_add(&logged, 1) == 0) {
+                    fprintf(stderr, "Drama3 Q4_K CPU expert balance active: %d threads, %d ids\n", nth, n_ids);
+                }
+            }
+        }
+    }
+
+    if (sparse) {
+        if (ith == 0) {
+            if (*balance_flag) {
+                *(atomic_int *)atomic_current_chunk = 0;
+            } else {
+                for (int i = 1; i <= active[0]; ++i) {
+                    *(atomic_int *)(atomic_current_chunk + active[i]) = nth;
+                }
+            }
+        }
+    } else {
+        for (int cur_a = ith; cur_a < n_as; cur_a += nth) {
+            atomic_int * current_chunk_ctr = (atomic_int *)(atomic_current_chunk + cur_a);
+            *current_chunk_ctr = (cur_a == 0 && *balance_flag) ? 0 : nth;
+        }
+#ifdef AUDIOCPP_DRAMA3_NVTX
+    const char * trace_option = getenv("DRAMA3_SAID_TRACE_SPLITS");
+    const bool trace_expert_work = src0->type == GGML_TYPE_Q4_K &&
+        trace_option != NULL && strcmp(trace_option, "1") == 0;
+    if (trace_expert_work) {
+        nvtxRangePushA("Drama3/worker/q4_k_expert_chunks");
+    }
+#endif
+
+    const bool balance = *balance_flag != 0;
+    atomic_int * queue = (atomic_int *) atomic_current_chunk;
+    int next = balance ? atomic_fetch_add_explicit(queue, 1, memory_order_relaxed) : 0;
+    int base = 0;
+    const int groups = sparse ? active[0] : n_as;
+    for (int group = 0; group < groups; ++group) {
+        const int cur_a = sparse ? active[group+1] : group;
+
+        if (balance) {
+            // Eight disjoint 64-output slices per nonempty expert. Repeated
+            // IDs share one slice and keep all their original row mappings.
+            while (next < base + 8) {
+                const int start = (next - base) * 64;
+                ggml_compute_forward_mul_mat_id_one_chunk(
+                    dst, src0, src1, ids, cur_a, start, start + 64, 0, cne1,
+                    src0_cur, matrix_rows, row_size, src1_cont, wdata);
+                next = atomic_fetch_add_explicit(queue, 1, memory_order_relaxed);
+            }
+            base += 8;
+            if (next >= n_ids * 8) {
+                break;
+            }
+            continue;
+        }
+    // Thread zero belongs to the graph caller. Only count the one-row Top-8 path.
+    if (ith == 0 && sparse) ++active_q4_count;
+    if (ith == 0 && down_rows) ++down_rows_count;
+    if (ith == 0 && balance && n_ids == 8) ++balanced_q4_count;
+#ifdef AUDIOCPP_DRAMA3_NVTX
+    if (trace_expert_work) {
+        nvtxRangePop();
+    }
+#endif
+// The last node may occupy memory recycled from an intermediate. Only
+// external operands must remain readable while the tile outputs are written.
+static bool said_gate_up_storage(const struct ggml_tensor * t) {
+    if (!t->data || t->extra) return false;
+    if (!t->buffer) return true; // plain ggml context
+    if (!ggml_backend_buffer_is_host(t->buffer)) return false;
+    if (t->type != GGML_TYPE_Q4_K) return true;
+    const char * name = ggml_backend_buffer_name(t->buffer);
+    return strcmp(name, "CPU") == 0 || strcmp(name, "CPU_Mapped") == 0;
+}
+
+static bool said_gate_up_overlap(const struct ggml_tensor * a, const void * ptr, size_t size) {
+    const uintptr_t x = (uintptr_t)a->data, y = (uintptr_t)ptr;
+    return x <= y ? y - x < ggml_nbytes(a) : x - y < size;
+}
+
+static bool said_gate_up_fuse(const struct ggml_cgraph * graph, int index,
+                              const struct ggml_compute_params * params) {
+    const enum ggml_op ops[] = {GGML_OP_MUL_MAT_ID, GGML_OP_UNARY, GGML_OP_MUL_MAT_ID, GGML_OP_MUL};
+    const int outputs[] = { index + 3 };
+    if (!ggml_can_fuse_subgraph(graph, index, 4, ops, outputs, 1)) return false;
+    const struct ggml_tensor * gate = graph->nodes[index];
+    const struct ggml_tensor * silu = graph->nodes[index+1];
+    const struct ggml_tensor * up = graph->nodes[index+2];
+    struct ggml_tensor * out = graph->nodes[index+3];
+    const struct ggml_tensor * x = gate->src[1], * ids = gate->src[2];
+    const struct ggml_tensor * wg = gate->src[0], * wu = up->src[0];
+    if (ggml_get_unary_op(silu) != GGML_UNARY_OP_SILU || silu->src[0] != gate ||
+        up->src[1] != x || up->src[2] != ids || out->src[0] != silu || out->src[1] != up ||
+        wg->type != GGML_TYPE_Q4_K || wu->type != GGML_TYPE_Q4_K ||
+        wg->ne[0] != 2048 || wg->ne[1] != 512 || wg->ne[2] < 8 || wg->ne[2] > 256 ||
+        wg->ne[3] != 1 || !ggml_are_same_shape(wg, wu) ||
+        x->type != GGML_TYPE_F32 || x->ne[0] != 2048 || ggml_nelements(x) != 2048 ||
+        ids->type != GGML_TYPE_I32 || ids->ne[0] != 8 || ggml_nelements(ids) != 8 ||
+        !ggml_is_contiguous(wg) || !ggml_is_contiguous(wu) || !ggml_is_contiguous(x) ||
+        !ggml_is_contiguous(ids) || !ggml_is_contiguous(out) || out->view_src ||
+        out->type != GGML_TYPE_F32 || out->ne[0] != 512 || ggml_nelements(out) != 4096 ||
+        !said_gate_up_storage(out) || !params->wdata || said_gate_up_overlap(out, params->wdata, params->wsize) ||
+        params->wsize < ggml_row_size(GGML_TYPE_Q8_K, 2048)) return false;
+    const struct ggml_tensor * inputs[] = { wg, wu, x, ids };
+    for (int i = 0; i < 4; ++i) {
+        if (!said_gate_up_storage(inputs[i]) || said_gate_up_overlap(inputs[i], out->data, ggml_nbytes(out)) ||
+            said_gate_up_overlap(inputs[i], params->wdata, params->wsize)) return false;
+    }
+
+    // The original two MMIDs partition the same eight blocks this way.
+    // Preserve block ownership and all eight routing slots, including repeats.
+    const int first = params->ith * 8 / params->nth;
+    const int last = (params->ith+1) * 8 / params->nth;
+    char * packed = (char *)params->wdata;
+    type_traits_cpu[GGML_TYPE_Q8_K].from_float((const float *)x->data + first*256,
+        packed + first*ggml_type_size(GGML_TYPE_Q8_K), (last-first)*256);
+    ggml_barrier(params->threadpool);
+    const ggml_vec_dot_t dot = type_traits_cpu[GGML_TYPE_Q4_K].vec_dot;
+    for (int tile = params->ith; tile < 64; tile += params->nth) {
+        const int slot = tile / 8;
+        const int base = (tile % 8) * 64;
+        const int32_t expert = ((const int32_t *)ids->data)[slot];
+        GGML_ASSERT(expert >= 0 && expert < wg->ne[2]);
+        const char * g = (const char *)wg->data + expert*wg->nb[2];
+        const char * u = (const char *)wu->data + expert*wu->nb[2];
+        float gates[64], ups[64];
+        for (int i = 0; i < 64; ++i) {
+            dot(2048, gates+i, 0, g+(base+i)*wg->nb[1], 0, packed, 0, 1);
+            dot(2048, ups+i,   0, u+(base+i)*wu->nb[1], 0, packed, 0, 1);
+        }
+        ggml_vec_swiglu_f32(64, (float *)out->data + tile*64, gates, ups);
+    }
+    if (params->ith == 0) ++gate_up_count;
+    return true;
+}
+
+
+    if (node->op == GGML_OP_MUL_MAT_ID && params->threadpool->said_q4_gate_up &&
+        !cplan->abort_callback && params->nth >= 1 && params->nth <= 8 && said_gate_up_fuse(cgraph, node_n, params)) {
+        return 3;
+    }
+
+    // One immutable scheduling decision per graph, before either worker launch.
+    const char * active_mode = getenv("DRAMA3_SAID_CPU_EXPERT_ACTIVE_LIST");
+    threadpool->said_q4_active_list = active_mode && strcmp(active_mode, "1") == 0;
+    const char * down_mode = getenv("DRAMA3_SAID_CPU_DOWN_ROWS");
+    threadpool->said_q4_down_rows = down_mode && strcmp(down_mode, "1") == 0;
+    const char * gate_up = getenv("DRAMA3_SAID_CPU_GATE_UP");
+    threadpool->said_q4_gate_up = gate_up && strcmp(gate_up, "1") == 0;

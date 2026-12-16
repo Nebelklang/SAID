@@ -1,0 +1,149 @@
+
+size_t checked_tensor_byte_size(const core::TensorShape & shape, ggml_type type) {
+    if (shape.rank == 0 || shape.rank > core::kMaxTensorRank ||
+        static_cast<int>(type) < 0 || type >= GGML_TYPE_COUNT) {
+        throw std::runtime_error("invalid weight tensor rank or type");
+    }
+    const int64_t block = ggml_blck_size(type);
+    const size_t unit = ggml_type_size(type);
+    if (block <= 0 || unit == 0) {
+        throw std::runtime_error("unsupported weight tensor type");
+    }
+    uint64_t elements = 1;
+    size_t rows = 1;
+    for (size_t i = 0; i < shape.rank; ++i) {
+        const int64_t dim = shape.dims[i];
+        if (dim <= 0 || static_cast<uint64_t>(dim) >
+                static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) / elements) {
+            throw std::runtime_error("weight tensor element count overflow or nonpositive dimension");
+        }
+        elements *= static_cast<uint64_t>(dim);
+        if (i + 1 < shape.rank) {
+            if (static_cast<uint64_t>(dim) > std::numeric_limits<size_t>::max() / rows) {
+                throw std::runtime_error("weight tensor row count overflow");
+            }
+            rows *= static_cast<size_t>(dim);
+        }
+    }
+    const uint64_t last = static_cast<uint64_t>(shape.dims[shape.rank - 1]);
+    if (last % static_cast<uint64_t>(block) != 0) {
+        throw std::runtime_error("weight tensor row is not divisible by storage block size");
+    }
+    // GGML uses both signed sizes and aligned pointer offsets internally.
+    const size_t limit = static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max());
+    const uint64_t blocks = last / static_cast<uint64_t>(block);
+    if (blocks > limit / unit || rows > limit / (static_cast<size_t>(blocks) * unit)) {
+        throw std::runtime_error("weight tensor byte size overflow");
+    }
+    return rows * static_cast<size_t>(blocks) * unit;
+}
+
+    const size_t expected = checked_tensor_byte_size(shape, type);
+                        shape_cursor > gguf_get_arr_n(gguf, shapes_key) ||
+                        static_cast<size_t>(tensor_rank) > gguf_get_arr_n(gguf, shapes_key) - shape_cursor) {
+                const auto physical_shape = info.shape.empty()
+                    ? shape_from_dims({1}) : shape_from_dims(info.shape);
+                validate_raw_tensor_byte_size(info.logical_name, physical_shape, info.type, info.byte_size);
+        bytes_ = std::make_shared<engine::io::BinaryBlob>(engine::io::read_binary_blob(source_path_));
+        leased_storage_ = bytes_;
+        // Reject truncated payloads at open, including when every consumer maps.
+        for (const auto & info : infos_) { (void) require_data_range(info); }
+        bytes_.reset();
+        bytes_->discard_range(data_begin_ + info.data_offset, byte_size);
+            bytes_->discard_range(data_begin_ + info.data_offset, byte_size);
+        bytes_->discard_range(data_begin_ + info.data_offset, byte_size);
+    }
+
+    std::optional<MappedTensorRange> mapped_tensor_range(
+        std::string_view name,
+        TensorStorageType storage_type,
+        const std::vector<int64_t> & expected_shape) const override {
+        const auto & info = require_info(name);
+        validate_expected_shape(name, info.shape, expected_shape);
+        const ggml_type type = ggml_type_for_tensor_storage(resolve_tensor_storage_type(*this, name, storage_type));
+        if (info.type != type) return std::nullopt;
+        validate_raw_tensor_byte_size(name, shape_from_dims(expected_shape), type, info.byte_size);
+        auto lock = lock_storage();
+        (void) require_data_range(info); // overflow-safe before pointer arithmetic
+        if (!bytes_->is_mapped()) return std::nullopt; // ordinary read fallback
+        return MappedTensorRange{source_path_, data_begin_ + info.data_offset, info.byte_size, bytes_};
+        if (!bytes_) {
+            // release_storage may drop the source's reference, but existing
+            // views pin this generation. Do not reopen a replaced pathname.
+            bytes_ = leased_storage_.lock();
+            if (!bytes_) {
+                bytes_ = std::make_shared<engine::io::BinaryBlob>(engine::io::read_binary_blob(source_path_));
+                leased_storage_ = bytes_;
+            }
+        }
+        const size_t total = bytes_->size();
+        if (data_begin_ > total || info.data_offset > total - data_begin_ ||
+            info.byte_size > total - data_begin_ - info.data_offset) {
+        const size_t offset = data_begin_ + info.data_offset;
+        return {bytes_->data() + offset, info.byte_size};
+    mutable std::shared_ptr<const engine::io::BinaryBlob> bytes_;
+    mutable std::weak_ptr<const engine::io::BinaryBlob> leased_storage_;
+    std::optional<MappedTensorRange> mapped_tensor_range(
+        std::string_view name,
+        TensorStorageType storage_type,
+        const std::vector<int64_t> & expected_shape) const override {
+        return source_for(name)->mapped_tensor_range(name, storage_type, expected_shape);
+    }
+
+    std::optional<MappedTensorRange> mapped_tensor_range(
+        std::string_view name,
+        TensorStorageType storage_type,
+        const std::vector<int64_t> & expected_shape) const override {
+        const auto & route = require_route(name);
+        return components_[route.component].source->mapped_tensor_range(route.name, storage_type, expected_shape);
+    }
+    std::optional<MappedTensorRange> mapped_tensor_range(
+        std::string_view name,
+        TensorStorageType storage_type,
+        const std::vector<int64_t> & expected_shape) const override {
+        return source_->mapped_tensor_range(require_name(name), storage_type, expected_shape);
+    }
+}
+
+std::optional<std::vector<float>> TensorSource::try_read_mapped_f32_rows(
+    std::string_view name, const std::vector<int64_t> & expected_shape,
+    std::initializer_list<TensorRowRange> ranges) const {
+    if (expected_shape.size() != 2 || expected_shape[0] <= 0 || expected_shape[1] <= 0 || ranges.size() == 0) {
+        throw std::runtime_error("invalid mapped matrix row selection: " + std::string(name));
+    }
+    const auto source_rows = expected_shape[0];
+    const auto columns = expected_shape[1];
+    int64_t selected_rows = 0;
+    for (const auto range : ranges) {
+        if (range.first < 0 || range.count <= 0 || range.count > source_rows ||
+            range.first > source_rows - range.count ||
+            range.count > std::numeric_limits<int64_t>::max() - selected_rows) {
+            throw std::runtime_error("mapped matrix row selection out of bounds: " + std::string(name));
+        }
+        selected_rows += range.count;
+    }
+
+    const auto dtype = lower_ascii(require_metadata(name).dtype);
+    if (dtype != "f32" && dtype != "f16" && dtype != "bf16" && dtype != "q8_0") return std::nullopt;
+    const auto type = ggml_type_for_tensor_storage(tensor_storage_type_for_dtype(dtype));
+    const auto source_bytes = checked_tensor_byte_size(shape_from_dims(expected_shape), type);
+    const auto selected_shape = shape_from_dims({selected_rows, columns});
+    const auto selected_bytes = checked_tensor_byte_size(selected_shape, type);
+    (void) checked_tensor_byte_size(selected_shape, GGML_TYPE_F32);
+    const auto view = mapped_tensor_range(name, TensorStorageType::Native, expected_shape);
+    if (!view || !view->storage || !view->storage->is_mapped()) return std::nullopt;
+    if (view->bytes != source_bytes || view->offset > view->storage->size() ||
+        view->bytes > view->storage->size() - view->offset) {
+        throw std::runtime_error("invalid mapped matrix range: " + std::string(name));
+    }
+
+    const auto row_bytes = source_bytes / static_cast<size_t>(source_rows);
+    const auto * matrix = view->storage->data() + view->offset;
+    TensorData packed{selected_shape, type, std::vector<std::byte>(selected_bytes)};
+    size_t written = 0;
+    for (const auto range : ranges) {
+        const auto bytes = static_cast<size_t>(range.count) * row_bytes;
+        std::memcpy(packed.bytes.data() + written, matrix + static_cast<size_t>(range.first) * row_bytes, bytes);
+        written += bytes;
+    }
+    return decode_tensor_data_f32(name, packed);

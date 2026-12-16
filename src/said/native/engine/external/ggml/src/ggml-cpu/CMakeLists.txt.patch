@@ -1,0 +1,4 @@
+    if (AUDIOCPP_DRAMA3_NVTX_INCLUDE_DIR)
+        target_include_directories(${GGML_CPU_NAME} PRIVATE "${AUDIOCPP_DRAMA3_NVTX_INCLUDE_DIR}")
+        target_compile_definitions(${GGML_CPU_NAME} PRIVATE AUDIOCPP_DRAMA3_NVTX)
+    endif()

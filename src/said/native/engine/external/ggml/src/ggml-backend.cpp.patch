@@ -1,0 +1,46 @@
+struct ggml_backend_sched_split_notification {
+    ggml_backend_sched_split_callback callback;
+    ggml_backend_t backend;
+    void * user_data;
+
+    ggml_backend_sched_split_notification(
+        ggml_backend_sched_split_callback callback, ggml_backend_t backend, void * user_data)
+        : callback(callback), backend(backend), user_data(user_data) {
+        if (callback) callback(backend, true, user_data);
+    }
+
+    ~ggml_backend_sched_split_notification() {
+        if (callback) callback(backend, false, user_data);
+    }
+};
+
+static enum ggml_status ggml_backend_sched_compute_splits(
+    ggml_backend_sched_t sched, ggml_backend_sched_split_callback callback, void * user_data) {
+        const ggml_backend_sched_split_notification notification(callback, split_backend, user_data);
+static enum ggml_status ggml_backend_sched_graph_compute_async_impl(
+    ggml_backend_sched_t sched, struct ggml_cgraph * graph,
+    ggml_backend_sched_split_callback callback, void * user_data) {
+    return ggml_backend_sched_compute_splits(sched, callback, user_data);
+}
+
+enum ggml_status ggml_backend_sched_graph_compute(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
+    const auto status = ggml_backend_sched_graph_compute_async(sched, graph);
+    ggml_backend_sched_synchronize(sched);
+    return status;
+}
+
+enum ggml_status ggml_backend_sched_graph_compute_with_split_callback(
+    ggml_backend_sched_t sched, struct ggml_cgraph * graph,
+    ggml_backend_sched_split_callback callback, void * user_data) {
+    enum ggml_status status;
+    try {
+        status = ggml_backend_sched_graph_compute_async_impl(sched, graph, callback, user_data);
+    } catch (...) {
+        status = GGML_STATUS_FAILED;
+    }
+    ggml_backend_sched_synchronize(sched);
+    return status;
+}
+
+enum ggml_status ggml_backend_sched_graph_compute_async(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
+    return ggml_backend_sched_graph_compute_async_impl(sched, graph, nullptr, nullptr);

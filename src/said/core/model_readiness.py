@@ -289,7 +289,16 @@ class AlphaModelReadiness(PinnedDownload):
     """Host-owned provider. Call prepare_standard outside the HTTP request thread."""
 
     def __init__(self, models_root, runtime, spec, *, installed_model=None, allow_download=False):
-        super().__init__(_DRAMA_Q4)
+        artifact = _DRAMA_Q4
+        if installed_model is not None:
+            try:
+                size = _identity(Path(installed_model))[2]
+                matches = [item for item in DRAMA_VARIANTS.values() if item.size == size]
+                if len(matches) == 1:
+                    artifact = matches[0]
+            except (OSError, ValueError):
+                pass
+        super().__init__(artifact)
         if (runtime is None) != (spec is None):
             raise ValueError("the Drama 3 runtime and model spec must be configured together")
         self._runtime = (Path(runtime), _RUNTIME_SHA256) if runtime is not None else None
@@ -310,6 +319,13 @@ class AlphaModelReadiness(PinnedDownload):
                           self._runtime[0] if self._runtime else None, self._spec[0] if self._spec else None,
                           installed_model=None if install else existing or self._installed_model,
                           allow_download=install)
+
+    @property
+    def artifact(self):
+        return self._artifact
+
+    def checked_model(self):
+        return self._preview if self.model_file_available() else None
 
     def model_file_available(self):
         try:
@@ -390,16 +406,12 @@ class AlphaModelReadiness(PinnedDownload):
             if self._runtime is not None:
                 self._verify_supported_runtime()
                 self._verify(*self._spec, "spec_pin_mismatch")
-            if self._installed_model is not None and os.path.lexists(self._installed_model):
-                try:
-                    self._verify(self._installed_model, artifact.sha256, "model_pin_mismatch", artifact.size)
-                except _Blocked:
-                    if not os.path.lexists(final):
-                        raise
-                else:
-                    self._preview = self._installed_model
-                    self._reason = "verified"
-                    return self.status()
+            if self._installed_model is not None:
+                # A missing or changed explicit selection must not switch to the cached default.
+                self._verify(self._installed_model, artifact.sha256, "model_pin_mismatch", artifact.size)
+                self._preview = self._installed_model
+                self._reason = "verified"
+                return self.status()
             if os.path.lexists(final):
                 self._verify(final, artifact.sha256, "model_pin_mismatch", artifact.size)
                 self._preview = final

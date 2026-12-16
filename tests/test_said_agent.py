@@ -15,7 +15,14 @@ from said.cli import build_parser, main
 def test_real_parser_and_all_skills():
     result = contract.check()
     assert result["ok"], result
-    assert result["operations"] == 79
+    assert result["operations"] == 81
+    for action in ("preview", "benchmark"):
+        row = contract.operation("drama " + action)
+        assert row["command"] == "said drama " + action
+        required = {o["names"][0] for o in row["options"] if o.get("required")}
+        assert "--model" in required
+        assert ("--text" in required) == (action == "preview")
+    assert language.languages()["generation"]["scope"] == "sentence_preview"
     assert contract.operation("game wwise")["command"] == "said game wwise"
     assert contract.operation("game dash2")["command"] == "said game dash2"
     assert contract.operation("game iostore")["command"] == "said game iostore"

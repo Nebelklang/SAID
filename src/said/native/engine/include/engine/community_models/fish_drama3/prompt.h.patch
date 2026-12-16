@@ -1,0 +1,25 @@
+    const std::vector<Drama3Take> & references, const std::vector<Drama3Take> & history,
+    size_t * system_rows = nullptr);  // [drama3-fast prefix] rows of the system turn (instruction + references)
+
+// [drama3-fim] speech infilling in the layout of the Drama 3 report (Figure 14): the next prompts are built as
+//   system: fill in the missing part of the speech; the suffix follows <|fim_suffix|> and the prefix follows <|fim_prefix|>
+//   user:   <text><separator><|fim_suffix|>{suffix frames}<|fim_prefix|>{prefix frames}
+//   assistant: <|voice|>
+// until clear_drama3_fim().  References and history are not part of that layout and are left out.
+void set_drama3_fim(const codecs::FishDacCodes & prefix, const codecs::FishDacCodes & suffix, const std::string & separator);
+void clear_drama3_fim();
+
+// [drama3-steer] contrastive logit steering: every branch is another conditioning of the same line (its own references and/or
+// text); logits = base + sum_k gain_k(step) * (branch_k - reference_k), reference_k = the base or the branch `against`
+struct Drama3SteerBranch {
+    std::string text;                    // empty: the request's text
+    std::vector<Drama3Take> references;
+    std::vector<float> gain;             // one value for every step, or one value per step (0 past the end)
+    int against = -1;                    // -1: the base, else the index of another branch
+    std::vector<float> tower_gain;       // [drama3-steer-tower] the same for the hidden row the tower reads (empty: 0)
+    std::vector<float> tower_logit_gain; // [drama3-tower-logits] contrastive weight on the tower's logits of every residual book
+    bool tower_base_hidden = false;      // [drama3-shared] this branch's tower reads the base's hidden row
+    std::vector<float> tower_switch;     // [drama3-tower-bank] > 0.5 at a step: this branch's own tower draws the residual books
+};
+void set_drama3_steer(std::vector<Drama3SteerBranch> branches);
+const std::vector<Drama3SteerBranch> & drama3_steer();

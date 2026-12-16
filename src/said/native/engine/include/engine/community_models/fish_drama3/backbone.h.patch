@@ -1,0 +1,21 @@
+    int64_t cuda_cpu_order_expert_layer = -1;
+    // [said-placement] which layers keep their experts on the CPU; empty = the first cpu_expert_layers layers
+    std::vector<char> cpu_expert_layer_mask;
+    bool mapped_lm_head_rows = false;
+        // [drama3-fast] Host copy of the decode state after a prompt, and bringing it back (prompt_state_cache).
+        virtual void save_prompt_state() = 0;
+        virtual void restore_prompt_state() = 0;
+        // [drama3-fast prefix] the state as host bytes (and its valid steps), bringing it back, and prefilling more rows
+        // after an already prefilled prompt
+        virtual std::vector<uint8_t> export_state(int64_t & steps) = 0;
+        virtual void import_state(const std::vector<uint8_t> & state, int64_t steps) = 0;
+        virtual Drama3BackboneDecoderForwardResult prefill_continue(const std::vector<float> & embeddings, int64_t steps) = 0;
+        // [drama3-fast batch] several rows sharing the prompt state: fork_rows copies the current state into `rows` row
+        // states (row 0 is the session's own), run_rows_step runs one frame of every row (embeddings [rows][H]) as one
+        // graph and returns their hidden states
+        virtual void fork_rows(int64_t rows, bool trace_expert_routes = false) = 0;
+        // Diagnostic output is flattened as [layer][row][top-k], in router order.
+        virtual std::vector<std::vector<float>> run_rows_step(
+            const std::vector<std::vector<float>> & embeddings, std::vector<int32_t> * expert_routes = nullptr) = 0;
+        // [drama3-fast batch2] row `dst`'s state becomes a copy of row `src`'s
+        virtual void copy_row(int64_t src, int64_t dst) = 0;

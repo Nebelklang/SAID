@@ -1,0 +1,6 @@
+enum class FishDacCodecWeightRole { Both, Encode, Decode };
+
+    FishDacCodecWeightRole weight_role = FishDacCodecWeightRole::Both;
+    // [said-codec-stream] the same on one of several independent stream states (slot 0 is decode_stream's)
+    runtime::AudioBuffer decode_stream_slot(const FishDacCodes & codes, size_t slot);
+    void reset_decode_stream_slot(size_t slot);

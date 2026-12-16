@@ -1,0 +1,2 @@
+set(SPM_DISABLE_EMBEDDED_DATA ON) # SAID inference-only build
+  # SAID omits the training-only normalization data.

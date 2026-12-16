@@ -1,0 +1,368 @@
+#include "cache_snapshot.h"
+    ggml_tensor * position_one = nullptr;  // [drama3-fast batch3] the batched step's cache slot
+    int64_t rows = 1;
+        rows_graph_.reset();  // [drama3-fast batch3]
+        rows_graph_forced_.reset();  // [drama3-dub v12]
+        if (slot_buffer_) ggml_backend_buffer_free(slot_buffer_);  // [drama3-fast batch]
+
+    // [drama3-fast] The layer caches whole (prompt_state_cache).
+    void save_prompt_state() {
+        drama3_cache::save(cache_context_.get(), saved_state_);
+    }
+
+    void restore_prompt_state() {
+        if (saved_state_.empty()) throw std::runtime_error("Drama 3 tower has no saved prompt state");
+        import_state(saved_state_);
+    }
+    // [drama3-dub v8] dub_ref_bias: the generating steps add `bias` to the attention mask at the prompt's reference
+    // audio rows (cache key r holds the codes of prompt row r + 1). 0 leaves the mask as it is.
+    void set_reference_bias(float bias, const std::vector<Drama3Frame> & prompt) { set_reference_bias_parts(bias, bias, prompt); }
+    // [drama3-dub v13a] separate biases: `first` for the first run of reference audio rows of the prompt (the role
+    // reference), `rest` for every later run (the line reference). Key value 1 = first run, 2 = a later run.
+    void set_reference_bias_parts(float first, float rest, const std::vector<Drama3Frame> & prompt) {
+        reference_bias_ = first;
+        reference_bias_rest_ = rest;
+        reference_keys_.assign(prompt.size(), 0);
+        if (first == 0.0F && rest == 0.0F) return;
+        int run = 0;
+        bool inside = false;
+        for (size_t row = 0; row + 1 < prompt.size(); ++row) {
+            const bool audio = semantic(prompt[row + 1], config_);
+            if (audio && !inside) ++run;
+            inside = audio;
+            reference_keys_[row] = audio ? static_cast<uint8_t>(run == 1 ? 1 : 2) : static_cast<uint8_t>(0);
+        }
+    }
+    void apply_reference_bias(std::vector<ggml_fp16_t> & mask, int64_t position) const {
+        if (reference_bias_ == 0.0F && reference_bias_rest_ == 0.0F) return;
+        const auto first = ggml_fp32_to_fp16(reference_bias_);
+        const auto rest = ggml_fp32_to_fp16(reference_bias_rest_);
+        const auto end = std::min<int64_t>(static_cast<int64_t>(reference_keys_.size()), std::min<int64_t>(position + 1, capacity_));
+        for (int64_t key = 0; key < end; ++key) {
+            const auto part = reference_keys_[static_cast<size_t>(key)];
+            if (part == 1 && reference_bias_ != 0.0F) mask[static_cast<size_t>(key)] = first;
+            else if (part == 2 && reference_bias_rest_ != 0.0F) mask[static_cast<size_t>(key)] = rest;
+        }
+    }
+    int64_t reference_key_count() const {
+        return static_cast<int64_t>(reference_keys_.size()) -
+            static_cast<int64_t>(std::count(reference_keys_.begin(), reference_keys_.end(), static_cast<uint8_t>(0)));
+    }
+    int64_t reference_key_count_part(int part) const {
+        return static_cast<int64_t>(std::count(reference_keys_.begin(), reference_keys_.end(), static_cast<uint8_t>(part)));
+    }
+
+        prefill_range(input, frames, 0, static_cast<int64_t>(frames.size()) - 1);
+    }
+
+    // [drama3-fast prefix] prompt rows [first, first + steps) into the layer caches; hidden_rows starts with the
+    // backbone's rows for them. Row r takes the codes of frames[r + 1], as prefill() does for all rows but the last.
+    void prefill_range(const std::vector<float> & hidden_rows, const std::vector<Drama3Frame> & frames, int64_t first,
+                       int64_t steps) {
+        if (steps <= 0) return;
+        if (first < 0 || first + steps >= static_cast<int64_t>(frames.size()) + 1 || first + steps > static_cast<int64_t>(frames.size()) - 1 ||
+            hidden_rows.size() < static_cast<size_t>(steps * config_.hidden_size)) {
+            throw std::runtime_error("Drama 3 tower prefill range is invalid");
+        }
+        if (first + steps > capacity_) throw std::runtime_error("Drama 3 tower prefill exceeds cache length");
+        std::vector<float> hidden(hidden_rows.begin(), hidden_rows.begin() + steps * config_.hidden_size);
+        std::vector<Drama3Frame> current(frames.begin() + first, frames.begin() + first + steps);
+        for (int64_t row = 0; row < steps; ++row) masks[row] = semantic(frames[first + row + 1], config_) ? 1.0F : 0.0F;
+        for (int64_t row = 0; row < steps; ++row) positions[row] = static_cast<int32_t>(first + row);
+            attention_mask[row * capacity_ + key] = key <= first + row ? ggml_fp32_to_fp16(0) : negative_infinity;
+                codes[row] = frames[first + row + 1][1 + book];
+    }
+
+    // [drama3-fast prefix] the layer caches whole, as host bytes
+    std::vector<uint8_t> export_state() {
+        std::vector<uint8_t> state;
+        drama3_cache::save(cache_context_.get(), state);
+        return state;
+    }
+
+    // [drama3-fast batch] per-row layer caches on the device, copied in and out around a row's step
+    void ensure_slots(int64_t rows) {
+        if (static_cast<int64_t>(slots_.size()) >= rows) return;
+        rows_graph_.reset();  // [drama3-fast batch3] bound to the old slots
+        rows_graph_forced_.reset();  // [drama3-dub v12]
+        slots_.clear();
+        if (slot_buffer_) ggml_backend_buffer_free(slot_buffer_);
+        slot_buffer_ = nullptr;
+        ggml_init_params params{4 * 1024 * 1024, nullptr, true};
+        slot_context_.reset(ggml_init(params));
+        for (int64_t row = 0; row < rows; ++row) {
+            std::vector<ggml_tensor *> slot;
+            for (auto & layer : layers_) {
+                slot.push_back(ggml_dup_tensor(slot_context_.get(), layer.key_cache));
+                slot.push_back(ggml_dup_tensor(slot_context_.get(), layer.value_cache));
+            }
+            slots_.push_back(std::move(slot));
+        }
+        slot_buffer_ = ggml_backend_alloc_ctx_tensors(slot_context_.get(), execution_.backend());
+        if (!slot_buffer_) throw std::runtime_error("failed to allocate Drama 3 tower row slots");
+    }
+
+    void save_slot(int64_t row) {
+        size_t i = 0;
+        for (auto & layer : layers_) {
+            ggml_backend_tensor_copy(layer.key_cache, slots_.at(static_cast<size_t>(row))[i++]);
+            ggml_backend_tensor_copy(layer.value_cache, slots_.at(static_cast<size_t>(row))[i++]);
+        }
+    }
+
+    void load_slot(int64_t row) {
+        size_t i = 0;
+        for (auto & layer : layers_) {
+            ggml_backend_tensor_copy(slots_.at(static_cast<size_t>(row))[i++], layer.key_cache);
+            ggml_backend_tensor_copy(slots_.at(static_cast<size_t>(row))[i++], layer.value_cache);
+        }
+    }
+
+    // [drama3-fast batch3] one tower step for `rows` rows (row r on cache slot r): codes [rows][residual_layers]
+    std::vector<std::vector<int32_t>> run_step_rows(const std::vector<std::vector<float>> & hidden,
+                                                    const std::vector<int32_t> & first_codes,
+                                                    const std::vector<std::vector<float>> & extra, int64_t position,
+                                                    const std::vector<std::vector<float>> & uniforms,
+                                                    const Drama3TowerSampling & sampling,
+                                                    const std::vector<std::vector<int32_t>> * forced = nullptr) {
+        const auto & c = config_;
+        if (sampling.valid_codes < 0 || sampling.valid_codes > c.codebook_size ||
+            (sampling.greedy_from != -1 && (sampling.greedy_from < 1 || sampling.greedy_from > c.residual_layers)))
+            throw std::runtime_error("invalid Drama 3 residual sampling policy");
+        const auto rows = static_cast<int64_t>(hidden.size());
+        if (forced && static_cast<int64_t>(forced->size()) != rows) throw std::runtime_error("invalid Drama 3 batched tower forced codes");
+        if (rows < 1 || rows > static_cast<int64_t>(slots_.size()) || static_cast<int64_t>(first_codes.size()) != rows ||
+            static_cast<int64_t>(extra.size()) != rows || static_cast<int64_t>(uniforms.size()) != rows ||
+            position < 0 || position >= capacity_) {
+            throw std::runtime_error("invalid Drama 3 batched tower step input");
+        }
+        // [drama3-dub v12] steps with given codes have their own graph; the one without stays as it was
+        auto & cached = forced ? rows_graph_forced_ : rows_graph_;
+        if (!cached || cached->rows != rows || cached->sampling.temperature != sampling.temperature ||
+            cached->sampling.top_k != sampling.top_k || cached->sampling.top_p != sampling.top_p ||
+            cached->sampling.valid_codes != sampling.valid_codes || cached->sampling.greedy_from != sampling.greedy_from) {
+            cached.reset();
+            cached = build_step_graph_rows(sampling, rows, forced != nullptr);
+        }
+        auto * graph = cached.get();
+        std::vector<float> hidden_flat, extra_flat, uniform_flat;
+        for (int64_t r = 0; r < rows; ++r) {
+            if (static_cast<int64_t>(hidden[r].size()) != c.hidden_size || static_cast<int64_t>(extra[r].size()) != c.hidden_size ||
+                static_cast<int64_t>(uniforms[r].size()) != c.residual_layers || first_codes[r] < 0 || first_codes[r] >= c.codebook_size) {
+                throw std::runtime_error("invalid Drama 3 batched tower row");
+            }
+            hidden_flat.insert(hidden_flat.end(), hidden[r].begin(), hidden[r].end());
+            extra_flat.insert(extra_flat.end(), extra[r].begin(), extra[r].end());
+            uniform_flat.insert(uniform_flat.end(), uniforms[r].begin(), uniforms[r].end());
+        }
+        const std::vector<float> ones(static_cast<size_t>(rows), 1.0F);
+        const std::vector<int32_t> positions(static_cast<size_t>(rows), static_cast<int32_t>(position));
+        const auto position32 = static_cast<int32_t>(position);
+        ggml_backend_tensor_set(graph->hidden, hidden_flat.data(), 0, hidden_flat.size() * sizeof(float));
+        ggml_backend_tensor_set(graph->extra, extra_flat.data(), 0, extra_flat.size() * sizeof(float));
+        ggml_backend_tensor_set(graph->codes, first_codes.data(), 0, first_codes.size() * sizeof(int32_t));
+        ggml_backend_tensor_set(graph->label_mask, ones.data(), 0, ones.size() * sizeof(float));
+        ggml_backend_tensor_set(graph->positions, positions.data(), 0, positions.size() * sizeof(int32_t));
+        ggml_backend_tensor_set(graph->position_one, &position32, 0, sizeof(int32_t));
+        ggml_backend_tensor_set(graph->uniforms, uniform_flat.data(), 0, uniform_flat.size() * sizeof(float));
+        if (forced) {  // [drama3-dub v12] value and mask per row and codebook, laid out like the uniforms
+            std::vector<float> forced_values(static_cast<size_t>(rows * c.residual_layers), 0.0F);
+            std::vector<float> mask(static_cast<size_t>(rows * c.residual_layers), 0.0F);
+            for (int64_t r = 0; r < rows; ++r) {
+                const auto & given = (*forced)[static_cast<size_t>(r)];
+                if (static_cast<int64_t>(given.size()) > c.residual_layers) throw std::runtime_error("invalid Drama 3 batched tower forced codes");
+                for (size_t i = 0; i < given.size(); ++i) {
+                    if (given[i] == -1) continue;
+                    if (given[i] < 0 || given[i] >= c.codebook_size) throw std::runtime_error("Drama 3 code is outside the codebook");
+                    forced_values[static_cast<size_t>(r * c.residual_layers) + i] = static_cast<float>(given[i]);
+                    mask[static_cast<size_t>(r * c.residual_layers) + i] = 1.0F;
+                }
+            }
+            ggml_backend_tensor_set(graph->forced, forced_values.data(), 0, forced_values.size() * sizeof(float));
+            ggml_backend_tensor_set(graph->force_mask, mask.data(), 0, mask.size() * sizeof(float));
+        }
+        std::vector<float> first_only(static_cast<size_t>(graph->first_only->ne[0]), 0.0F);
+        first_only[0] = 1.0F;
+        ggml_backend_tensor_set(graph->first_only, first_only.data(), 0, first_only.size() * sizeof(float));
+        std::vector<ggml_fp16_t> attention_mask(static_cast<size_t>(capacity_));
+        const auto negative_infinity = ggml_fp32_to_fp16(-std::numeric_limits<float>::infinity());
+        for (int64_t key = 0; key < capacity_; ++key) attention_mask[key] = key <= position ? ggml_fp32_to_fp16(0) : negative_infinity;
+        apply_reference_bias(attention_mask, position);  // [drama3-dub v8]
+        ggml_backend_tensor_set(graph->attention_mask, attention_mask.data(), 0, attention_mask.size() * sizeof(ggml_fp16_t));
+        if (core::compute_backend_graph(execution_.backend(), graph->graph, nullptr, "drama3.tower.step_rows") != GGML_STATUS_SUCCESS) {
+            throw std::runtime_error("Drama 3 batched tower step computation failed");
+        }
+        const auto drawn = core::read_tensor_f32(graph->drawn);  // [books][rows]
+        std::vector<std::vector<int32_t>> codes(static_cast<size_t>(rows));
+        for (int64_t book = 0; book < c.residual_layers; ++book) {
+            for (int64_t r = 0; r < rows; ++r) codes[r].push_back(static_cast<int32_t>(drawn[static_cast<size_t>(book * rows + r)]));
+        }
+        return codes;
+    }
+
+    // a tower layer for `rows` independent rows at one position: products over all rows, attention per row on its slot
+    ggml_tensor * build_layer_rows(ggml_context * ctx, int64_t layer, int64_t rows, ggml_tensor * hidden, ggml_tensor * codes,
+                                   ggml_tensor * label_mask, ggml_tensor * extra, ggml_tensor * positions,
+                                   ggml_tensor * position_one, ggml_tensor * attention_mask) {
+        const auto & c = config_;
+        const auto & w = layers_[layer];
+        auto * embedding = ggml_get_rows(ctx, w.embedding, codes);
+        embedding = ggml_mul(ctx, embedding, label_mask);
+        if (extra) embedding = ggml_add(ctx, embedding, extra);
+        auto * mixed = ggml_mul_mat(ctx, w.eh, ggml_concat(ctx,
+            gemma_norm(ctx, embedding, w.enorm, c.norm_eps),
+            gemma_norm(ctx, hidden, w.hnorm, c.norm_eps), 0));
+        auto * qkv = ggml_mul_mat(ctx, w.qkv, gemma_norm(ctx, mixed, w.input_norm, c.norm_eps));
+        const int64_t query_width = c.heads * c.head_dim;
+        const int64_t kv_width = c.kv_heads * c.head_dim;
+        auto * query = ggml_reshape_3d(ctx, columns(ctx, qkv, 0, query_width), c.head_dim, c.heads, rows);
+        auto * gate = columns(ctx, qkv, query_width, query_width);
+        auto * key = ggml_reshape_3d(ctx, columns(ctx, qkv, 2 * query_width, kv_width), c.head_dim, c.kv_heads, rows);
+        auto * value = columns(ctx, qkv, 2 * query_width + kv_width, kv_width);
+        query = partial_rope(ctx, gemma_norm(ctx, query, w.q_norm, c.norm_eps), positions, c);
+        key = partial_rope(ctx, gemma_norm(ctx, key, w.k_norm, c.norm_eps), positions, c);
+        key = ggml_reshape_2d(ctx, ggml_cont(ctx, key), kv_width, rows);
+        query = ggml_cont(ctx, query);
+        ggml_tensor * attended = nullptr;
+        for (int64_t r = 0; r < rows; ++r) {
+            auto * key_r = ggml_view_2d(ctx, key, kv_width, 1, key->nb[1], static_cast<size_t>(r) * key->nb[1]);
+            auto * value_r = ggml_view_2d(ctx, value, kv_width, 1, value->nb[1], static_cast<size_t>(r) * value->nb[1]);
+            auto * updated_key = ggml_set_rows(ctx, slots_[r][2 * layer], key_r, position_one);
+            auto * updated_value = ggml_set_rows(ctx, slots_[r][2 * layer + 1], value_r, position_one);
+            auto * keys = ggml_permute(ctx, ggml_reshape_3d(ctx, updated_key, c.head_dim, c.kv_heads, capacity_), 0, 2, 1, 3);
+            auto * values = ggml_permute(ctx, ggml_reshape_3d(ctx, updated_value, c.head_dim, c.kv_heads, capacity_), 0, 2, 1, 3);
+            auto * query_r = ggml_view_3d(ctx, query, c.head_dim, c.heads, 1, query->nb[1], query->nb[2],
+                                          static_cast<size_t>(r) * query->nb[2]);
+            query_r = ggml_cont(ctx, ggml_permute(ctx, query_r, 0, 2, 1, 3));
+            auto * row = ggml_flash_attn_ext(ctx, query_r, keys, values, attention_mask,
+                                             1.0F / std::sqrt(static_cast<float>(c.head_dim)), 0, 0);
+            ggml_flash_attn_ext_set_prec(row, GGML_PREC_F32);
+            row = ggml_reshape_2d(ctx, row, query_width, 1);
+            attended = attended ? ggml_concat(ctx, attended, row, 1) : row;
+        }
+        attended = ggml_mul(ctx, attended, ggml_sigmoid(ctx, gate));
+        auto * x = ggml_add(ctx, mixed, ggml_mul_mat(ctx, w.output, attended));
+        auto * normed = gemma_norm(ctx, x, w.post_norm, c.norm_eps);
+        auto * ff = ggml_mul(ctx, ggml_silu(ctx, ggml_mul_mat(ctx, w.gate, normed)), ggml_mul_mat(ctx, w.up, normed));
+        return gemma_norm(ctx, ggml_add(ctx, x, ggml_mul_mat(ctx, w.down, ff)), w.final_norm, c.norm_eps);
+    }
+
+    std::unique_ptr<LayerGraph> build_step_graph_rows(const Drama3TowerSampling & sampling, int64_t rows, bool with_forced = false) {
+        const auto & c = config_;
+        auto result = std::make_unique<LayerGraph>();
+        result->backend = execution_.backend();
+        result->sampling = sampling;
+        result->rows = rows;
+        ggml_init_params params{64 * 1024 * 1024, nullptr, true};
+        result->context.reset(ggml_init(params));
+        auto * ctx = result->context.get();
+        result->graph = ggml_new_graph_custom(ctx, 65536, false);
+        const auto input = [&](ggml_type type, int64_t columns, int64_t count) {
+            auto * tensor = ggml_new_tensor_2d(ctx, type, columns, count);
+            ggml_set_input(tensor);
+            return tensor;
+        };
+        result->hidden = input(GGML_TYPE_F32, c.hidden_size, rows);
+        result->extra = input(GGML_TYPE_F32, c.hidden_size, rows);
+        result->codes = input(GGML_TYPE_I32, rows, 1);
+        result->label_mask = input(GGML_TYPE_F32, 1, rows);
+        result->positions = input(GGML_TYPE_I32, rows, 1);
+        result->position_one = input(GGML_TYPE_I32, 1, 1);
+        result->attention_mask = input(GGML_TYPE_F16, capacity_, 1);
+        result->uniforms = input(GGML_TYPE_F32, c.residual_layers, rows);
+        if (with_forced) {  // [drama3-dub v12]
+            result->forced = input(GGML_TYPE_F32, c.residual_layers, rows);
+            result->force_mask = input(GGML_TYPE_F32, c.residual_layers, rows);
+        }
+        result->first_only = input(GGML_TYPE_F32, std::max(1, sampling.top_k), 1);
+        auto * hidden = result->hidden;
+        auto * code = ggml_reshape_1d(ctx, result->codes, rows);
+        auto * positions = ggml_reshape_1d(ctx, result->positions, rows);
+        auto * one = ggml_reshape_1d(ctx, result->position_one, 1);
+        for (int64_t layer = 0; layer < c.shared_layers; ++layer) {
+            hidden = build_layer_rows(ctx, layer, rows, hidden, code, result->label_mask, layer == 0 ? result->extra : nullptr,
+                                      positions, one, result->attention_mask);
+        }
+        ggml_tensor * drawn = nullptr;
+        for (int64_t book = 0; book < c.residual_layers; ++book) {
+            const int64_t layer = c.shared_layers + book;
+            hidden = build_layer_rows(ctx, layer, rows, hidden, code, result->label_mask, nullptr, positions, one,
+                                      result->attention_mask);
+            auto * head = ggml_mul_mat(ctx, layers_[layer].head, hidden);  // [codebook, rows]
+            ggml_tensor * chosen = nullptr;
+            for (int64_t r = 0; r < rows; ++r) {
+                auto * logits = ggml_view_1d(ctx, head, head->ne[0], static_cast<size_t>(r) * head->nb[1]);
+                if (sampling.valid_codes > 0) logits = ggml_view_1d(ctx, logits, sampling.valid_codes, 0);
+                const bool greedy = sampling.greedy_from > 0 && book + 1 >= sampling.greedy_from;
+                auto * uniform = ggml_view_1d(ctx, result->uniforms, 1,
+                                              static_cast<size_t>(r * c.residual_layers + book) * ggml_element_size(result->uniforms));
+                auto * sampled = ggml_reshape_1d(ctx, build_drama3_sampler(ctx, logits, uniform, result->first_only,
+                                                                           greedy ? 0.0F : sampling.temperature, sampling.top_k, sampling.top_p), 1);
+                if (with_forced) {  // [drama3-dub v12] the same mix as the one-row graph: sampled * (1 - mask) + forced * mask
+                    const auto offset = static_cast<size_t>(r * c.residual_layers + book) * ggml_element_size(result->forced);
+                    auto * mask = ggml_view_1d(ctx, result->force_mask, 1, offset);
+                    sampled = ggml_add(ctx, ggml_mul(ctx, sampled, ggml_scale_bias(ctx, mask, -1.0F, 1.0F)),
+                                       ggml_mul(ctx, ggml_view_1d(ctx, result->forced, 1, offset), mask));
+                }
+                chosen = chosen ? ggml_concat(ctx, chosen, sampled, 0) : sampled;
+            }
+            auto * column = ggml_reshape_2d(ctx, chosen, rows, 1);
+            drawn = drawn ? ggml_concat(ctx, drawn, column, 1) : column;
+            code = ggml_cast(ctx, chosen, GGML_TYPE_I32);
+        }
+        result->drawn = drawn;
+        ggml_set_output(drawn);
+        ggml_build_forward_expand(result->graph, drawn);
+        result->allocator = ggml_gallocr_new(ggml_backend_get_default_buffer_type(execution_.backend()));
+        if (!result->allocator || !ggml_gallocr_alloc_graph(result->allocator, result->graph)) {
+            throw std::runtime_error("failed to allocate Drama 3 batched tower step graph");
+        }
+        return result;
+    }
+
+    void import_state(const std::vector<uint8_t> & state) {
+        drama3_cache::restore(cache_context_.get(), state);
+        if (sampling.valid_codes < 0 || sampling.valid_codes > c.codebook_size ||
+            (sampling.greedy_from != -1 && (sampling.greedy_from < 1 || sampling.greedy_from > c.residual_layers)))
+            throw std::runtime_error("invalid Drama 3 residual sampling policy");
+            step_graph_->sampling.top_k != sampling.top_k || step_graph_->sampling.top_p != sampling.top_p ||
+            step_graph_->sampling.valid_codes != sampling.valid_codes || step_graph_->sampling.greedy_from != sampling.greedy_from) {
+        std::vector<float> mask(static_cast<size_t>(c.residual_layers), 0.0F);
+                if ((*forced)[i] == -1) continue;  // [drama3-dub v11] this codebook is drawn
+                mask[i] = 1.0F;
+        apply_reference_bias(attention_mask, position);  // [drama3-dub v8]
+            auto * sample_head = sampling.valid_codes > 0 ? ggml_view_1d(ctx, head, sampling.valid_codes, 0) : head;
+            const bool greedy = sampling.greedy_from > 0 && book + 1 >= sampling.greedy_from;
+            auto * sampled = build_drama3_sampler(ctx, sample_head, element(result->uniforms, book), result->first_only,
+                greedy ? 0.0F : sampling.temperature, sampling.top_k, sampling.top_p);
+    float reference_bias_ = 0.0F;  // [drama3-dub v8]
+    float reference_bias_rest_ = 0.0F;  // [drama3-dub v13a]
+    std::vector<uint8_t> reference_keys_;
+    std::vector<uint8_t> saved_state_;  // [drama3-fast] prompt_state_cache
+    // [drama3-fast batch]
+    std::unique_ptr<ggml_context, ContextDeleter> slot_context_;
+    ggml_backend_buffer_t slot_buffer_ = nullptr;
+    std::vector<std::vector<ggml_tensor *>> slots_;
+    std::unique_ptr<LayerGraph> rows_graph_;  // [drama3-fast batch3]
+    std::unique_ptr<LayerGraph> rows_graph_forced_;  // [drama3-dub v12] the same step with given codes
+void Drama3Tower::save_prompt_state() { impl_->save_prompt_state(); }  // [drama3-fast]
+void Drama3Tower::restore_prompt_state() { impl_->restore_prompt_state(); }  // [drama3-fast]
+void Drama3Tower::prefill_range(const std::vector<float> & hidden_rows, const std::vector<Drama3Frame> & frames, int64_t first,
+                                int64_t steps) { impl_->prefill_range(hidden_rows, frames, first, steps); }  // [drama3-fast prefix]
+std::vector<uint8_t> Drama3Tower::export_state() { return impl_->export_state(); }  // [drama3-fast prefix]
+void Drama3Tower::import_state(const std::vector<uint8_t> & state) { impl_->import_state(state); }  // [drama3-fast prefix]
+void Drama3Tower::ensure_slots(int64_t rows) { impl_->ensure_slots(rows); }  // [drama3-fast batch]
+void Drama3Tower::set_reference_bias(float bias, const std::vector<Drama3Frame> & prompt) { impl_->set_reference_bias(bias, prompt); }  // [drama3-dub v8]
+int64_t Drama3Tower::reference_key_count() const { return impl_->reference_key_count(); }
+void Drama3Tower::set_reference_bias_parts(float first, float rest, const std::vector<Drama3Frame> & prompt) {  // [drama3-dub v13a]
+    impl_->set_reference_bias_parts(first, rest, prompt);
+}
+int64_t Drama3Tower::reference_key_count_part(int part) const { return impl_->reference_key_count_part(part); }
+void Drama3Tower::save_slot(int64_t row) { impl_->save_slot(row); }  // [drama3-fast batch]
+void Drama3Tower::load_slot(int64_t row) { impl_->load_slot(row); }  // [drama3-fast batch]
+std::vector<std::vector<int32_t>> Drama3Tower::run_step_rows(const std::vector<std::vector<float>> & hidden,
+    const std::vector<int32_t> & first_codes, const std::vector<std::vector<float>> & extra, int64_t position,
+    const std::vector<std::vector<float>> & uniforms, const Drama3TowerSampling & sampling,
+    const std::vector<std::vector<int32_t>> * forced) {  // [drama3-fast batch3]
+    return impl_->run_step_rows(hidden, first_codes, extra, position, uniforms, sampling, forced);
+}

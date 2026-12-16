@@ -1,0 +1,7 @@
+#include <string>
+// SDK-compatible decoded PCM identity for an unmodified Float32 WAV export.
+std::string float_wav_pcm_sha256(
+    int sample_rate,
+    int channel_count,
+    const std::vector<float> & audio);
+

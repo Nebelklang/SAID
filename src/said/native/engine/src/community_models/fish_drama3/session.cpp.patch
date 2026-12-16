@@ -1,0 +1,376 @@
+#include "engine/framework/audio/wav_writer.h"  // [drama3-fast batch]
+#include "engine/framework/core/sha256.h"  // [drama3-reference-binding]
+#include <cstdlib>  // [drama3-options]
+#include <filesystem>  // [drama3-reference-binding b]
+#include <fstream>  // [drama3-reference-dump]
+#include <system_error>  // [drama3-reference-binding b]
+#include <sstream>
+// [drama3-reference-binding] every reference of a request is recorded with what it was made from, so that recording, transcript and
+// encoded reference stay bound together; transcripts appear as hashes only
+std::string text_sha256(const std::string & text) {
+    engine::core::Sha256 hash;
+    hash.update(text.data(), text.size());
+    return hash.hex();
+}
+
+// sample rate, channels and float32 samples: the identity of a recording inside the session (the CLI hands over a buffer, no path)
+std::string audio_sha256(const runtime::AudioBuffer & audio) {
+    engine::core::Sha256 hash;
+    const int32_t head[2] = {static_cast<int32_t>(audio.sample_rate), static_cast<int32_t>(audio.channels)};
+    hash.update(head, sizeof(head));
+    hash.update(audio.samples.data(), audio.samples.size() * sizeof(float));
+    return hash.hex();
+}
+
+std::string file_sha256(const std::string & path) {
+    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    if (!in) return std::string();
+    engine::core::Sha256 hash;
+    std::vector<char> block(1 << 16);
+    while (in) {
+        in.read(block.data(), static_cast<std::streamsize>(block.size()));
+        if (in.gcount() > 0) hash.update(block.data(), static_cast<size_t>(in.gcount()));
+    }
+    return hash.hex();
+}
+
+struct ReferenceRecord {
+    std::string source;  // voice | audio_path | audio | vq_codes
+    std::string path;
+    std::string file_sha256;
+    std::string audio_sha256;
+    int64_t file_bytes = -1;        // [drama3-reference-binding b] -1 = unknown (no file)
+    int64_t file_mtime_ticks = 0;   // last_write_time in ticks of the file clock
+};
+std::vector<json::Value> reference_records;  // of the current request, in the order the references were made
+
+void record_reference(const ReferenceRecord & record, const Drama3Take & take) {
+    engine::core::Sha256 codes;
+    codes.update(take.codes.codes.data(), take.codes.codes.size() * sizeof(int32_t));
+    reference_records.push_back(json::Value::make_object({
+        {"source", json::Value::make_string(record.source)},
+        {"path", json::Value::make_string(record.path)},
+        {"file_sha256", json::Value::make_string(record.file_sha256)},
+        {"audio_sha256", json::Value::make_string(record.audio_sha256)},
+        {"file_bytes", json::Value::make_number(static_cast<double>(record.file_bytes))},
+        {"file_mtime_ticks", json::Value::make_string(std::to_string(record.file_mtime_ticks))},
+        {"transcript_sha256", json::Value::make_string(text_sha256(take.text))},
+        {"transcript_bytes", json::Value::make_number(static_cast<double>(take.text.size()))},
+        {"frames", json::Value::make_number(static_cast<double>(take.codes.frames))},
+        {"codes_sha256", json::Value::make_string(codes.hex())}}));
+}
+
+// [drama3-reference-binding b] a reference read from a file: path, bytes hash, size, modification time and samples hash
+ReferenceRecord file_record(const char * source, const std::string & path, const runtime::AudioBuffer & buffer) {
+    ReferenceRecord record{source, path, file_sha256(path), audio_sha256(buffer)};
+    std::error_code error;
+    const std::filesystem::path file(path);
+    const auto size = std::filesystem::file_size(file, error);
+    if (!error) record.file_bytes = static_cast<int64_t>(size);
+    error.clear();
+    const auto time = std::filesystem::last_write_time(file, error);
+    if (!error) record.file_mtime_ticks = static_cast<int64_t>(time.time_since_epoch().count());
+    return record;
+}
+
+// the voice of the request: with reference_path the named file must hold exactly this recording, otherwise the request fails closed
+ReferenceRecord voice_record(const std::unordered_map<std::string, std::string> & options, const runtime::AudioBuffer & audio) {
+    const auto declared = runtime::find_option(options, {"reference_path"});
+    if (!declared || declared->empty()) return {"voice", {}, {}, audio_sha256(audio)};
+    auto record = file_record("voice", *declared, read_reference(*declared));
+    const auto own = audio_sha256(audio);
+    if (record.audio_sha256 != own) {
+        throw std::runtime_error("Drama 3: reference_path " + *declared + " does not hold the voice recording of this request (samples sha256 " +
+            record.audio_sha256.substr(0, 16) + " vs voice " + own.substr(0, 16) + ")");
+    }
+    return record;
+}
+
+// Shared batch metadata. The generator adds the resolved sampling values of each take.
+json::Value::Object request_metadata(const std::unordered_map<std::string, std::string> & options) {
+    static const char * const text_keys[] = {"reference_text", "references", "multi_reference_cond", "previous_takes", "fim_prefix", "fim_suffix"};
+    json::Value::Object listed;
+    for (const auto & option : options) {
+        bool hidden = option.second.size() > 512;
+        for (const char * key : text_keys) hidden = hidden || option.first == key;
+        if (hidden) {
+            listed[option.first] = json::Value::make_object({
+                {"sha256", json::Value::make_string(text_sha256(option.second))},
+                {"bytes", json::Value::make_number(static_cast<double>(option.second.size()))}});
+        } else {
+            listed[option.first] = json::Value::make_string(option.second);
+        }
+    }
+    return {
+        {"schema", json::Value::make_string("drama3_request_provenance_v1")},
+        {"references", json::Value::make_array(reference_records)},
+        {"options", json::Value::make_object(std::move(listed))}};
+}
+
+// [drama3-reference-dump] DRAMA3_DUMP_REFERENCE=1 and a request's dub_dump prefix: the codes of every reference the request encodes
+// from audio go to <dub_dump>ref<i>.codes.json (i from 1 per request, in encoding order), in the layout of the take dumps
+std::string reference_dump_prefix;
+int reference_dump_index = 0;
+
+codecs::FishDacCodes dump_reference(codecs::FishDacCodes codes) {
+    if (reference_dump_prefix.empty()) return codes;
+    const std::string path = reference_dump_prefix + "ref" + std::to_string(++reference_dump_index) + ".codes.json";
+    if (std::ifstream(path, std::ios::binary)) {
+        std::cerr << "[drama3-reference-dump] exists, not overwritten: " << path << '\n';
+        return codes;
+    }
+    std::ofstream dump(path, std::ios::binary);
+    dump << "{\"prefix_frames\": 0, \"vq_codes\": [";
+    for (int64_t book = 0; book < codes.codebooks; ++book) {
+        dump << (book ? ",[" : "[");
+        for (int64_t frame = 0; frame < codes.frames; ++frame) dump << (frame ? "," : "") << codes.codes[static_cast<size_t>(book * codes.frames + frame)];
+        dump << ']';
+    }
+    dump << "]}";
+    dump.flush();
+    if (!dump) std::cerr << "[drama3-reference-dump] could not write: " << path << '\n';
+    return codes;
+}
+
+    ReferenceRecord record{"vq_codes", {}, {}, {}};  // [drama3-reference-binding]
+    const auto encode = [&](const std::string & path, const char * source) {
+        const auto buffer = read_reference(path);
+        record = file_record(source, path, buffer);  // [drama3-reference-binding b]
+        return dump_reference(generator_->encode_reference(buffer));
+    };
+    else if (const auto * audio = value.find("audio_path")) take.codes = encode(audio->as_string(), "audio_path");
+    else if (const auto * audio = value.find("audio")) take.codes = encode(audio->as_string(), "audio");
+    record_reference(record, take);
+    // [drama3-reference-binding] the first request's reference_text belongs to the first request's recording: it may only be inherited
+    // by a request that uses that very recording; another recording without a transcript of its own fails closed
+    bool same_reference = false;
+    {
+        const auto recording = [](const auto & voice) -> const runtime::AudioBuffer * {
+            return voice && voice->speaker && voice->speaker->audio ? &*voice->speaker->audio : nullptr;
+        };
+        const auto * first = recording(defaults_.voice);
+        const auto * own = recording(request.voice);
+        std::string own_hash, first_hash;
+        if (first != nullptr && !request.voice) {
+            same_reference = true;  // the recording itself is inherited
+        } else if (first != nullptr && own != nullptr) {
+            own_hash = audio_sha256(*own);
+            first_hash = audio_sha256(*first);
+            same_reference = own_hash == first_hash;
+        }
+        if (own != nullptr && !same_reference && request.options.find("reference_text") == request.options.end()) {
+            throw std::runtime_error("Drama 3: the request uses another reference recording than the first request of the sequence "
+                "and has no reference_text of its own; the transcript of the other recording is not inherited (audio sha256 " +
+                (own_hash.empty() ? audio_sha256(*own) : own_hash).substr(0, 16) + " vs first " +
+                (first_hash.empty() ? std::string("none") : first_hash.substr(0, 16)) + ")");
+        }
+    }
+    {  // [drama3-options] a request's options are its own: none is inherited from the first request of the sequence (prepare)
+        static const bool inherit = [] {
+            const char * value = std::getenv("DRAMA3_INHERIT_OPTIONS");
+            return value != nullptr && std::string(value) == "1";
+        }();
+        if (!inherit) {
+            // the one exception: a request that uses the first request's recording keeps the transcript of that recording
+            const bool inherited_voice = same_reference;  // [drama3-reference-binding]
+            std::vector<std::string> dropped;
+            for (const auto & option : defaults_.options) {
+                if (request.options.find(option.first) != request.options.end()) continue;
+                if (inherited_voice && (option.first == "reference_text" || option.first == "reference_path")) continue;  // [drama3-reference-binding b]
+                dropped.push_back(option.first);
+            }
+            for (const auto & key : dropped) effective.options.erase(key);
+            static bool reported = false;
+            if (!dropped.empty() && !reported) {
+                reported = true;
+                std::sort(dropped.begin(), dropped.end());
+                std::cerr << "[drama3-options] not inherited:";
+                for (const auto & key : dropped) std::cerr << ' ' << key;
+                std::cerr << " (DRAMA3_INHERIT_OPTIONS=1 restores the inheritance; reported once)\n";
+            }
+        }
+    }
+    {  // [drama3-reference-dump] the prefix for this request's encoded references; empty = no dump
+        static const bool enabled = [] {
+            const char * value = std::getenv("DRAMA3_DUMP_REFERENCE");
+            return value != nullptr && std::string(value) == "1";
+        }();
+        reference_dump_prefix = enabled ? runtime::find_option(effective.options, {"dub_dump"}).value_or("") : std::string();
+        reference_dump_index = 0;
+        reference_records.clear();  // [drama3-reference-binding]
+    }
+    generator_->set_request_dub_soft_guide(
+        runtime::find_option(effective.options, {"dub_soft_guide"}).value_or(""),
+        runtime::parse_finite_float_option(effective.options, {"dub_soft_guide_gain"}).value_or(0.0F),
+        runtime::parse_int_option(effective.options, {"dub_soft_guide_radius"}).value_or(0),
+        runtime::parse_int_option(effective.options, {"dub_soft_guide_ramp_frames"}).value_or(0));
+    // [drama3-vc] voice conversion per request: forced semantic frames and/or per-frame semantic candidates
+    generator_->set_request_vc(runtime::find_option(effective.options, {"teacher_frames"}).value_or(""),
+        runtime::parse_bool_option(runtime::find_option(effective.options, {"teacher_semantic_only"}).value_or("false"),
+                                   "teacher_semantic_only"),
+        runtime::find_option(effective.options, {"semantic_candidates"}).value_or(""),
+        runtime::parse_finite_float_option(effective.options, {"semantic_temperature"}).value_or(-1.0F),
+        runtime::find_option(effective.options, {"semantic_bonus"}).value_or(""));
+    generator_->set_request_dub_eos_guard(runtime::find_option(effective.options, {"dub_eos_guard"}).value_or(""),
+        runtime::parse_i64_option(effective.options, {"dub_eos_guard_max"}).value_or(24));
+    generator_->set_request_dub_tail(runtime::parse_i64_option(effective.options, {"dub_tail_frames"}).value_or(0));
+    generator_->set_request_dub_teacher_books(runtime::parse_i64_option(effective.options, {"dub_teacher_books"}).value_or(0));
+    generator_->set_request_dub_prefix_consistent(runtime::parse_bool_option(
+        runtime::find_option(effective.options, {"dub_prefix_consistent"}).value_or("false"), "dub_prefix_consistent"));
+    // [drama3-dub] dubbing controls of the seed batch per request: forced beginning, end-token window, code dump
+    generator_->set_request_dub(runtime::find_option(effective.options, {"dub_prefix"}).value_or(""),
+        runtime::parse_i64_option(effective.options, {"dub_min_frames"}).value_or(0),
+        runtime::parse_i64_option(effective.options, {"dub_eos_from"}).value_or(-1),
+        runtime::parse_finite_float_option(effective.options, {"dub_eos_bonus"}).value_or(0.0F),
+        runtime::find_option(effective.options, {"dub_dump"}).value_or(""));
+    generator_->set_request_dub_prefix_length(runtime::parse_i64_option(effective.options, {"dub_prefix_frames"}).value_or(0),
+        runtime::find_option(effective.options, {"dub_pad"}).value_or(""));
+    generator_->set_request_dub_sampling(
+        runtime::parse_finite_float_option(effective.options, {"dub_residual_temperature"}).value_or(-1.0F),
+        runtime::parse_finite_float_option(effective.options, {"dub_residual_top_p"}).value_or(-1.0F),
+        static_cast<int>(runtime::parse_i64_option(effective.options, {"dub_residual_top_k"}).value_or(-1)),
+        runtime::parse_i64_option(effective.options, {"dub_repeat_window"}).value_or(-1));
+    generator_->set_request_dub_ref_bias(
+        runtime::parse_finite_float_option(effective.options, {"dub_ref_bias"}).value_or(0.0F));  // [drama3-dub v8]
+    generator_->set_request_dub_ref_bias_parts(  // [drama3-dub v13a]
+        runtime::parse_finite_float_option(effective.options, {"dub_ref_bias_role"}).value_or(std::numeric_limits<float>::quiet_NaN()),
+        runtime::parse_finite_float_option(effective.options, {"dub_ref_bias_line"}).value_or(std::numeric_limits<float>::quiet_NaN()));
+    generator_->set_request_dub_steer(runtime::find_option(effective.options, {"dub_hidden_dump"}).value_or(""),  // [drama3-dub v9]
+        runtime::find_option(effective.options, {"dub_steer"}).value_or(""),
+        runtime::parse_finite_float_option(effective.options, {"dub_steer_gain"}).value_or(0.0F),
+        runtime::parse_bool_option(runtime::find_option(effective.options, {"dub_steer_tower"}).value_or("false"), "dub_steer_tower"));
+    generator_->set_request_dub_residual_policy(
+        runtime::parse_bool_option(runtime::find_option(effective.options, {"dub_residual_legal"}).value_or("false"),
+                                   "dub_residual_legal"),
+        runtime::parse_int_option(effective.options, {"dub_residual_greedy_from"}).value_or(-1));
+    // [drama3-fim] fim_prefix / fim_suffix = files with {"vq_codes": [10 x frames]} (either may be left out):
+    // the request is built in the infilling layout of the Drama 3 report and returns only the new middle
+    clear_drama3_fim();
+    const auto fim_prefix = runtime::find_option(effective.options, {"fim_prefix"});
+    const auto fim_suffix = runtime::find_option(effective.options, {"fim_suffix"});
+    const bool fim = (fim_prefix && !fim_prefix->empty()) || (fim_suffix && !fim_suffix->empty());
+    if (fim) {
+        const auto side = [&](const std::optional<std::string> & file) {
+            codecs::FishDacCodes codes;
+            codes.codebooks = 10;
+            if (!file || file->empty()) return codes;
+            const auto document = json::parse_file(*file);
+            const auto * grid = document.find("vq_codes");
+            if (grid == nullptr) throw std::runtime_error("Drama 3 fim side needs vq_codes");
+            return parse_codes(*grid, assets_->tower.codebook_size);
+        };
+        std::string separator = runtime::find_option(effective.options, {"fim_separator"}).value_or("newline");
+        if (separator == "newline") separator = "\n";
+        else if (separator == "space") separator = " ";
+        else if (separator == "none") separator.clear();
+        else throw std::runtime_error("fim_separator is newline, space or none");
+        set_drama3_fim(side(fim_prefix), side(fim_suffix), separator);
+    }
+        const ReferenceRecord voice_binding = voice_record(effective.options, *effective.voice->speaker->audio);  // [drama3-reference-binding b] checked before encoding
+        references.push_back({*transcript, dump_reference(generator_->encode_reference(*effective.voice->speaker->audio))});
+        record_reference(voice_binding, references.back());  // [drama3-reference-binding]
+    if (fim) references.clear();  // [drama3-fim] the official layout has no reference block
+    {  // [drama3-steer] steer_branches = file {"branches": [{"references": [...], "text": "...", "gain": 1.0 | [..], "against": -1}]}
+        std::vector<Drama3SteerBranch> branches;
+        const auto file = runtime::find_option(effective.options, {"steer_branches"});
+        if (file && !file->empty()) {
+            const auto document = json::parse_file(*file);
+            for (const auto & item : document.require("branches").as_array()) {
+                Drama3SteerBranch branch;
+                if (const auto * value = item.find("text")) branch.text = value->as_string();
+                if (const auto * list = item.find("references")) {
+                    for (const auto & reference : list->as_array()) branch.references.push_back(conditioning_take(reference));
+                } else {
+                    branch.references = references;
+                }
+                const auto & gain = item.require("gain");
+                if (gain.is_array()) for (const auto & value : gain.as_array()) branch.gain.push_back(value.as_f32());
+                else branch.gain.push_back(gain.as_f32());
+                if (const auto * value = item.find("against")) branch.against = static_cast<int>(value->as_i64());
+                if (const auto * value = item.find("tower_logit_gain")) {  // [drama3-tower-logits]
+                    if (value->is_array()) for (const auto & entry : value->as_array()) branch.tower_logit_gain.push_back(entry.as_f32());
+                    else branch.tower_logit_gain.push_back(value->as_f32());
+                }
+                if (const auto * value = item.find("tower_base_hidden")) branch.tower_base_hidden = value->as_bool();  // [drama3-shared]
+                if (const auto * value = item.find("tower_switch")) {  // [drama3-tower-bank]
+                    if (value->is_array()) for (const auto & entry : value->as_array()) branch.tower_switch.push_back(entry.as_f32());
+                    else branch.tower_switch.push_back(value->as_f32());
+                }
+                if (const auto * value = item.find("tower_gain")) {  // [drama3-steer-tower]
+                    if (value->is_array()) for (const auto & entry : value->as_array()) branch.tower_gain.push_back(entry.as_f32());
+                    else branch.tower_gain.push_back(value->as_f32());
+                }
+                if (branch.gain.empty() || branch.against < -1 || branch.against >= static_cast<int>(document.require("branches").as_array().size()))
+                    throw std::runtime_error("steer branch needs a gain and a valid against index");
+                branches.push_back(std::move(branch));
+            }
+        }
+        set_drama3_steer(std::move(branches));
+    }
+    if (!fim && task_.task == runtime::VoiceTaskKind::VoiceCloning && references.empty()) {
+    }
+    // [drama3-fast batch] batch_seeds=s1,s2,..: this one-chunk line's seeds decoded as one batch; take n is written to
+    // <batch_out><n>.wav (float32) and listed in the schema output; the request's audio is the first take with sound
+    if (const auto seeds_option = runtime::find_option(effective.options, {"batch_seeds"})) {
+        const auto out_prefix = runtime::find_option(effective.options, {"batch_out"});
+        if (streaming || chunks.size() != 1 || !out_prefix) {
+            throw std::runtime_error("Drama 3 batch_seeds needs one offline chunk (raise text_chunk_size) and batch_out");
+        }
+        std::vector<Drama3Sampling> samplings;
+        std::stringstream list(*seeds_option);
+        for (std::string item; std::getline(list, item, ',');) {
+            auto seeded = sampling;
+            seeded.seed = static_cast<uint32_t>(std::stoul(item));
+            samplings.push_back(seeded);
+        }
+        const auto batch_started = std::chrono::steady_clock::now();
+        const auto & text = chunks.front().text_input->text;
+        const auto dump = runtime::find_option(effective.options, {"dub_dump"});
+        auto metadata = dump && !dump->empty() ? request_metadata(effective.options) : json::Value::Object{};
+        auto takes = generator_->generate_batch(text, references, history, samplings, std::move(metadata));
+        const double min_seconds = min_seconds_per_char * static_cast<double>(spoken_codepoints(text));
+        json::Value::Array entries;
+        json::Value::Array pcm_digests;
+        runtime::TaskResult batch_result;
+        for (size_t n = 0; n < takes.size(); ++n) {
+            const auto & take = takes[n];
+            const double seconds = take.audio.sample_rate > 0
+                ? static_cast<double>(take.audio.samples.size()) / take.audio.sample_rate : 0.0;
+            const bool early = !take.stalled && !take.reached_limit && seconds < min_seconds;
+            std::string pcm_sha256;
+            if (!take.audio.samples.empty()) {
+                pcm_sha256 = engine::audio::float_wav_pcm_sha256(
+                    take.audio.sample_rate, take.audio.channels, take.audio.samples);
+                engine::audio::WavWriteOptions wav;
+                wav.format = engine::audio::WavSampleFormat::Float32;
+                engine::audio::write_wav(*out_prefix + std::to_string(n + 1) + ".wav", take.audio.sample_rate,
+                                         take.audio.channels, take.audio.samples, wav);
+                if (!batch_result.audio_output) batch_result.audio_output = take.audio;
+            }
+            entries.push_back(json::Value::make_object({
+                {"seed", json::Value::make_number(samplings[n].seed)},
+                {"frames", json::Value::make_number(static_cast<double>(take.codes.frames))},
+                {"stalled", json::Value::make_bool(take.stalled)},
+                {"reached_limit", json::Value::make_bool(take.reached_limit)},
+                {"ended_early", json::Value::make_bool(early)}}));
+            // [drama3-fast batch-artifacts] the take's outcome and codes for C ABI callers
+            json::Value::Object described = take_json(Drama3Take{text, take.codes}).as_object();
+            described["seed"] = json::Value::make_number(samplings[n].seed);
+            described["frames"] = json::Value::make_number(static_cast<double>(take.codes.frames));
+            described["stalled"] = json::Value::make_bool(take.stalled);
+            described["reached_limit"] = json::Value::make_bool(take.reached_limit);
+            described["ended_early"] = json::Value::make_bool(early);
+            if (!pcm_sha256.empty()) described["pcm_sha256"] = json::Value::make_string(pcm_sha256);
+            pcm_digests.push_back(json::Value::make_string(pcm_sha256));
+            batch_result.output_artifacts.push_back(runtime::make_text_artifact(runtime::ArtifactKind::AcousticTokens,
+                "drama3_batch_take_" + std::to_string(n + 1), json::stringify(json::Value::make_object(std::move(described))),
+                {{"family", "fish_drama3"}, {"schema", "drama3_batch_take_v2"}, {"index", std::to_string(n + 1)}}));
+            std::cerr << "[fish_drama3] batch take " << n + 1 << " seed " << samplings[n].seed << ": " << take.codes.frames
+                      << " frames" << (take.stalled ? ", stalled" : "") << (take.reached_limit ? ", reached limit" : "")
+                      << (early ? ", ended early" : "") << '\n';
+        }
+        batch_result.custom_schema_output = runtime::CustomSchemaOutput{"drama3_batch_v1", json::Value::make_object({
+            {"takes", json::Value::make_array(std::move(entries))},
+            {"pcm_sha256_by_take", json::Value::make_array(std::move(pcm_digests))},
+            {"wall_ms", json::Value::make_number(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - batch_started).count())}})};
+        return batch_result;

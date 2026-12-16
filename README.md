@@ -6,6 +6,8 @@
 > Work on a copy, keep your originals and check the result before using it.
 > Coverage and reliability will improve as more projects are tested and fixes are released.
 
+**Noncommercial projects only** · [License and source-sharing terms](#license) · [Offline setup](docs/install.md) · [Workspace](docs/ui.md) · [Release checks](RELEASE-REPORT.json) · [Contributing](CONTRIBUTING.md)
+
 **SAID is a localization toolkit for games, films, series, audiobooks,
 books, comics and manga.** You can translate a game's menus without
 recording a single line, edit subtitles alongside a dub, or replace
@@ -19,6 +21,13 @@ lettering in artwork while keeping the original page.
 * **Speech and subtitles**. Compare takes in context and check timing,
   delivery and room sound against the original.
 
+**What Nebelklang built for translated speech.** A warning can take four
+words in one language and two in another. SAID can link the phrases by
+meaning and calculate how much speech fits before the next cue. We also
+adapted the C++ runtime to reuse prompt state and distribute expert
+computation across CPU and GPU. [See the German example and the limits of
+the sentence preview](#using-drama-3-as-a-language-compiler).
+
 ![The same train panel in English and German, with the longer call reflowed inside the bubble.](docs/diagrams/lettering.svg)
 
 In this original illustration, “Alle einsteigen!” needs a second line.
@@ -26,8 +35,6 @@ The sound of the doors belongs to the drawing, so it gets its own
 lettering. When you [edit a comic](#start-a-book-comic-manga-or-audiobook),
 check both the text and what remains behind it. This example illustrates
 the editing decisions. It was drawn specifically for this guide.
-
-**Noncommercial projects only** · [License and source-sharing terms](#license) · [Offline setup](docs/install.md) · [Workspace](docs/ui.md) · [Release checks](RELEASE-REPORT.json) · [Contributing](CONTRIBUTING.md)
 
 **We treat AI output as a first draft.** A translation can be fluent and
 still get the scene wrong. Before you release a localization, check who
@@ -70,9 +77,10 @@ Parakeet v3 worker and model, SAID uses Parakeet first for supported
 languages, including English and German. [How SAID chooses a recognizer](#choosing-speech-models)
 
 **Speech synthesis** creates new audio. [Drama 3 can design a voice from a
-description](https://huggingface.co/spaces/fishaudio/Drama-3). The public
-SDK can plan a performance and review recorded takes. Generating a voice
-requires a compatible renderer, which the installer does not provide.
+description](https://huggingface.co/spaces/fishaudio/Drama-3). SAID can
+generate a sentence locally with a compatible model. The sentence preview
+accepts spoken words only. Model weights are a separate download. The
+required runtime depends on the selected file.
 For translated performances, see [Using Drama 3 as a language compiler](#using-drama-3-as-a-language-compiler).
 
 Keep a backup outside the project drive. A catalogue entry does not
@@ -599,26 +607,49 @@ can omit or invent details. Check names, numbers and who is speaking.
 ![Two readings of I never said that. Stress I to suggest a different speaker or THAT to suggest different words.](docs/diagrams/said.svg)
 
 **Nebelklang developed the translation and timing tools in SAID.**
-[Fish Audio](https://huggingface.co/fishaudio/drama-3) developed the underlying
-Drama 3 speech model. Our C++ work builds on
-[drama3-lowmem](https://github.com/naokinkfj/drama3-lowmem), audio.cpp and ggml.
+Fish Audio developed the underlying Drama 3 speech model.
 
-**Development build.** We generated speech in the WebUI with Q2, Q4 and
-Q4-BF16. The same Q4 sentence produced identical WAV files through the
-CLI and WebUI. This checks reproducibility, not acting quality. The SDK
-in this checkout still requires a separate renderer. The diagram shows
-the intended performance, not an automatic transfer of the original acting.
-
-**What Nebelklang built**
-
-* **Translation and direction.** Keep spoken words separate from acting
-  notes. Map emphasis between aligned phrases, even when word order changes.
-* **Timing and review.** Calculate the available speech frames, compare
-  pitch and alternate takes, and flag incomplete endings for review.
-* **C++ runtime changes.** Check saved prompt state before reuse, distribute
-  model experts across CPU and GPU, and process multiple decoder lanes.
+| What we added | Where to check it |
+| --- | --- |
+| A local sentence preview that keeps direction separate from spoken words and converts seconds into a codec frame budget | [Preview code](src/said/native/runtime.py) |
+| Tools for mapping emphasis between aligned phrases, comparing pitch and choosing sections from alternate takes | [Meaning anchors](src/said/native/meaning_anchors.py), [pitch transfer](src/said/native/prosody_transfer.py) and [take selection](src/said/native/partitur_compiler.py) |
+| C++ changes for checking saved prompt state, placing model experts and processing several decoder lanes | [Native changes](src/said/native/engine/src/community_models/fish_drama3/) |
 
 ![Nebelklang's timing tools map the warning to Finger weg and allow 43 frames. Fish Audio Drama 3 supplies the voice model. The intended pause and softer name require listening.](docs/diagrams/drama3-language-compiler.svg)
+
+**Local speech preview.** In Models, check a catalogued Drama 3 GGUF and
+open **Render speech · Drama 3**. Enter only the approved words, select
+**Render speech** and listen through the last syllable. Check the reported
+variant. If the frame limit was reached, review the ending before reuse.
+For the CLI, replace `model.gguf` with that file's path and use a new
+output name. The second command measures a separate run.
+
+```console
+said drama preview --model model.gguf --text "Finger weg, Alex!" --seconds 2 --out warning.wav
+said drama benchmark --model model.gguf --text "Finger weg, Alex!" --seconds 2
+```
+
+**Which runtime will run?** Two files labelled Q4 can use different
+codecs. SAID checks the selected model against the [catalogue hashes](src/said/core/model_readiness.py).
+Renaming a file cannot convert it. If loading fails, the preview stops.
+
+| Catalogue variant | First use | Offline preparation |
+| --- | --- | --- |
+| `q2`, `q3`, `q4`, `q4-compact`, `q4-f32`, `q4-bf16` | SAID checks a pinned source archive, applies Nebelklang's changes and builds the runtime. Install CMake 3.20 or newer and a C++17 compiler first. | Set `SAID_DRAMA_SOURCE_ARCHIVE` to the verified tar.gz. |
+| `q4-speech`, `q5`, `q6`, `q8`, `f16` | These files include the codec. The adapter checks a platform-specific [speech.cpp](https://github.com/nyosegawa/speech.cpp) archive. The C++ changes in the first row apply only to that build. | Set `SAID_DRAMA_SPEECH_ARCHIVE` to the matching [pinned ZIP](src/said/native/speech_codec.py). |
+
+The CLI defaults to CPU. GPU builds require a compatible toolchain and an
+explicit backend. The table describes routing. Confirm the selected
+variant locally with a short preview before scheduling work.
+
+[Fish Audio Drama 3](https://huggingface.co/fishaudio/drama-3) supplies
+the model. The first runtime derives from [drama3-lowmem](https://github.com/naokinkfj/drama3-lowmem) and audio.cpp
+with ggml and other third-party dependencies. See the [runtime notices](src/said/native/engine/NOTICE)
+and [licenses](src/said/native/engine/licenses/). The model has separate terms.
+The preview generates the approved text with a time limit. The performance
+plan below describes additional host integration and listening checks.
+Pitch mapping and take selection require aligned measurements and do not
+run automatically when entering a sentence.
 
 Suppose the actor says “Don't touch that, Alex!” in a two-second slot,
 sharply at first, then softly on the name. The approved German line is
@@ -657,7 +688,7 @@ Drama 3 variant, select a pinned file or enter a trusted local GGUF in
 the benchmark panel. Check the filename, runtime and checksum. The
 [speech.cpp builds](https://huggingface.co/sakasegawa/drama-3-GGUF)
 include Q4_K, Q5_K, Q6_K, Q8_0 and F16 with an integrated codec. Downloading
-one preserves the current preview model. The fingerprint identifies the file. A successful
+one makes it the last checked model for the local sentence preview. A successful
 run with a compatible adapter is still needed to confirm it works.
 Review the destination and free space before confirming a download.
 **Downloads and installed models** lists the approved jobs in this local profile.
@@ -763,11 +794,14 @@ Stop if you only have loose WAVs without a reliable line map.
 
 If the line itself is missing, ask for it. First check whether an authorized
 voice and compatible local renderer are available. If either is unknown,
-stop and request the missing prerequisite. This public guide supplies
-no speech generation command. Drama 3 TTS in the voice plan records an
-intention only. Reviewing existing WAVs cannot synthesize a new take.
-When prerequisites are missing, respond only with the missing items.
-Do not write a command, choose a line or create an output file.
+stop and request the missing prerequisite. When prerequisites are missing,
+respond only with the missing items. Do not write a command, choose a line
+or create an output file.
+
+For an authorized Drama 3 sentence preview, follow [the local preview
+steps](#using-drama-3-as-a-language-compiler). A voice plan records intent.
+Only report generated speech after verifying actual audio. Leave approval
+to the listener.
 
 ### 4. Read a comic page or an extracted texture
 <!-- task IMAGE -->

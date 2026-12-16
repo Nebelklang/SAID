@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=70", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "said-localization"
+version = "0.2.0a2"
+description = "Standalone text localization, layered Bible context and listening review"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+speech = ["faster-whisper==1.1.1", "ctranslate2==4.5.0", "tokenizers==0.21.0", "numpy>=2,<3"]
+project-language = ["langdetect==1.0.9"]
+zstd = ["zstandard>=0.25,<1; python_version < '3.14'"]
+subtitle-conform = ["jsonschema"]
+unity = ["UnityPy>=1.25,<2"]
+iostore = ["blake3==1.0.12"]
+signatures = ["cryptography"]
+video-search = ["yt-dlp==2026.12.12"]
+audio = ["numpy>=2,<3", "scipy>=1.14,<2", "soundfile>=0.13,<1"]
+texture = ["Pillow", "numpy", "opencv-python-headless", "onnxruntime", "PyYAML"]
+print-reader = ["tinycss2==1.4.0", "Pillow"]
+print-translation = ["ctranslate2==4.5.0", "tokenizers==0.21.0"]
+print-psd = ["psd-tools[composite]==1.28.0", "Pillow", "numpy", "opencv-python-headless"]
+
+[project.scripts]
+said = "said.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["said*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+said = ["**/*.json", "agent/skills/*/SKILL.md"]
+"said.ui" = ["static/*", "i18n/*/*.json"]

@@ -1,0 +1,5 @@
+{
+  "animated-series": {"universe": "morrow-sea", "work": "windows-brass-reef", "edition": "broadcast", "medium": "series", "target_locale": "en-GB", "active_franchises": ["brass-reef"], "active_continuities": ["reef-prime"], "active_lines": ["reef-animation"], "active_localization_line": "en-GB:screen", "spoiler_policy": "release_order", "cutoff_work": "windows-brass-reef"},
+  "reboot-film": {"universe": "morrow-sea", "work": "lantern-under-noon", "edition": "theatrical", "medium": "film", "target_locale": "en-GB", "active_franchises": ["brass-reef"], "active_continuities": ["reef-screen-reboot"], "active_lines": ["reef-features"], "active_localization_line": "en-GB:screen", "spoiler_policy": "release_order", "cutoff_work": "lantern-under-noon"},
+  "anthology-tie-in": {"universe": "morrow-sea", "work": "islands-tin-comet", "edition": "first", "medium": "game", "target_locale": "en-GB", "active_franchises": ["brass-reef", "tin-comet"], "active_continuities": ["reef-screen-reboot"], "active_lines": ["reef-features", "comet-anthology"], "active_localization_line": "en-GB:screen", "spoiler_policy": "explicit_cutoff", "cutoff_work": "islands-tin-comet"}
+}

@@ -1,0 +1,34 @@
+{
+  "guidance": {
+    "manifest": "Select a project folder with a valid start record and the full language list.",
+    "location": "Use a readable local project folder without links.",
+    "bound": "Keep the original with its external files, media and drafts. Use this backup only for a standalone text project.",
+    "source": "Check that the original shared text source is complete and contains valid JSON.",
+    "job": "Check the saved job records for every registered language in the original project.",
+    "binding": "Check that the source, language and inventory belong to the same revision. Never edit checksums or receipts by hand.",
+    "context": "Check the context revisions, requests and wording decisions in the project.",
+    "plans": "Check for missing plan versions. Keep the full history with the original.",
+    "changed": "Finish any changes and check again while the project is idle.",
+    "limit": "Keep the complete original. If needed, create a smaller standalone text project.",
+    "text": "Check text and project data for paths or embedded files. Preserve the original.",
+    "invalid": "Check the project format and saved records for completeness."
+  },
+  "limits": {
+    "source_bytes": "The shared source is too large.",
+    "source_units": "The source has too many entries.",
+    "languages": "The project contains too many language versions.",
+    "unit_language_pairs": "The product of source entries and language versions exceeds the limit.",
+    "file_bytes": "One project file is too large.",
+    "receipt_bytes": "A restored receipt would be too large.",
+    "read_bytes": "The total size of files to verify is too large.",
+    "json_complexity": "The JSON structure exceeds the complexity limit.",
+    "json_bytes": "The uncompressed package is too large.",
+    "compressed_bytes": "The compressed package is too large.",
+    "plan_versions": "Too many plan versions. Preserve the history in the original."
+  },
+  "maximum": "Limit",
+  "bytes": "bytes",
+  "recheck": "Check again after resolving the issue. More issues may remain.",
+  "backup": "Back up saved text and keep the checksum separately.",
+  "separate": "Back up media, exports and unsaved drafts separately if needed."
+}

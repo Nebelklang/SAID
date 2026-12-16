@@ -1,0 +1,13 @@
+{
+  "speaker_questions": "08-sicht/questions.json",
+  "speaker_answers": "08-sicht/answers.json",
+  "speaker_answer_schema": "gamedub.episode.sicht-answers.v1",
+  "cluster_pattern": "(?i)(?:^|[: /])(?:sprecher|speaker|cluster)[\\s:#_-]*\\d+(?:$|[: /])",
+  "unknown_roles": [
+    "unknown",
+    "unbekannt",
+    "other"
+  ],
+  "gpu_evaluation": "gpu_bewertung",
+  "timestamp": "zeit"
+}

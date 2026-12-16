@@ -1,0 +1,34 @@
+{
+  "guidance": {
+    "manifest": "Den Projektordner mit gültigem Startbeleg und vollständiger Sprachliste wählen.",
+    "location": "Einen lokalen Projektordner ohne Verknüpfungen und mit Leserechten verwenden.",
+    "bound": "Das Original samt Medien, Referenzen, offenen Entwürfen und externen Bindungen separat erhalten. Für den Texttransport nur ein eigenständiges Textprojekt verwenden.",
+    "source": "Die gemeinsame Textquelle im Ursprungsprojekt auf Vollständigkeit und gültiges JSON prüfen.",
+    "job": "Alle eingetragenen Sprachfassungen samt Jobbelegen im Ursprungsprojekt prüfen.",
+    "binding": "Prüfen, ob Quelle, Sprache und Inventar zur selben Projektversion gehören. Keine Prüfsummen oder Belege von Hand anpassen.",
+    "context": "Zugehörige Kontextversionen, Abfragen und Textentscheidungen im Projekt prüfen.",
+    "plans": "Zusammenhängende Planstände prüfen. Die Historie im Original erhalten.",
+    "changed": "Laufende Änderungen abschließen und die Prüfung am ruhenden Projekt wiederholen.",
+    "limit": "Den angegebenen Grenzwert prüfen. Das vollständige Original behalten und bei Bedarf ein kleineres eigenständiges Textprojekt anlegen.",
+    "text": "Text und Projektangaben auf Pfade oder eingebettete Daten prüfen. Original unverändert lassen.",
+    "invalid": "Projektformat und Vollständigkeit der gespeicherten Belege im Ursprungsprojekt prüfen."
+  },
+  "limits": {
+    "source_bytes": "Die gemeinsame Textquelle ist zu groß.",
+    "source_units": "Die Textquelle enthält zu viele Einträge.",
+    "languages": "Die Sprachgruppe enthält zu viele Fassungen.",
+    "unit_language_pairs": "Die Zahl der Quelltexte mal Sprachfassungen ist zu groß.",
+    "file_bytes": "Eine einzelne Projektdatei ist zu groß.",
+    "receipt_bytes": "Ein Beleg wäre nach dem Wiederherstellen zu groß.",
+    "read_bytes": "Alle zu prüfenden Projektdateien zusammen überschreiten das Lesebudget.",
+    "json_complexity": "Die JSON-Struktur überschreitet das Prüflimit.",
+    "json_bytes": "Die unkomprimierten Paketdaten überschreiten das Größenlimit.",
+    "compressed_bytes": "Das komprimierte Paket überschreitet das Größenlimit.",
+    "plan_versions": "Zu viele Planstände. Die Historie im Original vollständig erhalten."
+  },
+  "maximum": "Grenze",
+  "bytes": "Byte",
+  "recheck": "Nach der Klärung erneut prüfen. Weitere Hindernisse sind möglich.",
+  "backup": "Gespeicherten Textstand sichern und die Prüfsumme getrennt aufbewahren.",
+  "separate": "Medien, Exporte und offene Entwürfe bei Bedarf separat sichern."
+}

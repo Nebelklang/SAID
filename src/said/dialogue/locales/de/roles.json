@@ -1,0 +1,22 @@
+{
+  "labels": {
+    "announcer": "Ansager",
+    "bystander": "Passant",
+    "child": "Kind",
+    "clerk": "Schalterkraft",
+    "driver": "Fahrer",
+    "guard": "Wache",
+    "medic": "Sanitäter",
+    "narrator": "Erzähler",
+    "officer": "Beamter",
+    "operator": "Leitstelle",
+    "passenger": "Fahrgast",
+    "soldier": "Soldat",
+    "speaker": "Sprecher",
+    "vendor": "Händler",
+    "worker": "Arbeiter"
+  },
+  "transient_prefixes": [
+    "sprecher-"
+  ]
+}

@@ -1,0 +1,3 @@
+{
+  "negation": "\\b(?:not|never|cannot|nothing|nobody|none|no(?!\\.\\s*\\d)|(?:is|are|was|were|do|does|did|have|has|had|ca|could|wo|would|should|must|need|might|sha)n['\\u2019]t)\\b"
+}

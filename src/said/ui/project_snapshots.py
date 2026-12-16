@@ -1,0 +1,235 @@
+"""Local immutable project snapshots. External media remains linked."""
+import hashlib
+import os
+import shutil
+import uuid
+from pathlib import Path
+
+from said.core.jobs import atomic_new, write_receipt, rename_exclusive
+from said.core.provenance import hash_file, hash_json
+from .workspaces import plain, local_path, document
+
+SCHEMA = "said.project.snapshot.v1"
+
+
+def _files(folder):
+    result = {}
+    def fail(error):
+        raise error
+    for parent, directories, names in os.walk(plain(folder), onerror=fail):
+        for name in directories:
+            plain(Path(parent) / name)
+        for name in names:
+            if name in (".said-project.guard",".said-project.lock",".episode-run.lock"):
+                continue
+            path = plain(Path(parent) / name)
+            if not path.is_file() or name.endswith(".part"):
+                raise ValueError("Project busy")
+            result[path.relative_to(folder).as_posix()] = hash_file(path)
+    if "start.json" not in result:
+        raise ValueError("Missing start")
+    return result
+
+
+def _copy(source, target, digest):
+    def stage(tmp):
+        with source.open("rb") as src, tmp.open("xb") as dst:
+            shutil.copyfileobj(src, dst, 1024*1024)
+            dst.flush()
+            os.fsync(dst.fileno())
+        if hash_file(tmp) != digest:
+            raise ValueError("Changed file")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        try:
+            atomic_new(target, stage)
+        except FileExistsError:
+            pass
+    if hash_file(plain(target)) != digest:
+        raise ValueError("Damaged snapshot")
+
+
+# A small edit should cost one block, not a second copy of an entire film.
+BLOCK = 4 * 1024**2
+CHUNK_SCHEMA = "said.project.snapshot.v2"
+
+
+def _pack(raw):
+    import zlib
+    # Avoid compressing an entire already-compressed block for negligible gains.
+    sample = raw[:65536]
+    if len(zlib.compress(sample, 1)) < .97 * len(sample):
+        compressed = zlib.compress(raw, 1)
+        if len(compressed) < .97 * len(raw):
+            return b"Z" + compressed
+    return b"R" + raw
+
+
+def _block(vault, key):
+    import zlib
+    from ..review.files import read_stable_bytes
+    path = local_path(vault, "blocks/"+key[:2]+"/"+key)
+    encoded = read_stable_bytes(path, limit=BLOCK+1)
+    if encoded[:1] == b"Z":
+        try:
+            stream = zlib.decompressobj()
+            raw = stream.decompress(encoded[1:], BLOCK+1)
+        except zlib.error as exc:
+            raise ValueError("Invalid compressed block") from exc
+        if not stream.eof or stream.unused_data or stream.unconsumed_tail:
+            raise ValueError("Incomplete or oversized block")
+    elif encoded[:1] == b"R":
+        raw = encoded[1:]
+    else:
+        raise ValueError("Unknown block type")
+    if not 0 < len(raw) <= BLOCK or hashlib.sha256(raw).hexdigest() != key:
+        raise ValueError("Damaged snapshot block")
+    return raw
+
+
+def _save_file(vault, source, digest):
+    target = local_path(vault, "objects/"+digest[:2]+"/"+digest)
+    if target.exists() or source.stat().st_size < BLOCK:
+        _copy(source, target, digest)
+        return digest
+    index = local_path(vault, "maps/"+digest[:2]+"/"+digest)
+    index.parent.mkdir(parents=True, exist_ok=True)
+    def write(tmp):
+        with source.open("rb") as f, tmp.open("xb") as out:
+            check = hashlib.sha256()
+            for raw in iter(lambda: f.read(BLOCK), b""):
+                check.update(raw)
+                key = hashlib.sha256(raw).hexdigest()
+                path = local_path(vault, "blocks/"+key[:2]+"/"+key)
+                if not path.exists():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    def put(part):
+                        with part.open("xb") as dst:
+                            dst.write(_pack(raw))
+                            dst.flush()
+                            os.fsync(dst.fileno())
+                    try:
+                        atomic_new(path, put)
+                    except FileExistsError:
+                        pass
+                out.write(bytes.fromhex(key))
+            if check.hexdigest() != digest:
+                raise ValueError("Changed file")
+            out.flush()
+            os.fsync(out.fileno())
+    if not index.exists():
+        try:
+            atomic_new(index, write)
+        except FileExistsError:
+            pass
+    entry = {"sha256":digest,"map":hash_file(index),"size":source.stat().st_size}
+    _stream(vault, entry)
+    return entry
+
+
+def _stream(vault, entry, dst=None):
+    digest, size = entry["sha256"], entry.get("size")
+    index = local_path(vault, "maps/"+digest[:2]+"/"+digest)
+    if (type(size) is not int or size < BLOCK or not index.is_file()
+            or index.stat().st_size != ((size+BLOCK-1)//BLOCK)*32 or hash_file(index) != entry.get("map")):
+        raise ValueError("Invalid snapshot map")
+    check = hashlib.sha256()
+    with index.open("rb") as f:
+        for pos in range(0, size, BLOCK):
+            key = f.read(32)
+            if len(key) != 32:
+                raise ValueError("Short snapshot map")
+            raw = _block(vault, key.hex())
+            if len(raw) != min(size-pos, BLOCK):
+                raise ValueError("Wrong block size")
+            check.update(raw)
+            if dst is not None:
+                dst.write(raw)
+    if check.hexdigest() != digest:
+        raise ValueError("Damaged snapshot")
+
+
+def snapshot(folder):
+    vault = local_path(folder.parent, ".said-history")
+    entries = _files(folder)
+    stored = {name:_save_file(vault,local_path(folder,name),digest) for name,digest in entries.items()}
+    if entries != _files(folder):
+        raise ValueError("Changed project")
+    schema = CHUNK_SCHEMA if any(isinstance(v,dict) for v in stored.values()) else SCHEMA
+    record = {"schema":schema,"project":folder.name,"files":stored}
+    pin = hash_json(record)
+    manifest = local_path(vault, folder.name+"/"+pin+".said")
+    if not manifest.exists():
+        write_receipt(manifest,record,create_only=True)
+    if read_snapshot(folder,pin) != stored:
+        raise ValueError("Invalid snapshot")
+    return {"pin":pin,"count":len(entries)}
+
+
+def read_snapshot(folder,pin):
+    if not isinstance(pin,str) or len(pin)!=64 or any(c not in "0123456789abcdef" for c in pin):
+        raise ValueError
+    vault = local_path(folder.parent, ".said-history")
+    record = document(vault, folder.name+"/"+pin+".said")
+    if not isinstance(record,dict):
+        raise ValueError
+    record.pop("written_at",None)
+    if (hash_json(record)!=pin or record.get("schema") not in (SCHEMA,CHUNK_SCHEMA) or record.get("project")!=folder.name
+            or not isinstance(record.get("files"),dict) or "start.json" not in record["files"]):
+        raise ValueError
+    return record["files"]
+
+
+def history(folder):
+    directory = local_path(folder.parent, ".said-history/"+folder.name)
+    if not directory.is_dir():
+        return []
+    import re
+    files = [plain(p) for p in directory.iterdir() if re.fullmatch("[0-9a-f]{64}[.]said",p.name)]
+    return [{"pin":file.stem,"time":int(file.stat().st_mtime)}
+            for file in sorted(files,key=lambda p:p.stat().st_mtime,reverse=True)[:50]]
+
+
+def recover(folder, pin, parent):
+    entries = read_snapshot(folder,pin)
+    parent = plain(Path(parent))
+    if not parent.is_dir() or parent.is_relative_to(folder) or parent.is_relative_to(folder.parent / ".said-history"):
+        raise ValueError
+    destination = local_path(parent,folder.name)
+    if destination.exists():
+        raise ValueError
+    staging = local_path(parent,".recover-"+uuid.uuid4().hex)
+    sources = []
+    vault = local_path(folder.parent, ".said-history")
+    expected = {}
+    for name,entry in entries.items():
+        digest = entry.get("sha256") if isinstance(entry,dict) else entry
+        if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ValueError
+        expected[name] = digest
+        if isinstance(entry,dict):
+            sources.append((entry,local_path(staging,name),digest))
+            continue
+        source = local_path(folder.parent,".said-history/objects/"+digest[:2]+"/"+digest)
+        if hash_file(source) != digest:
+            raise ValueError("Damaged snapshot")
+        sources.append((source,local_path(staging,name),digest))
+    staging.mkdir()
+    try:
+        for source,target,digest in sources:
+            if isinstance(source, dict):
+                target.parent.mkdir(parents=True,exist_ok=True)
+                with target.open("xb") as dst:
+                    _stream(vault,source,dst)
+                    dst.flush()
+                    os.fsync(dst.fileno())
+            else:
+                _copy(source,target,digest)
+        if _files(staging)!=expected:
+            raise ValueError
+        rename_exclusive(staging,destination)
+    except Exception:
+        if staging.is_dir():
+            shutil.rmtree(staging)
+        raise
+    return {"count":len(entries)}

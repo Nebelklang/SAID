@@ -1,0 +1,54 @@
+SAID Noncommercial Source-Sharing License 1.0
+
+Copyright (c) 2026 SAID contributors. All rights reserved except as granted below.
+
+1. Scope
+This license covers the SAID SDK code and documentation distributed with this
+notice (the Software), including changes to those materials. Each contributor
+grants rights only to the material they are entitled to license. Separately
+licensed dependencies, tools, models, model weights, datasets, profiles, fonts,
+games and other third-party materials remain subject to their own terms.
+This license grants no rights to use another person's voice, likeness, marks
+or game assets. No sponsorship or endorsement is implied.
+
+2. Noncommercial use only
+Subject to these terms, you may use, study, copy, modify and share the Software
+worldwide, solely for noncommercial projects. No license fee is charged.
+You may not use the Software, directly or indirectly, for monetary compensation
+or commercial advantage, whether for yourself or another party. This includes
+selling copies, paid localization or consulting, business production or internal
+business use, paid access, commercial hosting, advertising revenue, sponsorship,
+subscriptions, and using the Software to create or support a monetized project.
+Providing the Software at no charge as part of a paid offering is also prohibited.
+Commercial use requires a separate prior written license from the relevant
+rights holders.
+
+3. Sharing
+You may redistribute the Software only free of charge under this same license.
+Retain this license and all copyright and attribution notices. Clearly identify
+modified releases and describe the changes. Do not impose additional terms or
+technical restrictions that prevent recipients from exercising these rights.
+
+If you distribute a modified version, include the complete corresponding source
+of that version with every copy, at no charge and under this same license.
+Provide the editable form used to make changes, including your modifications,
+build scripts and instructions needed to build and install that version.
+A link or offer to provide source later is insufficient. Generally available
+tools and independent third-party dependencies may be identified with versions
+and retrieval instructions instead of being bundled. Do not include secrets.
+When redistributing someone else's modified release, preserve its source bundle.
+No public posting or submission to the original project is required. Private
+changes that you do not distribute carry no source delivery obligation.
+
+4. Projects and output
+The noncommercial-use condition applies to projects using the Software.
+Using the Software does not by itself place your translations, recordings,
+artwork, project files or independent add-ons under this license or require
+you to disclose them. If you include any part of the Software in an output,
+these terms continue to apply to that part.
+
+5. Limits
+Permission ends upon breach. To the extent allowed by applicable law the
+Software is provided as is, without warranties of any kind, and contributors
+are not liable for loss arising from its use. Nothing here restricts mandatory
+rights or excludes liability that applicable law does not allow to be excluded.

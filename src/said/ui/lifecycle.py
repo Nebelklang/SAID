@@ -1,0 +1,131 @@
+"""Local owner actions and graceful shutdown of the WebUI."""
+import os
+import subprocess
+import sys
+import threading
+import time
+
+
+def supervise():
+    # Keep console-close deadlines away from the process writing project data.
+    if (os.name != "nt" or sys.argv[1:3] != ["ui", "serve"]
+            or not sys.stdout or not sys.stdout.isatty() or not sys.orig_argv[1:]):
+        return None
+    import ctypes
+    if not ctypes.windll.kernel32.GetConsoleWindow():
+        return None
+    child = subprocess.Popen([sys.executable, *sys.orig_argv[1:]],
+        env=dict(os.environ, SAID_CONSOLE_OWNER=str(os.getpid())),
+        creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        for line in child.stdout:
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+        return child.wait()
+    except KeyboardInterrupt:
+        # The detached worker observes parent exit even on a window close.
+        return 130
+
+
+def watch_console(stop):
+    pid = os.environ.pop("SAID_CONSOLE_OWNER", "")
+    if os.name != "nt" or not pid.isdecimal():
+        return
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = wintypes.HANDLE(kernel.OpenProcess(0x100000, False, int(pid)))
+    def wait():
+        if handle:
+            try:
+                kernel.WaitForSingleObject(handle, 0xffffffff)
+            finally:
+                kernel.CloseHandle(handle)
+        stop()
+    threading.Thread(target=wait, daemon=True).start()
+
+
+class Lifecycle:
+    def __init__(self, server, setup):
+        self.server = server
+        self.setup = setup
+        self.lock = threading.Condition()
+        self.pending = 0
+        self.closing = False
+        self.update_lock = threading.Lock()
+        self.offer = None
+        self.media = None
+
+    def enter(self):
+        with self.lock:
+            if self.closing:
+                return False
+            self.pending += 1
+            return True
+
+    def leave(self):
+        with self.lock:
+            self.pending -= 1
+            self.lock.notify_all()
+
+    def drain(self):
+        with self.lock:
+            self.closing = True
+            self.lock.wait_for(lambda: not self.pending)
+        self.setup.close_downloads()
+        if self.media:
+            self.media.close()
+        studio = getattr(self.server, "sound_studio", None)
+        if studio is not None:
+            with studio.busy:
+                pass
+        while self.setup.benchmarks.running:
+            time.sleep(.2)
+
+    def stop(self):
+        with self.lock:
+            if self.closing:
+                return
+            self.closing = True
+        def finish():
+            try:
+                self.drain()
+            finally:
+                self.server.shutdown()
+        threading.Thread(target=finish, daemon=True).start()
+
+    def handle(self, handler, data):
+        from . import updates
+        if handler.server.device or handler.client_address[0] not in ("127.0.0.1", "::1"):
+            return handler.json({"error":"local_only"}, 403)
+        if set(data) != {"action"}:
+            return handler.json({"error":"invalid_action"}, 400)
+        action = data["action"]
+        if self.media and action in ("dependencies","media","lava","moss"):
+            if action!="dependencies":
+                self.media.enqueue(action)
+            with self.media.lock:
+                status={"dependencies":dict(self.media.states),"offline":not self.media.online,
+                        "progress":dict(self.media.progress)}
+            return handler.json(status)
+        if action == "shutdown":
+            self.stop()
+            return handler.json({"closing":True})
+        if not self.update_lock.acquire(False):
+            return handler.json({"error":"busy"}, 409)
+        try:
+            if action == "check":
+                self.offer = None
+                self.offer = updates.check()
+                return handler.json({"version":self.offer, "installable":bool(self.offer and updates.enabled())})
+            if action == "install" and self.offer and updates.enabled():
+                updates.prepare(self.offer)
+                self.stop()
+                return handler.json({"closing":True})
+            return handler.json({"error":"unavailable"}, 409)
+        except Exception:
+            return handler.json({"error":"update_failed"}, 503)
+        finally:
+            self.update_lock.release()

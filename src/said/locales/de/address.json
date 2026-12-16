@@ -1,0 +1,4 @@
+{
+  "formal": "\\b(?:du|dir|dich|dein(?:e|en|em|er|es)?)\\b",
+  "informal": "\\bIhnen\\b|\\b(?:haben|sind|können|werden|wollen|möchten|kommen|gehen|bitte) Sie\\b"
+}

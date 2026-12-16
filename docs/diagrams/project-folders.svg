@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="620" viewBox="0 0 1000 620" role="img" aria-labelledby="layout-title layout-desc">
+<title id="layout-title">One shared source</title>
+<desc id="layout-desc">A project keeps one source file and separate workspaces per language. Original videos and recordings stay in place.</desc>
+<defs>
+<linearGradient id="depth" x2="95%" y2="100%"><stop stop-color="#142941"/><stop offset="1" stop-color="#080f21"/></linearGradient>
+<linearGradient id="spine"><stop stop-color="#6df4d7"/><stop offset="1" stop-color="#8baaff"/></linearGradient>
+</defs>
+<rect y="1" x="0" width="1000" height="620" rx="28" fill="url(#depth)"/>
+<g font-family="Segoe UI, Arial, sans-serif">
+<text x="45" y="59" font-weight="700" text-anchor="start" font-size="22" letter-spacing="2" fill="#67efd2">PROJECT FOLDERS</text>
+<text x="954" y="58" font-weight="600" text-anchor="end" font-size="20" letter-spacing="2" fill="#aabcce">EXAMPLE</text>
+<path d="M50 111L90 112L102 124L149 122L149 194L51 192Z" fill="none" stroke="#67efd2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+<text x="183" y="168" font-weight="600" text-anchor="start" font-size="44" letter-spacing="0" fill="#f2f6fd">Harbour</text>
+<text x="949" y="165" font-weight="450" text-anchor="end" font-size="26" letter-spacing="0" fill="#aabcce">3 target languages</text>
+<path d="M99 200L100 469M99 253L189 252M99 325L189 326M99 399L189 400M100 469L187 469" fill="none" stroke="#2a4057" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="189" cy="252" r="11" fill="#1c374a"/>
+<circle cx="189" cy="252" r="5" fill="#67efd2"/>
+<text x="220" y="261" font-weight="620" text-anchor="start" font-size="32" letter-spacing="0" fill="#67efd2">source.json</text>
+<text x="557" y="262" font-weight="490" text-anchor="start" font-size="31" letter-spacing="0" fill="#f2f6fd">Shared dialogue</text>
+<circle cx="187" cy="325" r="11" fill="#1c374a"/>
+<circle cx="187" cy="325" r="5" fill="#ffc683"/>
+<text x="221" y="335" font-weight="620" text-anchor="start" font-size="32" letter-spacing="0" fill="#ffc683">job-de</text>
+<text x="557" y="335" font-weight="490" text-anchor="start" font-size="31" letter-spacing="0" fill="#f2f6fd">German</text>
+<circle cx="188" cy="399" r="11" fill="#1c374a"/>
+<circle cx="188" cy="399" r="5" fill="#ffc683"/>
+<text x="220" y="409" font-weight="620" text-anchor="start" font-size="32" letter-spacing="0" fill="#ffc683">job-fr</text>
+<text x="557" y="408" font-weight="490" text-anchor="start" font-size="31" letter-spacing="0" fill="#f2f6fd">French</text>
+<circle cx="188" cy="470" r="11" fill="#1c374a"/>
+<circle cx="188" cy="470" r="5" fill="#ffc683"/>
+<text x="220" y="480" font-weight="620" text-anchor="start" font-size="32" letter-spacing="0" fill="#ffc683">job-ja</text>
+<text x="556" y="482" font-weight="490" text-anchor="start" font-size="31" letter-spacing="0" fill="#f2f6fd">Japanese</text>
+<path d="M46 524L949 525" fill="none" stroke="#2a4057" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<text x="46" y="578" font-weight="480" text-anchor="start" font-size="30" letter-spacing="0" fill="#aabcce">Large media files stay in the original folder.</text>
+
+</g>
+</svg>

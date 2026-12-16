@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAID</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" id="home" href="#/library" aria-label="SAID"><svg viewBox="0 0 96 30" width="96" height="30" aria-hidden="true">
+      <g fill="#f5fbff">
+        <path d="M25 4H9C4.6 4 2 6.6 2 10.5S4.6 17 9 17H18C19.6 17 20.5 17.7 20.5 19S19.6 21 18 21H2V26H18C22.7 26 25.5 23.3 25.5 19S22.7 12 18 12H9C7.7 12 7 11.5 7 10.5S7.7 9 9 9H22Z"/>
+        <path d="M27 26 37.5 4H44L54.5 26H48.5L40.75 9.5 33 26Z"/>
+        <path fill-rule="evenodd" d="M68 4H81C89 4 94 8.3 94 15S89 26 81 26H68Z M73.5 9V21H81C85.8 21 88.5 18.9 88.5 15S85.8 9 81 9Z"/>
+      </g><g fill="#8df2d1"><path d="M37 18H44.5L46.5 22H35Z"/><path d="M58 4H63V26H58Z"/></g>
+      <path d="M77 14V16M81 11.5V18.5M85 13.5V16.5" fill="none" stroke="#8df2d1" stroke-width="2" stroke-linecap="round"/></svg><small lang="en">by nebelklang</small></a>
+    <select id="workspaces" aria-label="Workspace"></select>
+    <div class="statusline"><span id="host"></span><span class="pill" id="live" hidden></span><span class="pill" id="gpu"></span></div>
+    <select id="language" aria-label="Interface language"></select>
+    <button id="jump" disabled type="button" aria-haspopup="dialog"></button>
+    <button id="help" disabled type="button" aria-label="Shortcuts">?</button>
+  </header>
+  <div class="shell">
+    <nav id="navigation"></nav>
+    <main id="main">
+      <section id="startup" class="stack">
+        <h1 role="status"><!--startup:title--> <small lang="en">Starting SAID</small></h1>
+        <progress aria-label="SAID"></progress>
+        <details>
+          <summary><!--startup:summary--> <span lang="en">Still waiting?</span></summary>
+          <p><!--startup:hint--></p>
+          <p lang="en">Check that SAID is running and JavaScript is allowed for this local page.</p>
+          <a href=""><!--startup:retry--> <span lang="en">Reload</span></a>
+        </details>
+      </section>
+    </main>
+  </div>
+  <p id="notice" role="status" hidden></p>
+  <dialog id="shortcuts" aria-labelledby="shortcuts-title">
+    <div class="section-head help-heading">
+      <h2 id="shortcuts-title"></h2>
+      <button id="close-help" type="button" data-copy="close"></button>
+    </div>
+    <h3 data-copy="shortcuts"></h3>
+    <dl id="keys"></dl>
+    <label class="inline"><input id="shortcut-toggle" type="checkbox"><span data-copy="enableKeys"></span></label>
+  </dialog>
+</body>
+</html>

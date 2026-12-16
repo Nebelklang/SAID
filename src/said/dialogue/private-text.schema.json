@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:said:dialogue:text-pack:private:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "work",
+    "entries"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "said.dialogue.text-pack.private.v1"
+      ]
+    },
+    "work": {
+      "$ref": "urn:said:dialogue:map:v1#/$defs/id"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "locale",
+          "table",
+          "key",
+          "text"
+        ],
+        "properties": {
+          "locale": {
+            "$ref": "urn:said:dialogue:map:v1#/$defs/locale"
+          },
+          "table": {
+            "$ref": "urn:said:dialogue:map:v1#/$defs/id"
+          },
+          "key": {
+            "$ref": "urn:said:dialogue:map:v1#/$defs/lookup"
+          },
+          "namespace": {
+            "$ref": "urn:said:dialogue:map:v1#/$defs/lookup"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16000
+          }
+        }
+      }
+    }
+  }
+}

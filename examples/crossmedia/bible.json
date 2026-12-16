@@ -1,0 +1,97 @@
+{
+  "schema": "said.bible.profile.v1",
+  "production": {
+    "universe": "morrow-sea",
+    "work": "copper-rain-map",
+    "edition": "first-edition",
+    "medium": "game",
+    "target_locale": "en-GB",
+    "active_franchises": ["brass-reef"],
+    "active_continuities": ["reef-prime"],
+    "active_lines": ["reef-games"],
+    "active_localization_line": "en-GB:interactive",
+    "spoiler_policy": "release_order",
+    "cutoff_work": "copper-rain-map"
+  },
+  "units": {
+    "harbour/greeting": {"scene": "harbour", "terms": ["concept:beacon"], "characters": ["character:ora"], "mapping_complete": true, "order": 1},
+    "harbour/shadow": {"scene": "harbour", "characters": ["character:visitor"], "mapping_complete": true, "order": 2},
+    "harbour/claim": {"scene": "harbour", "characters": ["character:ora"], "mapping_complete": true, "order": 3}
+  },
+  "layers": [
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "morrow-sea", "level": "universe", "revision": 1},
+      "entries": [
+        {"id": "sea-physics", "kind": "world_fact", "revision": 1, "status": "confirmed", "source": {"ref": "invented-world-guide", "revision": "1"}, "scope": {}, "cross_continuity": true, "subject": "sea", "predicate": "tides", "value": "The sea has three daily tides."}
+      ]
+    },
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "brass-reef", "level": "franchise", "revision": 1, "parents": [{"id": "morrow-sea", "min_revision": 1}]},
+      "entries": [
+        {"id": "ora-name", "kind": "world_fact", "category": "proper_name", "revision": 1, "status": "confirmed", "source": {"ref": "invented-character-guide", "revision": "1"}, "scope": {}, "subject": "character:ora", "predicate": "name", "value": "Ora"},
+        {"id": "beacon-name", "kind": "localization_decision", "category": "term", "revision": 1, "status": "confirmed", "source": {"ref": "invented-term-guide", "revision": "1"}, "scope": {"terms": ["concept:beacon"], "locales": ["en-GB"]}, "references": ["concept:beacon"], "check": {"kind": "contains", "value": "beacon"}}
+      ]
+    },
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "tin-comet", "level": "franchise", "revision": 1, "parents": [{"id": "morrow-sea", "min_revision": 1}]},
+      "entries": []
+    },
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "reef-prime", "level": "continuity", "revision": 1, "parents": [{"id": "brass-reef", "min_revision": 1}]},
+      "entries": [
+        {"id": "prime-loyalty", "kind": "world_fact", "revision": 1, "status": "confirmed", "source": {"ref": "invented-plot-guide", "revision": "1"}, "scope": {}, "subject": "character:ora", "predicate": "loyal", "value": false},
+        {"id": "visitor-reveal", "kind": "world_fact", "revision": 1, "status": "confirmed", "source": {"ref": "invented-series-outline", "revision": "1"}, "scope": {}, "subject": "character:visitor", "predicate": "name", "value": "Venn", "revealed_in": {"work": "windows-brass-reef"}, "preserve_ambiguity": true, "spoiler_aliases": ["Venn", "Venn's"]},
+        {"id": "ora-belief", "kind": "character_belief", "revision": 1, "status": "confirmed", "source": {"ref": "invented-plot-guide", "revision": "1"}, "scope": {}, "subject": "character:visitor", "predicate": "loyal", "holder": "character:ora", "value": true},
+        {"id": "ora-denial", "kind": "utterance_claim", "revision": 1, "status": "confirmed", "source": {"ref": "invented-dialogue", "revision": "1"}, "scope": {}, "subject": "character:ora", "predicate": "met-visitor", "value": false, "unit": "harbour/claim"}
+      ]
+    },
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "reef-screen-reboot", "level": "continuity", "revision": 1, "parents": [{"id": "brass-reef", "min_revision": 1}]},
+      "entries": [
+        {"id": "reboot-name", "kind": "world_fact", "category": "proper_name", "revision": 1, "status": "confirmed", "source": {"ref": "invented-film-guide", "revision": "1"}, "scope": {}, "subject": "character:ora", "predicate": "name", "value": "Orren", "overrides": [{"target_id": "ora-name", "target_revision": 1, "reason": "reboot_rename"}]}
+      ]
+    },
+    {"schema": "said.bible.layer.v1", "layer": {"id": "reef-games", "level": "line", "revision": 1, "parents": [{"id": "brass-reef", "min_revision": 1}]}, "entries": []},
+    {"schema": "said.bible.layer.v1", "layer": {"id": "reef-animation", "level": "line", "revision": 1, "parents": [{"id": "brass-reef", "min_revision": 1}]}, "entries": []},
+    {"schema": "said.bible.layer.v1", "layer": {"id": "reef-features", "level": "line", "revision": 1, "parents": [{"id": "brass-reef", "min_revision": 1}]}, "entries": []},
+    {"schema": "said.bible.layer.v1", "layer": {"id": "comet-anthology", "level": "line", "revision": 1, "parents": [{"id": "tin-comet", "min_revision": 1}]}, "entries": []},
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "en-GB:interactive", "level": "localization_line", "revision": 1, "parents": [{"id": "brass-reef", "min_revision": 1}], "scope_defaults": {"locales": ["en-GB"], "localization_lines": ["en-GB:interactive"]}},
+      "entries": []
+    },
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "en-GB:screen", "level": "localization_line", "revision": 1, "parents": [{"id": "brass-reef", "min_revision": 1}], "scope_defaults": {"locales": ["en-GB"], "localization_lines": ["en-GB:screen"]}},
+      "entries": [
+        {"id": "screen-term", "kind": "localization_decision", "category": "term", "revision": 1, "status": "confirmed", "source": {"ref": "invented-screen-style", "revision": "1"}, "scope": {"terms": ["concept:beacon"]}, "references": ["concept:beacon"], "check": {"kind": "contains", "value": "signal lantern"}, "overrides": [{"target_id": "beacon-name", "target_revision": 1, "reason": "medium_localization_policy"}]}
+      ]
+    },
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "copper-rain-map", "level": "work", "revision": 1, "parents": [{"id": "reef-prime", "min_revision": 1}, {"id": "reef-games", "min_revision": 1}], "medium": "game", "release_order": {"date": "2022-03-01", "sequence": 1}, "chronology_by_continuity": {"reef-prime": {"era": "reef-age", "rank": 20}}, "franchises": ["brass-reef"], "continuities": ["reef-prime"], "lines": ["reef-games"]},
+      "entries": []
+    },
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "windows-brass-reef", "level": "work", "revision": 1, "parents": [{"id": "reef-prime", "min_revision": 1}, {"id": "reef-animation", "min_revision": 1}], "medium": "series", "release_order": {"date": "2023-02-01", "sequence": 2}, "chronology_by_continuity": {"reef-prime": {"era": "reef-age", "rank": 10}}, "franchises": ["brass-reef"], "continuities": ["reef-prime"], "lines": ["reef-animation"]},
+      "entries": []
+    },
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "lantern-under-noon", "level": "work", "revision": 1, "parents": [{"id": "reef-screen-reboot", "min_revision": 1}, {"id": "reef-features", "min_revision": 1}], "medium": "film", "release_order": {"date": "2024-01-01", "sequence": 3}, "chronology_by_continuity": {"reef-screen-reboot": {"era": "screen-age", "rank": 1}}, "franchises": ["brass-reef"], "continuities": ["reef-screen-reboot"], "lines": ["reef-features"]},
+      "entries": []
+    },
+    {
+      "schema": "said.bible.layer.v1",
+      "layer": {"id": "islands-tin-comet", "level": "work", "revision": 1, "parents": [{"id": "reef-screen-reboot", "min_revision": 1}, {"id": "reef-features", "min_revision": 1}, {"id": "comet-anthology", "min_revision": 1}], "medium": "game", "release_order": {"date": "2024-06-01", "sequence": 4}, "chronology_by_continuity": null, "franchises": ["brass-reef", "tin-comet"], "continuities": ["reef-screen-reboot"], "lines": ["reef-features", "comet-anthology"]},
+      "entries": []
+    },
+    {"schema": "said.bible.layer.v1", "layer": {"id": "first-edition", "level": "edition", "revision": 1, "parents": [{"id": "copper-rain-map", "min_revision": 1}]}, "entries": []}
+  ]
+}

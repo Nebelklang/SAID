@@ -1,0 +1,42 @@
+[
+  {
+    "id": "source",
+    "legacy": "quelle",
+    "receipt": "00-source/receipt.json"
+  },
+  {
+    "id": "separation",
+    "legacy": "trennung",
+    "receipt": "01-audio/sep/receipt.json"
+  },
+  {
+    "id": "analysis",
+    "legacy": "analyse",
+    "receipt": "03-analysis/lines.json"
+  },
+  {
+    "id": "roles",
+    "legacy": "rollen",
+    "receipt": "04-refs/refs.json"
+  },
+  {
+    "id": "speaker_check",
+    "legacy": "sicht",
+    "receipt": "08-sicht/receipt.json"
+  },
+  {
+    "id": "render",
+    "legacy": "tts",
+    "receipt": "05-tts/tts-check.json"
+  },
+  {
+    "id": "mix",
+    "legacy": "mix",
+    "receipt": "07-mix/receipt.json"
+  },
+  {
+    "id": "notes",
+    "legacy": "notizen",
+    "receipt": "notes/receipt.json"
+  }
+]

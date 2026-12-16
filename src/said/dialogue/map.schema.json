@@ -1,0 +1,836 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:said:dialogue:map:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "inherits",
+    "work",
+    "build",
+    "revision",
+    "normalization",
+    "locales",
+    "scenes",
+    "characters",
+    "roles",
+    "tables",
+    "audio_patterns"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "said.dialogue.map.v1"
+      ]
+    },
+    "inherits": {
+      "$ref": "#/$defs/inherits"
+    },
+    "work": {
+      "$ref": "#/$defs/id"
+    },
+    "build": {
+      "$ref": "#/$defs/id"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "normalization": {
+      "type": "string",
+      "enum": [
+        "nfc-space-v1"
+      ]
+    },
+    "localization_line": {
+      "$ref": "#/$defs/id"
+    },
+    "locales": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/locale"
+      },
+      "maxItems": 128,
+      "minItems": 1
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
+    "characters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/role"
+      }
+    },
+    "tables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/table"
+      }
+    },
+    "audio_patterns": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/audio_pattern"
+      }
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/line"
+      }
+    },
+    "shards": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/shard"
+      },
+      "maxItems": 256
+    },
+    "packs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/part"
+      },
+      "maxItems": 16000
+    },
+    "reference_cut_id": {
+      "$ref": "#/$defs/id"
+    },
+    "cuts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/part"
+      },
+      "maxItems": 512
+    },
+    "title_id": {
+      "$ref": "#/$defs/id"
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "lines"
+      ]
+    },
+    {
+      "required": [
+        "shards"
+      ]
+    },
+    {
+      "required": [
+        "packs"
+      ]
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^(?:[a-f0-9]{64})$"
+    },
+    "locale": {
+      "type": "string",
+      "pattern": "^(?:[a-z]{2,8}(?:-[A-Za-z0-9]{1,8})*)$"
+    },
+    "pattern": {
+      "type": "string",
+      "pattern": "^(?:(?:[A-Za-z0-9_{}.-]+/)*[A-Za-z0-9_{}.-]+)$",
+      "maxLength": 240
+    },
+    "lookup": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9_.$/+-]{0,240})$"
+    },
+    "inherits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "version"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string",
+          "enum": [
+            "said.game.profile.v1",
+            "said.media.format.v1"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(?:[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?)$"
+        }
+      }
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start_ms",
+        "end_ms"
+      ],
+      "properties": {
+        "start_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_ms": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "ref"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "picture",
+            "dialogue_context",
+            "politeness",
+            "voice_similarity",
+            "credits",
+            "source_metadata",
+            "review"
+          ]
+        },
+        "ref": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "confidence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "archive": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "maxItems": 16
+        }
+      }
+    },
+    "role": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scene",
+        "descriptor",
+        "ordinal"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "scene": {
+          "$ref": "#/$defs/id"
+        },
+        "descriptor": {
+          "type": "string",
+          "enum": [
+            "announcer",
+            "bystander",
+            "child",
+            "clerk",
+            "driver",
+            "guard",
+            "medic",
+            "narrator",
+            "officer",
+            "operator",
+            "passenger",
+            "soldier",
+            "speaker",
+            "vendor",
+            "worker"
+          ]
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999
+        },
+        "merge_into": {
+          "$ref": "#/$defs/id"
+        },
+        "voice_cast": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/locale"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "labels": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/locale"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "announcer",
+              "bystander",
+              "child",
+              "clerk",
+              "driver",
+              "guard",
+              "medic",
+              "narrator",
+              "officer",
+              "operator",
+              "passenger",
+              "soldier",
+              "speaker",
+              "vendor",
+              "worker"
+            ]
+          }
+        },
+        "attribution": {
+          "$ref": "#/$defs/identity"
+        }
+      }
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "format",
+        "authority"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "format": {
+          "type": "string",
+          "pattern": "^(?:locres|srt|ass|webvtt|private|gettext|renpy|unity-raw-text|rage-rpf9-caption-table|ink-json|x-[a-z][a-z0-9-]{0,62})$"
+        },
+        "authority": {
+          "type": "string",
+          "enum": [
+            "official",
+            "transcript",
+            "adaptation"
+          ]
+        },
+        "pattern": {
+          "$ref": "#/$defs/pattern"
+        },
+        "key_mode": {
+          "type": "string",
+          "enum": [
+            "literal",
+            "sha256",
+            "opaque_id",
+            "hashed_key"
+          ]
+        },
+        "stream": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      }
+    },
+    "audio_pattern": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "pattern"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "pattern": {
+          "$ref": "#/$defs/pattern"
+        }
+      }
+    },
+    "text_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "table",
+        "sha256",
+        "chars",
+        "words"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "table": {
+          "$ref": "#/$defs/id"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/@#$%+-]{1,64}$"
+        },
+        "namespace": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/@#$%+-]{0,64}$"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "chars": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "words": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_window": {
+          "$ref": "#/$defs/span"
+        },
+        "kh": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "audio_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "pattern",
+        "key",
+        "sha256",
+        "duration_ms"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "pattern": {
+          "$ref": "#/$defs/id"
+        },
+        "key": {
+          "$ref": "#/$defs/lookup"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "speech": {
+          "$ref": "#/$defs/span"
+        },
+        "speech_samples": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start_sample", "end_sample", "sample_rate"],
+          "properties": {
+            "start_sample": {"type": "integer", "minimum": 0},
+            "end_sample": {"type": "integer", "minimum": 1},
+            "sample_rate": {"type": "integer", "minimum": 1}
+          }
+        },
+        "clip": {
+          "$ref": "#/$defs/span"
+        },
+        "alternate": {
+          "type": "boolean"
+        },
+        "timing_state": {
+          "type": "string",
+          "enum": [
+            "review"
+          ]
+        }
+      }
+    },
+    "language": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text_state"
+      ],
+      "properties": {
+        "text_state": {
+          "type": "string",
+          "enum": [
+            "available",
+            "absent",
+            "unknown",
+            "withheld"
+          ]
+        },
+        "texts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_ref"
+          },
+          "maxItems": 64
+        },
+        "audio": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/audio_ref"
+          },
+          "maxItems": 64
+        },
+        "asr": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "hash_src",
+            "norm_sha256"
+          ],
+          "properties": {
+            "hash_src": {
+              "type": "string",
+              "enum": [
+                "asr_verified"
+              ]
+            },
+            "norm_sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        }
+      }
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start_ms",
+        "end_ms",
+        "basis"
+      ],
+      "properties": {
+        "start_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "cue",
+            "engine",
+            "edit"
+          ]
+        },
+        "clock": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "subtitle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "locale",
+        "text_ref",
+        "start_ms",
+        "end_ms"
+      ],
+      "properties": {
+        "locale": {
+          "$ref": "#/$defs/locale"
+        },
+        "text_ref": {
+          "$ref": "#/$defs/id"
+        },
+        "start_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "clock": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "occurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scene"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "scene": {
+          "$ref": "#/$defs/id"
+        },
+        "mission": {
+          "$ref": "#/$defs/id"
+        },
+        "chapters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true,
+          "maxItems": 128
+        },
+        "episode": {
+          "$ref": "#/$defs/id"
+        },
+        "trigger": {
+          "$ref": "#/$defs/id"
+        },
+        "branch": {
+          "$ref": "#/$defs/id"
+        },
+        "speaker": {
+          "$ref": "#/$defs/id"
+        },
+        "addressee": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "maxItems": 32
+        },
+        "attribution": {
+          "$ref": "#/$defs/identity"
+        },
+        "engine": {
+          "$ref": "#/$defs/engine"
+        },
+        "subtitles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/subtitle"
+          },
+          "maxItems": 128
+        },
+        "take": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/locale"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "emotion": {
+          "type": "string",
+          "enum": [
+            "neutral",
+            "happy",
+            "sad",
+            "angry",
+            "fearful",
+            "surprised",
+            "disgusted",
+            "tense",
+            "tender"
+          ]
+        },
+        "nonverbal": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "breath",
+              "cough",
+              "cry",
+              "gasp",
+              "grunt",
+              "laugh",
+              "scream",
+              "sigh",
+              "sob"
+            ]
+          },
+          "maxItems": 8
+        },
+        "cut": {
+          "$ref": "#/$defs/span"
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "occurrences",
+        "languages"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "bark",
+            "cutscene",
+            "ambient",
+            "narration",
+            "interactive",
+            "nonverbal"
+          ]
+        },
+        "occurrences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/occurrence"
+          },
+          "minItems": 1
+        },
+        "languages": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/locale"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/language"
+          }
+        }
+      }
+    },
+    "shard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prefix",
+        "sha256",
+        "count"
+      ],
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{2})$"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "encoding",
+        "sha256",
+        "count"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,80}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "core",
+            "locale",
+            "cut"
+          ]
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "zstd",
+            "jsonl"
+          ]
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        },
+        "first": {
+          "$ref": "#/$defs/id"
+        },
+        "last": {
+          "$ref": "#/$defs/id"
+        },
+        "units": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1
+        },
+        "core": {
+          "$ref": "#/$defs/id"
+        },
+        "locale": {
+          "$ref": "#/$defs/locale"
+        },
+        "cut": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,80}$"
+        }
+      }
+    }
+  }
+}

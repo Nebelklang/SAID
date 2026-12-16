@@ -1,0 +1,6 @@
+{
+  "media.matroska_default_tag_1": "und",
+  "latin.trace_label_1": "[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?: [A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*[!?]?",
+  "latin.dialogue_alarm_1": "(?:^|[.!?]\\s+)(?:help|hilfe|get down|run|duck|watch out|look out|achtung|runter|weg hier|in deckung|lauf|i['’]ve been shot|i['’]m hit)\\s*[!！]",
+  "media.undetermined_locale_1": "und"
+}

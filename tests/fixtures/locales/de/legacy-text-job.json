@@ -1,0 +1,89 @@
+{
+  "text-job.json": {
+    "schema": "gamedub.text-job.v1",
+    "quelle": {
+      "pfad": "__SOURCE__",
+      "sha256": "__HASH__",
+      "format": "json"
+    },
+    "referenz": null,
+    "quellsprache": "en",
+    "zielsprache": "en-GB",
+    "profil": "generic",
+    "erstellt": "2020-01-01T00:00:00+00:00"
+  },
+  "01-inventar/receipt.json": {
+    "schema": "gamedub.text-job.inventar.v1",
+    "eintraege": [
+      {
+        "id": "menu/a",
+        "namespace": "menu",
+        "key": "a",
+        "quelle": "Open {0}",
+        "token": [
+          "{0}"
+        ],
+        "referenz": null,
+        "silben_quelle": 2,
+        "kontext": {
+          "vorher": null,
+          "nachher": null,
+          "gleiche_quelle": []
+        }
+      }
+    ],
+    "quelle_sha256": "__HASH__",
+    "anzahl": 1,
+    "warnungen": []
+  },
+  "02-fragen/questions.json": {
+    "fragen": [
+      {
+        "art": "mehrdeutig",
+        "frage_id": "question-1",
+        "quelle": "Open {0}",
+        "ids": [
+          "menu/a"
+        ],
+        "kandidaten": [
+          {
+            "text": "Unlock {0}",
+            "ids": [
+              "menu/a"
+            ]
+          }
+        ],
+        "geltung_vorschlag": "begriff"
+      }
+    ]
+  },
+  "antworten.json": {
+    "schema": "gamedub.text-job.antworten.v1",
+    "antworten": [
+      {
+        "frage_id": "question-1",
+        "wert": "Unlock {0}",
+        "geltung": {
+          "art": "begriff",
+          "quelle": "Open {0}"
+        },
+        "von": "reviewer",
+        "zeit": "2020-01-01T00:00:00+00:00"
+      }
+    ]
+  },
+  "03-uebersetzung/uebersetzungen.json": {
+    "uebersetzungen": {
+      "menu/a": {
+        "text": "Unlock {0}",
+        "von": "reviewer",
+        "zeit": "2020-01-01T00:00:00+00:00",
+        "pruefung": {
+          "ok": true,
+          "fehler": [],
+          "warnungen": []
+        }
+      }
+    }
+  }
+}

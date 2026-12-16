@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:said:dialogue:shard:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "work",
+    "build",
+    "revision",
+    "prefix",
+    "lines"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "said.dialogue.shard.v1"
+      ]
+    },
+    "work": {
+      "$ref": "urn:said:dialogue:map:v1#/$defs/id"
+    },
+    "build": {
+      "$ref": "urn:said:dialogue:map:v1#/$defs/id"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "prefix": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{2})$"
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:said:dialogue:map:v1#/$defs/line"
+      },
+      "minItems": 1
+    }
+  }
+}

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 318" role="img" aria-labelledby="name details">
+<title id="name">Lettering a comic in English and German</title>
+<desc id="details">An illustrated night train at a rainy station. The same speech bubble holds All aboard! on one line and Alle einsteigen! on two lines. The sliding door sound changes from HISSS to ZISCH.</desc>
+<rect y="0" x="1" width="960" height="318" rx="18" fill="#101d32"/>
+<g font-family="Arial, sans-serif">
+<text x="21" y="35" font-size="17" font-weight="700" fill="#82e6d2">ENGLISH</text>
+<rect x="16" y="52" width="456" height="250" rx="12" fill="#28425b"/>
+<circle cx="382" cy="111" r="44" fill="#ffce88"/>
+<path d="M16 179L266 179L266 125L307 123L307 151L340 152L341 133L353 133L352 128L356 128L355 133L380 133L379 156L406 155L405 116L439 115L439 154L472 156L472 272L16 272Z" fill="#17283c"/>
+<path d="M27 276L459 275M28 286L459 285" stroke="#78b8b8" stroke-width="3"/>
+<path d="M38 178L296 178Q327 178 344 209L365 251Q370 263 351 265L37 265Z" fill="#ebb16e"/>
+<path d="M295 187Q318 188 333 213L342 230L294 228ZM47 191L116 189L116 228L48 229ZM129 190L198 190L197 230L128 230ZM212 188L249 188L249 263L213 264ZM257 186L283 186L283 263L256 264Z" fill="#213951"/>
+<path d="M37 240L199 239M293 238L347 239" stroke="#bb4c40" stroke-width="7"/>
+<circle cx="345" cy="252" r="6" fill="#fff7c0"/>
+<circle cx="88" cy="206" r="9" fill="#80c7ce"/>
+<path d="M72 227Q86 201 103 229" fill="#80c7ce"/>
+<path d="M41 115Q41 68 145 67Q251 66 250 116Q251 165 135 162L98 189L108 160Q40 155 41 115" fill="#fff7df" stroke="#101d32" stroke-width="4"/>
+<g font-size="26" text-anchor="middle" font-weight="700" fill="#13243a">
+<text x="146" y="126">All aboard!</text>
+</g>
+<path d="M215 223L239 213L236 228L279 209L270 222L300 215" fill="none" stroke="#85e0d3" stroke-width="4"/>
+<text x="252" y="252" font-size="21" font-weight="700" text-anchor="middle" fill="#ffffff">HISSS</text>
+<path d="M402 267L402 205M377 204Q402 152 427 204Z" fill="#e07565" stroke="#e07565" stroke-width="5"/>
+<path d="M283 74L272 99M312 104L302 124M454 70L439 99M414 135L401 163M447 185L433 211M368 171L355 195" stroke="#a1cad9" stroke-width="2" stroke-linecap="round"/>
+<text x="493" y="35" font-size="17" font-weight="700" fill="#82e6d2">GERMAN</text>
+<rect x="488" y="50" width="456" height="250" rx="12" fill="#28425b"/>
+<circle cx="853" cy="110" r="44" fill="#ffce88"/>
+<path d="M487 180L738 179L739 124L780 124L778 152L813 151L813 133L825 135L825 129L827 129L827 133L852 135L851 156L879 156L878 115L911 115L912 155L944 154L944 274L488 272Z" fill="#17283c"/>
+<path d="M501 276L930 276M500 286L931 285" stroke="#78b8b8" stroke-width="3"/>
+<path d="M509 179L767 179Q798 179 815 210L836 250Q842 263 824 264L508 264Z" fill="#ebb16e"/>
+<path d="M768 188Q791 187 804 212L813 229L766 228ZM520 190L588 191L588 230L520 229ZM600 191L668 190L669 230L599 229ZM685 187L721 186L721 263L684 265ZM729 188L756 187L754 264L730 264Z" fill="#213951"/>
+<path d="M508 239L670 240M765 238L821 239" stroke="#bb4c40" stroke-width="7"/>
+<circle cx="818" cy="253" r="6" fill="#fff7c0"/>
+<circle cx="561" cy="205" r="9" fill="#80c7ce"/>
+<path d="M543 228Q557 202 574 228" fill="#80c7ce"/>
+<path d="M514 116Q513 66 618 66Q722 67 723 117Q722 164 605 162L571 190L580 158Q512 155 514 116" fill="#fff7df" stroke="#101d32" stroke-width="4"/>
+<g font-size="26" text-anchor="middle" font-weight="700" fill="#13243a">
+<text x="617" y="111">Alle</text><text x="619" y="140">einsteigen!</text>
+</g>
+<path d="M687 223L712 214L708 228L750 210L741 221L771 214" fill="none" stroke="#85e0d3" stroke-width="4"/>
+<text x="723" y="251" font-size="21" font-weight="700" text-anchor="middle" fill="#ffffff">ZISCH</text>
+<path d="M872 267L873 206M849 206Q874 154 900 205Z" fill="#e07565" stroke="#e07565" stroke-width="5"/>
+<path d="M755 74L743 100M785 103L774 124M926 70L911 101M886 133L872 164M917 185L905 211M839 172L829 195" stroke="#a1cad9" stroke-width="2" stroke-linecap="round"/>
+</g>
+</svg>

@@ -1,0 +1,123 @@
+# Windows setup and repair
+
+Extract the ZIP into a writable folder. Use 64-bit Python 3.12 with pip
+and venv. For speech or studio install the
+[Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
+first. For offline use, transfer the signed x64 installer separately and
+wait for Python setup to finish before starting it. Double-click Start-SAID.cmd. Choose 1 for text, 2 for local
+transcription or 3 for image and audio editing plus transcription.
+Use only a release from a trusted source. The launcher installs packages
+into a per-user environment for this version. Setup does not install models.
+
+For offline operation, on a connected Windows computer with the same Python
+version prepare wheels in the extracted folder before transferring it.
+
+```powershell
+py -3.12 -m pip wheel --wheel-dir wheelhouse "setuptools>=70,<81" wheel cryptography ".[speech,audio,texture,print-reader,print-translation,print-psd]"
+```
+
+Include the wheelhouse directory when transferring. The launcher uses
+it automatically and does not fall back to a network download. If a
+dependency is missing, rebuild the wheelhouse on the connected machine.
+For a check or repair, open a terminal in the extracted folder.
+
+```powershell
+.\Start-SAID.cmd --features studio --offline --check
+.\Start-SAID.cmd --features studio --offline --repair --check
+```
+
+For media import, supply trusted ffmpeg.exe and ffprobe.exe in tools
+or on PATH. Select a local Faster Whisper directory in model setup.
+It needs config.json, model.bin, tokenizer.json and the vocabulary files
+from the same model. Start with a short recording. Confirm the dialogue
+track and check the first and last words before starting a long job.
+Hosts with the optional Parakeet v3 worker can also select a local
+`parakeet-tdt-0.6b-v3.nemo` file. Keep Faster Whisper configured for
+unsupported languages and uncertain passages. The public installer does
+not install the Parakeet worker or a voice synthesis engine.
+Do not infer their availability from a catalogue entry.
+
+## Manual offline setup
+
+Provision setuptools 70+ and wheel in a Python 3.12+ environment from local packages.
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install --no-index --find-links wheelhouse setuptools wheel
+.venv\Scripts\python.exe -m pip install --no-index --no-build-isolation --no-deps .
+.venv\Scripts\said.exe --help
+.venv\Scripts\said.exe agent check
+```
+
+On POSIX use `.venv/bin/python` and `.venv/bin/said`. Activate the environment for workflow examples.
+
+```sh
+python examples/run_example.py --output example-run
+```
+
+| Capability | Input |
+| --- | --- |
+| Text | Supplied translations, JSON or LOCRES |
+| Bible | Versioned facts and editorial decisions |
+| Review | Existing WAV comparisons |
+| Profiles | Structural metadata, [schema and profiles](game-profiles.md) |
+
+Release status: [build report](../RELEASE-REPORT.json).
+
+## Optional image tools
+
+The minimal installation above covers the text demo. For the image editor
+and local OCR, first provision the optional dependencies and their wheels
+for your Python version in the local wheelhouse. From the release directory
+with the same environment active, install the texture extra.
+
+```sh
+python -m pip install --no-index --find-links wheelhouse --no-build-isolation ".[texture]"
+```
+
+Check the output for missing wheels. Stop if installation fails. The
+extra installs libraries only. Under **Models > Texture AI**, choose
+**Read text · OCR**, select compatible local PP-OCRv6 files and use
+**Save paths**. Check the displayed model status before opening a page.
+If the files are missing, use manual regions. A separate download
+requires the user's decision and the applicable model terms.
+
+For layered PSD, EPUB preview or local translation, review the separate
+`print-psd`, `print-reader` and `print-translation` extras in `pyproject.toml`.
+None conveys rights to third-party weights, pictures or voices.
+
+## Updates and shutdown
+
+Save pending edits in every tab before using **Help > Shut down**. The
+local owner waits for running requests and studio work. Interrupted
+model downloads can resume on the next launch. Reopen saved projects
+from the library. Browser drafts and arbitrary inference jobs cannot
+be restored automatically. Closing a tab only disconnects that tab.
+
+**Check for updates** contacts the public release list on demand.
+The Windows launcher can prepare a newer release in a separate folder
+after approval, run setup checks, drain work and reopen the interface.
+Keep your original installation. Use `Start-SAID.cmd --original` for
+rollback. Offline installations and builds without a trusted publisher
+key only offer a version check. Never accept a key from update metadata.
+
+Studio setup installs yt-dlp along with its Python dependencies. Some
+sites also require a compatible JavaScript runtime. FFmpeg and FFprobe
+remain separate. Model weights are separate from the application.
+On Windows, **Studio** sets up missing LavaSR v2 weights (56 MB) and
+FFmpeg with FFprobe (119 MB download) in the background on first use
+of the interface. Check progress or retry under **Models**. Existing
+tools on PATH and configured weights take precedence. Studio needs
+roughly 280 MB for these files after installation. Offline setup
+does not start these downloads. Text work can continue independently.
+
+Automatic voice finishing uses LavaSR v2 when available. Choose
+**Models > MOSS > Install** only if you want to compare the slower
+alternative. It downloads 439 MB of weights plus a separate CPU
+environment with PyTorch and ClearVoice. Allow several GB of space.
+Installing MOSS does not change the default. Neither model is bundled.
+
+Sources are the LavaSRcpp Alpha-v.01 ONNX graphs, Gyan's FFmpeg 9.1
+Essentials Windows build and the two MossFormer2_SR_48K checkpoints
+from alibabasglab. Check their terms for your project. Downloads are
+verified against the SHA-256 values in the installed application.

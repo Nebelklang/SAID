@@ -1,0 +1,4334 @@
+{
+  "schema": "said.agent.contract.v1",
+  "operations": [
+    {
+      "command": "said text init",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--source"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--format"
+          ],
+          "required": true,
+          "choices": [
+            "json",
+            "locres"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--source-language"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--target-language"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--reference"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--profile"
+          ],
+          "required": false,
+          "choices": [
+            "generic",
+            "unreal",
+            "unity",
+            "printf"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--serve"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--port"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-open"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--lang"
+          ],
+          "required": false,
+          "choices": [
+            "auto",
+            "de",
+            "en",
+            "es",
+            "fr",
+            "it",
+            "ja",
+            "ko",
+            "pt-BR",
+            "zh-Hans"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--drama3-runtime"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--drama3-spec"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--drama3-cache"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--drama3-installed-model"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--download-drama3"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said text status",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said text brief",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--full"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--question-limit"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--question-offset"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said text answer",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--question"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--value"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--scope"
+          ],
+          "required": true,
+          "choices": [
+            "project",
+            "term",
+            "entry"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--ids"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": "+"
+        },
+        {
+          "names": [
+            "--by"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said text accept",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--file"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--by"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--context-receipt"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said text check",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--require-complete"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said text export",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--output"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--require-complete"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--require-current-context"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--check-id"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said text migrate",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said text subtitle-limits",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--catalogue"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said text conform",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--take-manifest"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cache"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--limits"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--output"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-cut"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-locale"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-clock"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--reader-plugin"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said text verify-conform",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--take-manifest"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cache"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--limits"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--output"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-cut"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-locale"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cue-clock"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--reader-plugin"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said bible import",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--file"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--catalogue"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said bible decide",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--file"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--by"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--verify-pack-source"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said bible review",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--include-context"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said bible apply",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--job"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--ids"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": "+"
+        },
+        {
+          "names": [
+            "--by"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said review serve",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--output"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--port"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said review state",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--output"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said review export",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--output"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said review verify-mix",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--original-mix"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--original-dialogue"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--localized-mix"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--replacement-dialogue"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said review verify-dialogue-spatial",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--original-dialogue"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--original-dialogue-sha256"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--replacement-dialogue"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--replacement-dialogue-sha256"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--start-sample"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--max-distance"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--window-samples"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--confirm-stereo-lr"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said ui serve",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--dataset"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--wasm-addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 3
+        },
+        {
+          "names": [
+            "--allow-wasm"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--review-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--texture"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 2
+        },
+        {
+          "names": [
+            "--texture-language"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--texture-models"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--texture-font"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--texture-layout"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--disc"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--disc-output"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--media"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--game"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--library"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--voice-models"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--work-dir"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--port"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-open"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--lang"
+          ],
+          "required": false,
+          "choices": [
+            "auto",
+            "de",
+            "en",
+            "es",
+            "fr",
+            "it",
+            "ja",
+            "ko",
+            "pt-BR",
+            "zh-Hans"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--read-only"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--discovery-port"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--assistant-config"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--create-project"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 5
+        },
+        {
+          "names": [
+            "--drama3-runtime"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--drama3-spec"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--drama3-cache"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--drama3-installed-model"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said ui status",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said inbox add",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--review-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--file"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said inbox status",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--review-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said inbox show",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--review-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--id"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said inbox answer",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--review-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--id"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--file"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said inbox dry-run",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--review-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--id"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--file"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said inbox wait",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--review-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--id"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--since"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--timeout"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said inbox mcp",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--review-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said game texture",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--image"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--output"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--models"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--language"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--font"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--assistant"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--provider"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--translations"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--svg"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--layout"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said game profile validate",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--file"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said game profile schema",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game profile template",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--name"
+          ],
+          "required": true,
+          "choices": [
+            "synthetic-demo",
+            "unreal-locres-template"
+          ],
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said game profile draft",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--title"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--out"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game survey",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said game wwise",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--bank"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--info"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--replace"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--adapt-wav"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--revision"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--out"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--offset"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--query"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said game dash2",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--cue"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--studio"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--plan"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--out"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said game iostore",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--toc"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--chunk"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--out"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--work"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--retoc"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--offset"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said game adapters",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said game assets",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--kind"
+          ],
+          "required": false,
+          "choices": [
+            "text",
+            "audio"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game text",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--asset"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--out"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game evidence",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--max-cost"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--provider"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game lines",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--scene"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--speaker"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--voiced"
+          ],
+          "required": false,
+          "choices": [
+            "yes",
+            "no"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--category"
+          ],
+          "required": false,
+          "choices": [
+            "dialogue",
+            "interface",
+            "direction"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--after"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--summary"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--max-cost"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game cast",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--models"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--language"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--max-cost"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game plan",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--target"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--mode"
+          ],
+          "required": false,
+          "choices": [
+            "auto",
+            "replace",
+            "complete",
+            "new"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--models"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--include-interface"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--outline"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--chapter"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--action"
+          ],
+          "required": false,
+          "choices": [
+            "keep",
+            "produce"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--after"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--summary"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--max-cost"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game package",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--target"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--out"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--chapter"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--mode"
+          ],
+          "required": false,
+          "choices": [
+            "auto",
+            "replace",
+            "complete",
+            "new"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--models"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--translations"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--outline"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--include-interface"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--max-cost"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game translation sheet",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--target"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--out"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--chapter"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--context"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--mode"
+          ],
+          "required": false,
+          "choices": [
+            "auto",
+            "replace",
+            "complete",
+            "new"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--models"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--include-interface"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--max-cost"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game translation check",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--target"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--sheet"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--require-all"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--mode"
+          ],
+          "required": false,
+          "choices": [
+            "auto",
+            "replace",
+            "complete",
+            "new"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--models"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--include-interface"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--max-cost"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game timeline",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--transcript"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--language"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--min-score"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--summary"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--max-cost"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game outline",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--outline"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--language"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--min-score"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--summary"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--max-cost"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game library",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--seconds-per-game"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--follow-links"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--application"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--game-folder"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--no-auto-install"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said game mod",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--out"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--adapt-wav"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--unreal-base"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--unity-map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--godot-base"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--allow-extension-change"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said packs list",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said packs find",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--source"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--sha256"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--public-key"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--kind"
+          ],
+          "required": false,
+          "choices_from": "pack_kinds",
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said packs install",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--source"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--sha256"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--public-key"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--kind"
+          ],
+          "required": false,
+          "choices_from": "pack_kinds",
+          "nargs": null
+        },
+        {
+          "names": [
+            "--keep-snapshots"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said packs update",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--source"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--sha256"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--public-key"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--keep-snapshots"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said packs verify",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said packs rollback",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said packs remove",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said packs import-private",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--private-source"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--sha256"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said packs open-private-take",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--source-root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said dialogue extract",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--pack"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cut"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cache"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--locale"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--scene"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--private-pack"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--reader-plugin"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said dialogue verify",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--pack"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cut"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cache"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--locale"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--scene"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--private-pack"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--reader-plugin"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--audio-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--progress-workspace"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said dialogue transcribe",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--pack"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cut"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cache"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--locale"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--scene"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--audio-root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--model"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--spoken-reference"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said dialogue show",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--pack"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cut"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cache"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--locale"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--line"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--spoken-reference"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--text"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said dialogue who",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--pack"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cut"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--line"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--scene"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--locale"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said dialogue query",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--pack"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cut"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cache"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--scene"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--text"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--line"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--locale"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--chapter"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--chapter-independent"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--mission"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--episode"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--progress-workspace"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--view"
+          ],
+          "required": false,
+          "choices": [
+            "translate",
+            "timing",
+            "speaker_audit",
+            "cast",
+            "assets",
+            "coverage"
+          ],
+          "nargs": null
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--max-tokens"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cursor"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--with-sources"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said dialogue binding",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--map"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--pack"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--cut"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--takes-header"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--takes"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said project sources",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--summary"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--reader"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said capabilities list",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--dataset"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--wasm-addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 3
+        },
+        {
+          "names": [
+            "--allow-wasm"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said capabilities run",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--dataset"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--wasm-addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 3
+        },
+        {
+          "names": [
+            "--allow-wasm"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--id"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--inputs"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--output-file"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said capabilities automate",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--dataset"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--wasm-addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 3
+        },
+        {
+          "names": [
+            "--allow-wasm"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--steps"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said mcp serve",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--dataset"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--wasm-addon"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 3
+        },
+        {
+          "names": [
+            "--allow-wasm"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said agent check",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said agent mirror",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said agent operations",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--command"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": null
+        },
+        {
+          "names": [
+            "--workflow"
+          ],
+          "required": false,
+          "choices": [
+            "profile-text"
+          ],
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said agent languages",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    },
+    {
+      "command": "said agent lint-language",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        },
+        {
+          "names": [
+            "--root"
+          ],
+          "required": true,
+          "choices": null,
+          "nargs": null
+        }
+      ]
+    },
+    {
+      "command": "said doctor",
+      "options": [
+        {
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
+        }
+      ]
+    }
+  ],
+  "workflows": {
+    "profile-text": {
+      "schema": "said.agent.workflow.v1",
+      "mode": "plan_only",
+      "requires": [
+        "approved local catalog and trusted SHA256SUMS digest",
+        "fresh isolated SAID_DATA_DIR and job",
+        "English JSON with printf placeholders"
+      ],
+      "rules": [
+        "Replace each {field} as one argv element. Never invoke a shell.",
+        "Stop on failure or mismatched evidence. Keep the same store and working directory.",
+        "Missing translations mean incomplete. Never export or approve automatically.",
+        "Read allowed_actions first. STOP means report next_action. WAIT_FOR_REQUEST means wait for approval. Never retry automatically."
+      ],
+      "steps": [
+        {
+          "argv": [
+            "said",
+            "packs",
+            "find",
+            "address",
+            "--kind",
+            "register",
+            "--source",
+            "{catalog}",
+            "--sha256",
+            "{sha256}"
+          ],
+          "check": "ok and packs contains register:de-DE:dub:address. Record release"
+        },
+        {
+          "argv": [
+            "said",
+            "packs",
+            "install",
+            "register:de-DE:dub:address",
+            "--source",
+            "{catalog}",
+            "--sha256",
+            "{sha256}"
+          ],
+          "check": "ok and installed >= 1 and same release"
+        },
+        {
+          "argv": [
+            "said",
+            "packs",
+            "list"
+          ],
+          "check": "ok and same release and expected pack ID"
+        },
+        {
+          "argv": [
+            "said",
+            "packs",
+            "verify"
+          ],
+          "check": "ok and same release and files >= 1"
+        },
+        {
+          "argv": [
+            "said",
+            "text",
+            "init",
+            "--job",
+            "{job}",
+            "--source",
+            "{source}",
+            "--format",
+            "json",
+            "--source-language",
+            "en",
+            "--target-language",
+            "de",
+            "--profile",
+            "printf"
+          ],
+          "check": "status created and entries > 0"
+        },
+        {
+          "argv": [
+            "said",
+            "text",
+            "brief",
+            "--job",
+            "{job}"
+          ],
+          "check": "schema said.text.briefing.compact.v1 and source_locale en and target_locale de"
+        },
+        {
+          "argv": [
+            "said",
+            "text",
+            "check",
+            "--job",
+            "{job}",
+            "--require-complete"
+          ],
+          "check": "Require ok, fresh source, missing=0 and check_id. Otherwise stop and report next_action."
+        }
+      ]
+    }
+  }
+}

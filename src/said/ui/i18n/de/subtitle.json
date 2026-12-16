@@ -1,0 +1,4 @@
+{
+  "negation": "\\b(?:nein|nicht|nichts|nie|niemals|niemand(?:en|em|es)?|kein(?:e|en|em|er|es)?)\\b",
+  "negative_prefix": "kein"
+}

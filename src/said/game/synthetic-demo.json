@@ -1,0 +1,132 @@
+{
+  "schema": "said.game.profile.v1",
+  "profile_id": "synthetic-demo",
+  "profile_version": "1.0.0",
+  "profile_kind": "synthetic",
+  "public_release_allowed": true,
+  "release_status": "public_demo",
+  "title": {
+    "game_id": "synthetic-demo",
+    "display_name": "Glass Beacon Demo",
+    "edition": "synthetic-v1",
+    "platform": "portable",
+    "distribution": "self-authored"
+  },
+  "build_identity": {
+    "fingerprint_schema": "said.game.build-identity.v1",
+    "required_relative_paths": [
+      "Localization/en/demo.locres"
+    ],
+    "version_markers": [
+      {
+        "source": "manifest",
+        "value": "synthetic-v1"
+      }
+    ],
+    "structure_hashes": [
+      {
+        "kind": "relative_tree_manifest_sha256",
+        "value": "f43dcb92e63b13f841a0fef9b76b6840989063c8ab27cac915656c823a81c8f6",
+        "note": "Synthetic path manifest only; no installed title"
+      }
+    ],
+    "negative_guards": []
+  },
+  "engine": {
+    "family": "unreal",
+    "runtime": "synthetic",
+    "sdk_adapters": {
+      "text": "said.text.locres"
+    }
+  },
+  "assets": {
+    "text": {
+      "containers": [
+        {
+          "format": "unreal-locres-v0-v2",
+          "paths": [
+            "Localization/en/demo.locres"
+          ],
+          "encoding": "native",
+          "token_profile": "unreal"
+        }
+      ],
+      "supported": true,
+      "evidence": {
+        "confidence": "synthetic_verified",
+        "source": "Self-authored codec fixtures"
+      }
+    },
+    "subtitles": {
+      "containers": [],
+      "supported": false,
+      "evidence": {
+        "confidence": "unverified",
+        "source": "No capability asserted"
+      }
+    },
+    "audio_voice": {
+      "containers": [],
+      "supported": false,
+      "evidence": {
+        "confidence": "unverified",
+        "source": "No capability asserted"
+      }
+    },
+    "video_with_audio": {
+      "containers": [],
+      "supported": false,
+      "evidence": {
+        "confidence": "unverified",
+        "source": "No capability asserted"
+      }
+    },
+    "lip_face_data": {
+      "containers": [],
+      "supported": false,
+      "evidence": {
+        "confidence": "unverified",
+        "source": "No capability asserted"
+      }
+    }
+  },
+  "language_switching": {
+    "mechanism": "unverified",
+    "independent_text_voice": null
+  },
+  "mod_injection": {
+    "strategy": "unverified",
+    "non_destructive": true,
+    "requires_repack": null,
+    "encryption_or_drm": {
+      "encrypted": null,
+      "signature_checked": null,
+      "policy": "document_only_no_bypass"
+    }
+  },
+  "known_pitfalls": [],
+  "roundtrip_status": {
+    "text": {
+      "R0_byte_identical": {
+        "status": "unverified",
+        "evidence": null
+      },
+      "R1_same_length": {
+        "status": "unverified",
+        "evidence": null
+      },
+      "R2a_shorter": {
+        "status": "unverified",
+        "evidence": null
+      },
+      "R2b_equal_struct": {
+        "status": "unverified",
+        "evidence": null
+      },
+      "R2c_longer": {
+        "status": "unverified",
+        "evidence": null
+      }
+    }
+  }
+}

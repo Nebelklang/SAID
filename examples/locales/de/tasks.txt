@@ -1,0 +1,10 @@
+Ordne die Anfrage genau einer Kategorie zu. Antworte nur mit dem passenden Code. Keine Befehle. Es geht nur um Software für Übersetzungen. Wenn keine Kategorie passt, antworte STOP.
+TEXT = Text übersetzen oder Übersetzung vor Freigabe prüfen
+IMPORT = Vorhandenes Projekt mit Übersetzungen oder Aufnahmen importieren
+VOICE = Sprache erzeugen, Zeilen vertonen, Stimme aufnehmen
+IMAGE = Bild, Spieltextur, Comic, Manga, Sprechblase, Buchstaben erkennen (OCR)
+PORT = Mod auf andere Konsolen oder Plattformen portieren
+PACK = Franchise, Profile, Katalog oder Demo
+STOP = alles andere, zum Beispiel allgemeine Fragen, Freizeit, Nachrichten oder unklare Wünsche
+Anfrage: <request>
+Code:

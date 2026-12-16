@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="398" viewBox="0 0 1040 398" role="img" aria-labelledby="identity-title identity-desc">
+<title id="identity-title">SAID</title>
+<desc id="identity-desc">Two readings of I never said that. Stress I to suggest another speaker, or that to suggest different words. The waveforms are illustrations.</desc>
+<defs><linearGradient id="depth" x2="95%" y2="100%"><stop stop-color="#132C41"/><stop offset="1" stop-color="#0B1023"/></linearGradient></defs>
+<rect y="0" x="-1" width="1040" height="398" rx="26" fill="url(#depth)"/>
+<path d="M43 30L91 30Q97 30 97 38L97 65Q97 73 90 74L64 73L51 84L50 74L45 73Q35 73 36 64L36 37Q36 31 43 30Z" fill="none" stroke="#65E9CB" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M49 48L49 56M58 43L58 59M68 39L67 64M77 46L75 58M86 50L85 55" fill="none" stroke="#65E9CB" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="118" y="73" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="49" font-weight="700" letter-spacing="-1" fill="#F3F8FF">SAID</text>
+<text x="1000" y="67" text-anchor="end" font-family="Arial, Helvetica, sans-serif" font-size="33" font-weight="500" letter-spacing="0" fill="#B7CCE2">One line, two readings</text>
+<rect x="25" y="110" width="988" height="126" rx="17" fill="#102236"/>
+<rect x="25" y="132" width="5" height="82" rx="2" fill="#65E9CB"/>
+<rect x="56" y="143" width="58" height="58" rx="16" fill="#18413F"/>
+<text x="84" y="184" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" letter-spacing="0" fill="#65E9CB">A</text>
+<text x="164" y="164" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="700" letter-spacing="0" fill="#65E9CB">I</text>
+<path d="M153 174L174 175" fill="none" stroke="#65E9CB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="252" y="166" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="500" letter-spacing="0" fill="#F3F8FF">never</text>
+<text x="367" y="166" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="500" letter-spacing="0" fill="#F3F8FF">said</text>
+<text x="478" y="166" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="500" letter-spacing="0" fill="#F3F8FF">that.</text>
+<path d="M189 197L191 205M196 200L197 203M202 197L202 203M209 197L208 206M214 198L214 204M219 191L220 212M226 192L226 210M233 196L232 207M239 193L237 209M245 198L244 203M250 199L250 205M256 198L256 206M261 197L262 206M269 194L268 207M274 192L274 210M279 197L279 205M287 196L287 206M292 197L292 205M299 199L298 202M303 199L305 203M310 200L310 204M315 199L315 203M323 197L321 205M327 197L328 206M334 196L334 204M339 192L341 210M347 195L346 208M352 192L352 208M358 190L358 214M364 196L364 206M369 193L371 209M376 192L376 210M382 199L381 204M389 196L388 205M394 199L394 205M400 198L400 202M406 200L405 203M412 198L413 203M417 199L418 202M424 200L424 204M429 199L429 203M437 198L435 204M442 195L441 206M447 198L447 204M455 196L454 205M460 194L461 209M465 197L465 205M472 195L471 208M479 195L479 207M484 199L484 203M490 197L489 206M495 198L495 204M502 198L501 203M507 199L508 202M515 199L515 203M520 201L520 201M526 199L526 203" fill="none" stroke="#7191AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M153 197L155 205M160 195L160 205M165 190L165 212M172 180L171 223M178 192L178 208M183 193L183 209" fill="none" stroke="#65E9CB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M563 172L595 174M585 164L595 174L586 183" fill="none" stroke="#65E9CB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="630" y="164" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="600" letter-spacing="0" fill="#65E9CB">Who spoke?</text>
+<text x="631" y="204" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="600" letter-spacing="0" fill="#F3F8FF">Someone else did.</text>
+<rect x="27" y="250" width="988" height="126" rx="17" fill="#101D34"/>
+<rect x="26" y="271" width="5" height="82" rx="2" fill="#AFC4FF"/>
+<rect x="55" y="284" width="58" height="58" rx="16" fill="#243761"/>
+<text x="84" y="324" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" letter-spacing="0" fill="#AFC4FF">B</text>
+<text x="165" y="305" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="500" letter-spacing="0" fill="#F3F8FF">I</text>
+<text x="252" y="306" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="500" letter-spacing="0" fill="#F3F8FF">never</text>
+<text x="367" y="304" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="500" letter-spacing="0" fill="#F3F8FF">said</text>
+<text x="478" y="304" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="700" letter-spacing="0" fill="#AFC4FF">THAT.</text>
+<path d="M432 313L524 313" fill="none" stroke="#AFC4FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M153 339L154 344M159 339L161 343M166 336L166 348M172 336L171 347M178 337L178 345M185 337L185 345M190 340L190 344M197 339L196 344M202 337L203 344M208 339L208 345M213 336L215 346M220 330L221 351M226 335L226 347M231 333L232 348M237 334L238 347M243 338L244 343M250 339L251 344M257 337L256 344M262 339L262 343M269 332L269 350M275 334L275 348M280 337L279 346M286 336L286 348M292 339L292 345M298 340L298 342M304 338L304 344M311 339L309 343M317 339L317 343M323 337L322 344M328 339L328 343M334 336L334 346M340 332L340 350M345 336L346 347M352 329L352 351M358 333L358 349M363 335L364 348M370 330L369 351M375 335L375 347M383 337L382 346M388 337L387 346M394 337L393 344M400 338L399 343M406 339L407 344M411 339L411 343M418 339L418 345M425 337L423 345" fill="none" stroke="#7191AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M429 338L430 343M436 334L436 350M442 332L441 351M449 334L447 348M455 323L454 358M460 327L460 355M467 330L465 352M472 319L473 362M479 330L478 351M484 331L484 351M491 329L490 352M495 336L496 345M502 335L502 347M508 336L508 346M515 339L514 344M521 339L520 342M527 339L525 343" fill="none" stroke="#AFC4FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M564 313L596 313M586 305L596 313L587 322" fill="none" stroke="#AFC4FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="629" y="303" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="600" letter-spacing="0" fill="#AFC4FF">What was said?</text>
+<text x="629" y="344" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="600" letter-spacing="0" fill="#F3F8FF">Something else.</text>
+</svg>

@@ -10,7 +10,8 @@ from pathlib import Path
 import re
 import shlex
 
-SKILLS = ("said-start", "said-text", "said-bible", "said-review", "said-diagnose", "said-game-map")
+SKILLS = ("said-start", "said-text", "said-bible", "said-review", "said-diagnose", "said-game-map",
+          "said-models", "said-speech", "said-media", "said-print", "said-projects", "said-api")
 
 
 def load():

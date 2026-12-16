@@ -3,6 +3,8 @@ name: said-bible
 description: Maintain versioned production context.
 ---
 
+Use this for a local project Bible. Shared catalogue contributions belong in SAID Profiles. The commands below are separate choices. Review current decisions first. Import or apply only on request, with real IDs and reviewer attribution. Check who speaks to whom, the scene, urgency, character habits and explicit project rules. Keep uncertain addressees unresolved. Review again after any change and compare the affected lines.
+
 Kinds: world fact, character belief, utterance claim, localization decision. Record source revisions and explicit override targets.
 
 ```sh

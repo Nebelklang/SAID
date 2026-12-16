@@ -3,6 +3,8 @@ name: said-game-map
 description: Map an unknown game and prepare a dub.
 ---
 
+For porting an existing mod, go directly to the porting section. For a recorded scene use said-media. For a new mapping, keep build, language and platform evidence together. A successful package still needs a target test.
+
 ## When to use
 
 A game folder has no SAID profile yet. The game may be fully voiced, partly voiced or unvoiced. Use this

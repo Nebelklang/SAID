@@ -18,7 +18,7 @@ Changing files invalidates the previous review. Closing the tab forgets your cho
    and check **Use selection**. You can also pick each destination yourself.
 2. Select your edited file. For an edited AFS or DAT bank, supply its original
    from the same edition. For a single new recording, the original is optional.
-   In a linked DubForge project, load a take in **Dialogue**. Select **Use raw
+   In a linked project, load a take in **Dialogue**. Select **Use raw
    take for mod** or select **Load used section** first and choose **Use section
    for mod**. This passes the selected audio in memory, at native speed without
    project effects. No dialogue text or folder path is passed to the model.

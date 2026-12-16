@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="704" viewBox="0 0 1040 704" role="img" aria-labelledby="title description">
+  <title id="title">How SAID plans a translated take for Drama 3</title>
+  <desc id="description">An original performance supplies the warning, pause and softer name. An approved translation supplies the German words. An internal research adapter uses aligned phrases and asks a local renderer for one complete take. Listen before approval.</desc>
+  <rect width="1040" height="704" rx="26" fill="#091726"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#F3F8FF">
+    <text x="36" y="58" font-size="33" font-weight="700">How the warning changes in German</text>
+    <text x="1004" y="55" font-size="20" font-weight="700" text-anchor="end" fill="#B7CCE2">SAID RESEARCH</text>
+    <rect x="36" y="88" width="472" height="168" rx="16" fill="#103332"/>
+    <rect x="532" y="88" width="472" height="168" rx="16" fill="#172D4A"/>
+    <g font-size="19" font-weight="700" letter-spacing="1">
+      <text x="60" y="124" fill="#65E9CB">ORIGINAL PERFORMANCE</text>
+      <text x="556" y="124" fill="#9DC8FF">APPROVED TRANSLATION</text>
+    </g>
+    <g font-size="29" font-weight="700">
+      <text x="60" y="173">“Don't touch that, Alex!”</text>
+      <text x="556" y="173">“Finger weg, Alex!”</text>
+    </g>
+    <g font-size="22">
+      <text x="60" y="220" fill="#A0F2E0">Sharp warning, then a softer name</text>
+      <text x="556" y="220" fill="#C5DFFF">Reviewed German wording</text>
+    </g>
+    <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M272 256V269Q272 282 285 282H507Q520 282 520 295" stroke="#65E9CB"/>
+      <path d="M768 256V269Q768 282 755 282H533Q520 282 520 295" stroke="#9DC8FF"/>
+      <path d="M520 295V308M512 300L520 308L528 300" stroke="#F3F8FF"/>
+    </g>
+    <rect x="36" y="318" width="968" height="110" rx="16" fill="#16293D" stroke="#39546E" stroke-width="2"/>
+    <text x="60" y="357" font-size="26" font-weight="700">Internal research adapter</text>
+    <text x="60" y="396" font-size="22" fill="#D1DEEB">Map the warning to “Finger weg”. Keep the pause before “Alex”.</text>
+    <rect x="741" y="335" width="236" height="36" rx="18" fill="#293F54"/>
+    <text x="859" y="360" text-anchor="middle" font-size="20" fill="#F4D597">2 s · 43 frames at most</text>
+    <path d="M520 428V457M512 449L520 457L528 449" fill="none" stroke="#F3F8FF" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+    <text x="36" y="487" font-size="19" font-weight="700" fill="#B7CCE2" letter-spacing="1">DRAMA 3  /  GERMAN TAKE FOR REVIEW</text>
+    <text x="1004" y="487" text-anchor="end" font-size="18" fill="#B7CCE2">Example timing</text>
+    <rect x="36" y="506" width="490" height="91" rx="12" fill="#16433F"/>
+    <rect x="534" y="506" width="120" height="91" rx="12" fill="#393327"/>
+    <rect x="662" y="506" width="342" height="91" rx="12" fill="#203C5D"/>
+    <g text-anchor="middle">
+      <text x="281" y="545" font-size="30" font-weight="700">Finger weg,</text>
+      <text x="281" y="578" font-size="21" fill="#8EEDD7">sharp warning</text>
+      <text x="594" y="560" font-size="22" fill="#F4D597">pause</text>
+      <text x="833" y="545" font-size="27" font-weight="700">Alex!</text>
+      <text x="833" y="578" font-size="21" fill="#BBDAFF">softer, let it fade</text>
+    </g>
+    <path d="M37 606V618M37 612H1003M1003 606V618" fill="none" stroke="#587590" stroke-width="2"/>
+    <text x="36" y="645" font-size="19" fill="#B7CCE2">0 s</text>
+    <text x="1004" y="645" text-anchor="end" font-size="19" fill="#B7CCE2">2 s</text>
+    <text x="520" y="673" text-anchor="middle" font-size="23" font-weight="700">Listen for every word, the pause and the full ending before approval.</text>
+  </g>
+</svg>

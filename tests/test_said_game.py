@@ -1,9 +1,138 @@
 """Structural templates are safe declarations, not installed-build evidence."""
 import copy
+import io
+import wave
+import struct
+import zlib
+import zipfile
 
 import pytest
 
 from said.game import profiles
+
+
+def bsa_fixture(version, audio):
+    compress = zlib.compress if version != 105 else __import__("lz4.frame", fromlist=["compress"]).compress
+    embedded = version >= 104
+    default = version == 105
+    flags = 3 | (4 if default else 0) | (256 if embedded else 0)
+    names = b"line.fuz\0" * 2
+    table = 36 + (48 if default else 32)
+    start = table + 2 * 19 + len(names)
+    header = struct.pack("<4s8I", b"BSA\0", version, 36, flags, 2, 2, 4, len(names), 0)
+    folders, blocks, payload = bytearray(), bytearray(), bytearray()
+    for i, data in enumerate(audio):
+        folder = bytes([97+i])
+        folders.extend(struct.pack("<QIIQ" if default else "<QII", i, 1,
+                                   *([0] if default else []), table + len(blocks) + len(names)))
+        path = folder + b"\\line.fuz"
+        prefix = bytes([len(path)]) + path if embedded else b""
+        packed = struct.pack("<I", len(data)) + compress(data) if default != bool(i) else data
+        size = len(prefix + packed) | (i << 30)
+        blocks.extend(b"\x02" + folder + b"\0" + struct.pack("<QII", i, size, start + len(payload)))
+        payload.extend(prefix + packed)
+    return header + folders + blocks + names + payload, start
+
+
+@pytest.mark.parametrize("raw_count", [0, 1, 4097])
+def test_bsa_missing_decoder_does_not_consume_visible_slots(tmp_path, monkeypatch, raw_count):
+    from said.ui import engine_preview
+
+    checks = []
+    def directory(path):
+        yield 0, "image.dds", 100, ("BSA", 10, False, 105)
+        for i in range(4096 + raw_count):
+            yield i+1, f"line{i}.wav", 100, ("BSA", 10, False, 105 if i < 4096 else 0)
+
+    monkeypatch.setattr(engine_preview, "_bsa", directory)
+    monkeypatch.setattr(engine_preview, "available", lambda name: checks.append(name) or False)
+    result = engine_preview.tracks(tmp_path / "test.bsa", {".wav"})
+    assert result["missing_lz4"] == 4096
+    assert len(result["tracks"]) == min(raw_count, 4096)
+    assert result["capped"] == (raw_count > 4096)
+    assert checks == ["lz4"]
+
+
+@pytest.mark.parametrize("version", [103, 104, 105])
+def test_bsa_voice_selection(tmp_path, version):
+    from said.ui import engine_preview, sound_studio
+    if version == 105:
+        pytest.importorskip("lz4.frame")
+    path = tmp_path / "voice.bsa"
+    audio = [b"first", b"second"]
+    raw, start = bsa_fixture(version, audio)
+    path.write_bytes(raw)
+    _, meta = sound_studio.probe(path)
+    rows = meta["tracks"]
+    assert [r["title"] for r in rows] == ["a/line.fuz", "b/line.fuz"]
+    assert [engine_preview.read(path, r) for r in rows] == audio
+    if version >= 104:
+        path.write_bytes(raw[:start] + b"\xff" + raw[start+1:])
+        with pytest.raises(ValueError):
+            engine_preview.read(path, rows[0])
+        assert engine_preview.read(path, rows[1]) == audio[1]
+    with pytest.raises(ValueError):
+        engine_preview._inflate_sound(zlib.compress(b"abc") + b"extra", 3)
+
+
+
+@pytest.mark.parametrize("version", [1, 7, 8])
+def test_ba2_selected_voice_only(tmp_path, version):
+    from said.ui import engine_preview, sound_studio
+    path = tmp_path / "voices.ba2"
+    entries = [(b"unused.dds", b"surface"), (b"a/line.fuz", b"first"), (b"b/line.fuz", b"second")]
+    records, payload, names = bytearray(), bytearray(), bytearray()
+    start = 24 + 36 * len(entries)
+    for i, (name, data) in enumerate(entries):
+        packed = zlib.compress(data) if i == 2 else b""
+        records.extend(struct.pack("<I4sIIQIII", 0, name[-3:], 0, 0, start + len(payload),
+                                   len(packed), len(data), 0xBAADF00D))
+        payload.extend(packed or data)
+        names.extend(struct.pack("<H", len(name)) + name)
+    header = struct.pack("<4sI4sIQ", b"BTDX", version, b"GNRL", len(entries), start + len(payload))
+    raw = header + records + payload + names
+    path.write_bytes(raw)
+    _, meta = sound_studio.probe(path)
+    rows = meta["tracks"]
+    assert [(r["index"], r["title"]) for r in rows] == [(1, "a/line.fuz"), (2, "b/line.fuz")]
+    assert [engine_preview.read(path, r) for r in rows] == [b"first", b"second"]
+    with pytest.raises(ValueError):
+        engine_preview.read(path, dict(rows[1], size=2))
+    for bad in (raw[:-1], raw.replace(b"GNRL", b"DX10"), raw[:24]):
+        path.write_bytes(bad)
+        with pytest.raises(ValueError):
+            sound_studio.probe(path)
+
+
+@pytest.mark.parametrize("ext", [".fuz", ".xwm"])
+@pytest.mark.parametrize("packed", [False, True])
+def test_voice_preview_preserves_source(tmp_path, ext, packed):
+    from said.ui import media_preview, sound_studio
+    data = io.BytesIO()
+    with wave.open(data, "wb") as stream:
+        stream.setparams((1, 2, 16000, 0, "NONE", ""))
+        stream.writeframes(bytes(range(256)) * 125)
+    lip = b"RIFFignored"
+    prefix = b"FUZE" + (1).to_bytes(4, "little") + len(lip).to_bytes(4, "little") + lip
+    raw = (prefix if ext == ".fuz" else b"") + data.getvalue()
+    path = tmp_path / ("voice.zip" if packed else "voice" + ext)
+    if packed:
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("voice/line" + ext, raw)
+    else:
+        path.write_bytes(raw)
+    before = path.read_bytes()
+    _, meta = sound_studio.probe(path)
+    row = meta["tracks"][0]
+    assert row["preview_only"]
+    mime, preview = media_preview.play(path, row, 250, False)
+    assert mime == "audio/wav"
+    with wave.open(io.BytesIO(preview)) as output:
+        assert output.readframes(16000) == data.getvalue()[44+8000:]
+    assert path.read_bytes() == before
+    for bad in (b"", prefix, prefix + data.getvalue()[:-1]):
+        with pytest.raises(ValueError):
+            media_preview._voice_payload(bad, ".fuz")
 
 
 @pytest.mark.parametrize("name", ["synthetic-demo", "unreal-locres-template"])

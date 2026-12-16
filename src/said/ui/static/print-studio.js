@@ -1844,8 +1844,14 @@ export function printStudio(session,request,initial,kind,types) {
       const panel=el("details",{className:"print-revise"},
         el("summary",{},copy("Übersetzung ausprobieren","Try another translation")),
         field(copy("Neuer Text für diesen Bereich","New text for this region"),trial));
+      const full=el("input",{type:"checkbox"});
+      if(row.trace||row.inset){
+        panel.append(el("label",{className:"print-ink-align"},full,
+          copy("Ganzes Wort mit Ersatzschrift testen","Try the whole word with a replacement font")));
+        full.onchange=()=>{edited=true;result.replaceChildren();};
+      }
       let edited=false;
-      const reset=()=>{edited=false;touched=false;trial.value=row.target;cover.checked=!!row.cover_ink;repeat.replaceChildren();result.replaceChildren();};
+      const reset=()=>{full.checked=false;edited=false;touched=false;trial.value=row.target;cover.checked=!!row.cover_ink;repeat.replaceChildren();result.replaceChildren();};
       panel.ontoggle=()=>{if(panel.open&&!edited)reset();};
       trial.oninput=()=>{
         edited=true;result.replaceChildren();
@@ -1857,15 +1863,17 @@ export function printStudio(session,request,initial,kind,types) {
         result.replaceChildren();
         const target=trial.value;
         if(!target.trim())throw Error(tr("Gib zuerst einen Text ein.","Enter some text first."));
-        if(row.inset && (!/^[A-Z]{3,10}!?$/.test(target) || target.endsWith("!")!==row.source.endsWith("!"))){
-          result.append(el("small",{},copy("Nutze 3 bis 10 Großbuchstaben und behalte das Satzzeichen bei. Für andere Texte bearbeite das ganze Wort.","Use 3 to 10 capitals and keep the punctuation. Choose Edit full word for other text.")));
+        if(row.inset && !full.checked && (!/^[A-Z]{3,10}!?$/.test(target) || target.endsWith("!")!==row.source.endsWith("!"))){
+          result.append(el("small",{},copy("Nutze 3 bis 10 Großbuchstaben und behalte das Satzzeichen bei. Für andere Texte teste die Ersatzschrift.","Use 3 to 10 capitals and keep the punctuation. Try the replacement font for other text.")));
           return;
         }
         await save();
         const index=selected,page=doc.cursor,version=doc.version,stamp=revision;
-        const valid=()=>panel.isConnected && doc.cursor===page && selected===index &&
+        const replace=full.checked;
+        const valid=()=>panel.isConnected && full.checked===replace && doc.cursor===page && selected===index &&
           rows()[index]===row && doc.version===version && revision===stamp && trial.value===target;
         const drop=letteringChange(row,target);
+        if(replace)drop.push(row.trace?"trace":"inset");
         const options=eligible?{cover_ink:cover.checked}:{};
         const {bitmap:art}=await bitmap("preview","composite",{index,target,drop,...options});
         const canvas=el("canvas",{width:row.w,height:row.h,className:"print-comparison print-detail",
@@ -1881,6 +1889,7 @@ export function printStudio(session,request,initial,kind,types) {
           if(eligible){
             if(options.cover_ink)draft.cover_ink=true;else delete draft.cover_ink;
           }
+          if(drop.includes("inset"))Object.assign(draft,{outline:"#000000",stroke:4});
           for(const k of drop)delete draft[k];
           await applyReviewed(edits);
           await preview();
@@ -1889,12 +1898,21 @@ export function printStudio(session,request,initial,kind,types) {
         }));
         result.replaceChildren(canvas);
         if(drop.length)result.append(el("small",{role:"status"},tr("Entfällt beim Übernehmen: ","Removed on apply: ")+
-          drop.map(k=>k==="turns"?tr("Einzelwinkel","letter angles"):tr("Zeichenabstand","spacing")).join(", ")));
+          drop.map(k=>k==="trace"||k==="inset"?tr("Originalkonturen","original contours"):k==="turns"?tr("Einzelwinkel","letter angles"):tr("Zeichenabstand","spacing")).join(", ")));
         result.append(accept);
       }));
       panel.append(repeat);
       if(eligible)panel.append(el("label",{className:"print-ink-align"},cover,copy("An Originalstrichen ausrichten","Align with original strokes")));
       panel.append(bar(test,cancel),result);
+      panel.tryFullDraft=()=>{
+        if(!edited||trial.value===row.target)return false;
+        panel.open=true;
+        full.checked=true;
+        full.onchange();
+        trial.focus();
+        if(trial.value.trim())test.click();
+        return true;
+      };
       panel.sync=()=>{result.replaceChildren();if(!edited)reset();};
       return panel;
     }
@@ -1903,14 +1921,14 @@ export function printStudio(session,request,initial,kind,types) {
       edit.append(el("p",{},()=>tr(saidGermanCopy["print-studio.contours_from_original"],"Contours from original")+" · "+row.source+" → "+row.target),
         el("p",{},copy("Teste den Text mit Originalkonturen. Löse sie, um die Schrift frei zu ändern.",
           "Try a new translation with the original contours. Release them to change the font freely.")),
-        revisionPanel,bar(button(copy(saidGermanCopy["print-studio.release_contours"],"Release contours"),()=>{delete row.trace;change();fields();}),
+        revisionPanel,bar(button(copy(saidGermanCopy["print-studio.release_contours"],"Release contours"),()=>{if(revisionPanel.tryFullDraft())return;delete row.trace;change();fields();}),
           button(copy(saidGermanCopy["print-studio.remove_region"],"Remove region"),()=>{list.splice(selected,1);selected=0;change();fields();})));
       return;
     }
     if(row.inset){
       edit.append(el("p",{},()=> (row.background==="plate"?tr(saidGermanCopy["print-studio.letters_on_a_background_plate"],"Letters on a background plate"):tr(saidGermanCopy["print-studio.letters_on_restored_paper"],"Letters on restored paper"))+" · "+row.source+" → "+row.target),
         el("p",{},()=>tr(saidGermanCopy["print-studio.unchanged_letters_stay_intact_edit_the_whole_word_to"],"Unchanged letters stay intact. Edit the whole word to change text or masks. ")+(row.background==="plate"?tr(saidGermanCopy["print-studio.the_textless_plate_is_preserved_"],"The textless plate is preserved."):tr(saidGermanCopy["print-studio.check_the_reconstructed_background_for_missing_lines"],"Check the reconstructed background for missing lines and details."))),
-        revisionPanel,bar(button(copy(saidGermanCopy["print-studio.edit_full_word"],"Edit full word"),()=>{delete row.inset;row.outline="#000000";row.stroke=4;change();fields();}),
+        revisionPanel,bar(button(copy(saidGermanCopy["print-studio.edit_full_word"],"Edit full word"),()=>{if(revisionPanel.tryFullDraft())return;delete row.inset;row.outline="#000000";row.stroke=4;change();fields();}),
           button(copy(saidGermanCopy["print-studio.remove_region"],"Remove region"),()=>{list.splice(selected,1);selected=0;change();fields();})));
       return;
     }

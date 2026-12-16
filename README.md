@@ -1334,6 +1334,15 @@ and video up to 960 by 540. The original stays on disk.
   entries include ordinary audio files, simple uncompressed binary
   resources with 8/16-bit PCM or MP3 and Godot 4 Vorbis packet sequences
   with complete pages. Compressed resource wrappers are unsupported.
+* For Bethesda dialogue, open a loose FUZ or XWM file, a named BSA
+  (103, 104 or 105) or a BA2 general archive (GNRL 1, 7 or 8).
+  Choose the voice by folder and filename. The player reads the selected
+  sound in memory and leaves the archive and lip data untouched.
+  For compressed BSA 105 entries, run `python -m pip install ".[bsa]"`
+  from the checkout in the same environment as SAID, then restart.
+  Other readable entries remain available without this extra.
+  These formats have been tested with synthetic fixtures only. Archive
+  writing and lip synchronization are outside this preview.
 * Engine audio entries are limited to 32 MiB each. Use **Find audio
   track** for lists with six or more entries. The search covers the
   first 4096 listed candidates. Unreal inline detection checks at most

@@ -37,6 +37,21 @@ def test_preview_only_replaces_one_region(tmp_path,monkeypatch):
     assert restored["version"]==ref["version"]
     assert restored["edits"]["0"]==regions
 
+    traced = dict(x=10,y=10,w=250,h=50,ink="#000000",paper="#ffffff",flow="ltr",
+                  source="WOOOSH",target="WUSCH",background="solid",trace="contour-2")
+    regions = [traced, regions[1]]
+    saved = action("save",id=key,version=restored["version"],cursor=0,bible="",direction="rtl",
+                   edits={"0":regions})
+    ref["version"] = saved["version"]
+    seen.clear()
+    trial = dict(index=0,target="WUSCH-WUSCH",drop=["trace"])
+    action("preview",**ref,trial=trial)
+    assert seen[0]["target"] == "WUSCH-WUSCH" and "trace" not in seen[0]
+    assert seen[1] == regions[1]
+    with pytest.raises(ValueError):
+        action("preview",**ref,trial=trial | {"drop":["inset"]})
+    assert action("open",id=key)["edits"]["0"] == regions
+
 
 def test_local_source_style(monkeypatch):
     Image = pytest.importorskip("PIL.Image")

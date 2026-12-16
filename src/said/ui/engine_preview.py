@@ -23,8 +23,97 @@ def available(module):
 
 
 def extensions():
-    return ({".pck", ".pak", ".vpk"} | SAMPLES | COOKED | (UNITY if available("UnityPy") else set())
+    return ({".pck", ".pak", ".vpk", ".ba2", ".bsa"} | SAMPLES | COOKED | (UNITY if available("UnityPy") else set())
             | ({".utoc"} if available("blake3") else set()))
+
+
+def _bsa(path):
+    """Named, little-endian folder blocks. Do not touch payloads during discovery."""
+    with path.open("rb") as stream:
+        magic, version, base, flags, folders, count, folder_bytes, file_bytes, _ = struct.unpack(
+            "<4s8I", stream.read(36))
+        if (magic != b"BSA\0" or version not in (103, 104, 105) or base != 36
+                or flags & 3 != 3 or flags & 0x40 or not 0 < folders <= count <= 500000
+                or not count <= file_bytes <= 64 << 20 or folder_bytes > 32 << 20):
+            raise ValueError("Unsupported BSA layout")
+        stride = 24 if version == 105 else 16
+        end = os.fstat(stream.fileno()).st_size
+        table = base + folders * stride + folder_bytes + folders + count * 16
+        if table + file_bytes > end:
+            raise ValueError("Short BSA directory")
+        blocks = stream.read(stride * folders)
+        stream.seek(table)
+        names = stream.read(file_bytes)
+        stream.seek(base + len(blocks))
+        index = cursor = 0
+        for i in range(folders):
+            total, = struct.unpack_from("<I", blocks, stride*i + 8)
+            length, = struct.unpack("<B", stream.read(1))
+            folder = stream.read(length)
+            if not folder.endswith(b"\0") or index + total > count:
+                raise ValueError("Invalid BSA folder")
+            prefix = folder[:-1].decode("utf-8", "replace")
+            for _ in range(total):
+                _, field, offset = struct.unpack("<QII", stream.read(16))
+                stop = names.find(b"\0", cursor)
+                if stop < cursor or stop - cursor > 4096:
+                    raise ValueError("Invalid BSA filename")
+                name = names[cursor:stop].decode("utf-8", "replace")
+                cursor = stop + 1
+                size = field & 0x3fffffff
+                compressed = bool(flags & 4) != bool(field & 0x40000000)
+                embedded = version >= 104 and bool(flags & 0x100)
+                if (name and not field & 0x80000000 and 0 < size <= LIMIT
+                        and table + file_bytes <= offset <= end - size):
+                    yield index, (prefix + "/" if prefix else "") + name, size, (
+                        "BSA", offset, embedded, version if compressed else 0)
+                index += 1
+        if index != count or cursor != file_bytes or stream.tell() != table:
+            raise ValueError("Inconsistent BSA directory")
+
+
+def _inflate_sound(data, size, *, frame=False):
+    if not 0 < size <= LIMIT:
+        raise ValueError("Invalid sound size")
+    if frame:
+        from lz4.frame import LZ4FrameDecompressor
+        decoder = LZ4FrameDecompressor()
+    else:
+        decoder = zlib.decompressobj()
+    raw = decoder.decompress(data, size + 1)
+    if len(raw) != size or not decoder.eof or decoder.unused_data:
+        raise ValueError("Invalid compressed sound")
+    return raw
+
+
+def _ba2(path):
+    """Read general archive names and offsets only, never extract the game."""
+    with path.open("rb") as stream:
+        magic, version, kind, count, names = struct.unpack("<4sI4sIQ", stream.read(24))
+        if (magic != b"BTDX" or version not in (1, 7, 8) or kind != b"GNRL"
+                or not 0 < count <= 500000):
+            raise ValueError("Unsupported BA2 directory")
+        record = struct.Struct("<I4sIIQIII")
+        start = 24 + record.size * count
+        if not start <= names <= os.fstat(stream.fileno()).st_size - count * 2:
+            raise ValueError("Invalid BA2 name table")
+        directory = stream.read(start - 24)
+        if len(directory) != start - 24:
+            raise ValueError("Short BA2 directory")
+        stream.seek(names)
+        for index, (_, ext, _, _, offset, packed, size, _) in enumerate(record.iter_unpack(directory)):
+            length, = struct.unpack("<H", stream.read(2))
+            if length > 4096 or stream.tell() + length - names > 128 << 20:
+                raise ValueError("Invalid BA2 name length")
+            raw = stream.read(length)
+            if len(raw) != length:
+                raise ValueError("Short BA2 name")
+            name = raw.decode("utf-8", errors="replace")
+            if (not name or not 0 < size <= LIMIT or packed > LIMIT
+                    or offset < start or offset + (packed or size) > names
+                    or Path(name).suffix[1:].lower() != ext.rstrip(b"\0").decode("ascii", "replace").lower()):
+                continue
+            yield index, name, size, ("BA2", offset, packed)
 
 
 def _pck(path):
@@ -227,7 +316,7 @@ def tracks(path, supported):
         with path.open("rb") as f:
             if zip_assets.claims(path.name, f.read(4)):
                 return None
-    readers = {".pak": _unreal, ".utoc": _iostore, ".pck": _pck}
+    readers = {".bsa": _bsa, ".ba2": _ba2, ".pak": _unreal, ".utoc": _iostore, ".pck": _pck}
     if ext == ".vpk":
         from said.game import valve_vpk
         entries = valve_vpk.sounds(path, supported, LIMIT)
@@ -246,6 +335,8 @@ def tracks(path, supported):
         return None
     rows = []
     capped = False
+    missing_lz4 = 0
+    has_lz4 = ext != ".bsa" or available("lz4")
     try:
         for index, name, size, ref in entries:
             suffix = Path(name).suffix.lower()
@@ -254,19 +345,26 @@ def tracks(path, supported):
             if ref[0] != "Unity" and suffix not in supported | SAMPLES and not (
                     suffix in COOKED and ref[0] in ("Unreal", "Unreal audio")):
                 continue
+            if not has_lz4 and ref[0] == "BSA" and ref[3] == 105:
+                missing_lz4 += 1
+                continue
             if len(rows) >= 4096:
                 capped = True
                 continue
-            title = name.replace("\\", "/").split("/")[-1][-120:]
+            normalized = name.replace("\\", "/")
+            title = (normalized if ref[0] in ("BA2", "BSA") else normalized.split("/")[-1])[-120:]
             codec = "AudioClip" if ref[0] == "Unity" else suffix[1:].upper()
             rows.append(dict(index=index, title=title, name=path.name, codec=ref[0]+" · "+codec,
                              revision=uuid.uuid4().hex, available=True, preview_only=True, member=True,
                              size=size, _ref=ref))
     except Exception as exc:
         raise ValueError("Cannot read game archive") from exc
-    if not rows:
+    if not rows and not missing_lz4:
         raise ValueError("No compatible sounds")
-    return dict(name=path.name, tracks=rows, capped=capped)
+    result = dict(name=path.name, tracks=rows, capped=capped)
+    if missing_lz4:
+        result["missing_lz4"] = missing_lz4
+    return result
 
 
 # Ogg uses the non-reflected CRC-32 with zero seed and no final complement.
@@ -424,6 +522,31 @@ def read(path, row):
             from said.game.iostore_chunks import Container
             return Container(path).read(ref[1])
         with path.open("rb") as stream:
+            if ref[0] == "BSA":
+                _, offset, embedded, compression = ref
+                if not 0 < size <= LIMIT:
+                    raise ValueError("Invalid BSA entry")
+                stream.seek(offset)
+                data = stream.read(size)
+                if len(data) != size:
+                    raise ValueError("Short BSA entry")
+                if embedded:
+                    data = data[1 + data[0]:]
+                if not data:
+                    raise ValueError("Empty BSA entry")
+                if compression:
+                    expected, = struct.unpack_from("<I", data)
+                    return _inflate_sound(data[4:], expected, frame=compression == 105)
+                return data
+            if ref[0] == "BA2":
+                _, offset, packed = ref
+                if not 0 < size <= LIMIT or not 0 <= packed <= LIMIT:
+                    raise ValueError("Invalid sound size")
+                stream.seek(offset)
+                data = stream.read(packed or size)
+                if len(data) != (packed or size):
+                    raise ValueError("Truncated BA2 sound")
+                return _inflate_sound(data, size) if packed else data
             if ref[0] == "Unreal":
                 _, footer, record, width = ref
                 if footer["version"] != 11:

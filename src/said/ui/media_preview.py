@@ -28,7 +28,7 @@ FORMATS = {
     ".msf":"msf", ".mca":"mca", ".adx":"adx", ".genh":"genh", ".aax":"aax",
 }
 BANKS = set(zip_assets.ARCHIVES) | {".afs"}
-DIRECT = {".dsp"}
+DIRECT = {".dsp", ".fuz", ".xwm"}
 MAX_MEMBER = engine_preview.LIMIT
 AUDIO_MEMBERS = DIRECT | {ext for ext, fmt in FORMATS.items() if fmt not in
                           {"mov","avi","matroska","bink","smk","thp","moflex","asf"}}
@@ -186,9 +186,27 @@ def _stream_entry(path, row):
             yield chunk
 
 
+def _voice_payload(data, suffix):
+    """Read the embedded RIFF stream without altering the lip data."""
+    if suffix == ".fuz":
+        if len(data) < 12 or data[:4] != b"FUZE":
+            raise ValueError("Invalid voice container")
+        offset = 12 + int.from_bytes(data[8:12], "little")
+        data = data[offset:]
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] not in (b"XWMA", b"WAVE"):
+        raise ValueError("Unsupported voice payload")
+    size = int.from_bytes(data[4:8], "little") + 8
+    if not 12 < size <= len(data):
+        raise ValueError("Invalid voice payload length")
+    return data[:size], "xwma" if data[8:12] == b"XWMA" else "wav"
+
+
 def _member_preview(path, row, start):
     data = engine_preview.read(path, row) if "_ref" in row else b"".join(_stream_entry(path, row))
-    fmt = FORMATS.get(Path(row["title"]).suffix.lower())
+    suffix = Path(row["title"]).suffix.lower()
+    fmt = FORMATS.get(suffix)
+    if suffix in (".fuz", ".xwm"):
+        data, fmt = _voice_payload(data, suffix)
     if "_ref" in row and row["_ref"][0].startswith("Unreal") and Path(row["title"]).suffix.lower() in engine_preview.COOKED:
         data, ext = engine_preview.cooked_audio(data)
         fmt = FORMATS[ext]

@@ -1012,7 +1012,7 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
                     studio.check(type(index) is int and 0 <= index < len(rows))
                     studio.check(isinstance(trial["target"],str) and trial["target"].strip())
                     studio.check(isinstance(trial["drop"],list) and all(
-                        field in ("turns","tracking") for field in trial["drop"]))
+                        field in ("turns","tracking","trace","inset") for field in trial["drop"]))
                     row = dict(rows[index],target=trial["target"])
                     if "cover_ink" in trial:
                         studio.check(type(trial["cover_ink"]) is bool)
@@ -1021,6 +1021,10 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
                         else:
                             row.pop("cover_ink",None)
                     for field in trial["drop"]:
+                        if field in ("trace", "inset"):
+                            studio.check(field in row)
+                        if field == "inset":
+                            row.update(outline="#000000", stroke=4)
                         row.pop(field,None)
                     rows[index] = row
                     studio.validate(doc)

@@ -377,10 +377,15 @@ export function soundStudio(request, {onEffect,referenceTarget,workspace=""}={})
       search.value="";
       filterBox.hidden=streams.length<6;
       filterTracks();
-      selectStream(streams.length?null:row);
+      selectStream(row.tracks?null:row);
       if(catalog.dialogue_defaults && mode==="separate" && !source?.preview_only && (!model.value || model.value==="tiger-dnr"))void preference.refresh(true);
       if(row.capped) note.textContent=l(saidGermanCopy["sound-studio.showing_the_first_4096_matches_"],"Showing the first 4096 matches.");
       else if(streams.length) note.textContent=row.name+" · "+l(saidGermanCopy["sound-studio.file_metadata_listen_before_use_"],"File metadata. Listen before use.");
+      if(row.missing_lz4){
+        note.textContent+=(note.textContent?" ":"")+row.missing_lz4+l(
+          " komprimierte BSA-Einträge benötigen LZ4. Installiere die optionale Erweiterung [bsa] und öffne das Archiv erneut.",
+          " compressed BSA entries need LZ4. Install the optional [bsa] extra and reopen the archive.");
+      }
     } catch {
       releaseMedia();
       trackField.hidden=true;
@@ -440,7 +445,7 @@ export function soundStudio(request, {onEffect,referenceTarget,workspace=""}={})
   const splitPane=el("div",{className:"stack",hidden:true},
     el("small",{},l(saidGermanCopy["sound-studio.separated_tracks_may_contain_voice_remnants_separati"],
       "Separated tracks may contain voice remnants. Separation does not identify speakers.")),
-    el("small",{},l(saidGermanCopy["sound-studio.mono_stereo_or_multichannel_audio_"],"Mono, stereo or multichannel audio · "),"WAV, FLAC, MKV, MP4, BIK, BK2, ADX, DSP, VAG, AFS, ZIP, …"),
+    el("small",{},l(saidGermanCopy["sound-studio.mono_stereo_or_multichannel_audio_"],"Mono, stereo or multichannel audio · "),"WAV, FLAC, MKV, MP4, BIK, BK2, BSA, BA2, FUZ, XWM, ADX, DSP, VAG, AFS, ZIP, …"),
     pick,trackField,file,formatHelp,channelField,preference.box,processing,speakers,mdxHint,range);
   const unavailable=el("details",{},el("summary",{},l(saidGermanCopy["sound-studio.unavailable_models"],"Unavailable models")));
   const create=button("",submit,{className:"primary"});

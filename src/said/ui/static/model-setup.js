@@ -78,7 +78,7 @@ function benchmarkPanel({request,l,demo,identify}) {
   const fileBox=el("div",{className:"stack",hidden:true},
     el("label",{},l(saidGermanCopy["model-setup.other_local_drama_3_variant"],"Other local Drama 3 variant"),localFile),
     el("small",{},l(saidGermanCopy["model-setup.only_use_trusted_models_the_checksum_identifies_the_"],
-      "Only use trusted models. The checksum identifies the file. The preview stays unchanged.")),setFile,localNote);
+      "Only use trusted models. The selected file will be used for the next preview.")),setFile,localNote);
   const toggle=button([],()=>read(data.enabled?"disable":"enable"));
   const lockNote=el("small",{},l(saidGermanCopy["model-setup.view_only_changes_are_currently_locked_"],
     "View only. Changes are currently locked."));
@@ -265,7 +265,7 @@ function fileCheckMessage(job,l) {
   const note=({
     installing:l(saidGermanCopy["model-setup.checking_local_files_"],"Checking local files …"),
     identified:l(saidGermanCopy["model-setup.benchmark_file_identified_compatibility_requires_a_s"],
-      "Benchmark file identified. Compatibility requires a successful test."),
+      "File identified. Render a short preview to check compatibility."),
     checked:l(saidGermanCopy["model-setup.all_expected_files_match_sha_256_starting_and_select"],
       "All expected files match SHA-256. Starting and selecting the model are separate steps."),
     check_missing:l(saidGermanCopy["model-setup.file_missing_or_unreadable_check_the_folder_"],"File missing or unreadable. Check the folder."),
@@ -431,7 +431,7 @@ export function modelSetupView({t, request, session, demo}) {
         audio.onloadeddata=audio.onerror=()=>URL.revokeObjectURL(url);
         audio.src=url;
         audio.hidden=false;
-        note.textContent=result.variant+" · "+(result.samples/result.rate).toFixed(2)+" s · "+
+        note.textContent=result.variant+" · "+result.engine+" · "+(result.samples/result.rate).toFixed(2)+" s · "+
           (result.reached_limit?l(saidGermanCopy["model-setup.frame_limit_reached_check_the_ending_"],"Frame limit reached. Check the ending."):
             l(saidGermanCopy["model-setup.check_the_words_and_ending_"],"Check the words and ending."));
       }catch(error){
@@ -444,7 +444,7 @@ export function modelSetupView({t, request, session, demo}) {
           upstream_hash_mismatch:l(saidGermanCopy["model-setup.runtime_archive_checksum_mismatch_"],"Runtime archive checksum mismatch."),
           speech_runtime_changed:l(saidGermanCopy["model-setup.the_runtime_archive_has_changed_"],"The runtime archive has changed."),
           drama_model_pin_mismatch:l(saidGermanCopy["model-setup.the_model_does_not_match_the_verified_version_"],"The model does not match the verified version."),
-          unknown_drama_model:l(saidGermanCopy["model-setup.unknown_gguf_version_choose_a_catalogue_version_"],"Unknown GGUF version. Choose a catalogue version."),
+          unknown_drama_model:l(saidGermanCopy["model-setup.unknown_gguf_version_choose_a_catalogue_version_"],"This file has no recognized Drama 3 layout."),
           native_model_or_codec_error:l(saidGermanCopy["model-setup.could_not_run_the_model_or_codec_"],"Could not run the model or codec.")
         };
         note.textContent=why[error.message]||l(saidGermanCopy["model-setup.no_audio_generated_"],"No audio generated.");
@@ -552,6 +552,10 @@ export function modelSetupView({t, request, session, demo}) {
     const start=button(t(drama?"modelSetup.install":"modelSetup.asrInstall"),()=>review(id),{hidden:true,className:"get-model"});
     const check=button(l(saidGermanCopy["model-setup.check_model_files"],"Check model files"),()=>{
       const source=existing.value.trim();
+      if(drama && source.toLowerCase().endsWith(".gguf")){
+        submit(null,{inspect:"drama3",existing:source,parent:null,verify:true,variant:"local"},outcome);
+        return;
+      }
       inspect(id,drama?pick():asr,installDir.value.trim()||suggested,outcome,source||null);
     },{hidden:true,className:"check-model"});
     const useDefault=button([icon("projects"),l(saidGermanCopy["model-setup.use_said_folder"],"Use SAID folder")],()=>{
@@ -687,7 +691,7 @@ export function modelSetupView({t, request, session, demo}) {
       input.lastBenchmark=fingerprint;
     }
     if(active) input.lastBenchmark=null;
-    if(job.checking || job.state==="check_stale") {
+    if(job.checking || job.state==="identified" || job.state==="check_stale") {
       input.progress.removeAttribute("value");
       input.outcome.textContent=checkMessage(job);
       return;

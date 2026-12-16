@@ -617,7 +617,8 @@ Fish Audio developed the underlying Drama 3 speech model.
 
 ![Nebelklang's timing tools map the warning to Finger weg and allow 43 frames. Fish Audio Drama 3 supplies the voice model. The intended pause and softer name require listening.](docs/diagrams/drama3-language-compiler.svg)
 
-**Local speech preview.** In Models, check a catalogued Drama 3 GGUF and
+**Local speech preview.** In Models, enter the path to a trusted Drama 3 GGUF,
+select **Check model files**, wait for identification and
 open **Render speech · Drama 3**. Enter only the approved words, select
 **Render speech** and listen through the last syllable. Check the reported
 variant. If the frame limit was reached, review the ending before reuse.
@@ -631,7 +632,13 @@ said drama benchmark --model model.gguf --text "Finger weg, Alex!" --seconds 2
 
 **Which runtime will run?** Two files labelled Q4 can use different
 codecs. SAID checks the selected model against the [catalogue hashes](src/said/core/model_readiness.py).
-Renaming a file cannot convert it. If loading fails, the preview stops.
+Downloads must match the published checksum. For a local file outside
+the catalogue, SAID reads the GGUF metadata and tensor names. It tries
+the adapted runtime for the audio.cpp layout and speech.cpp for the
+Drama 3 layout with embedded codec. Both can contain codec weights.
+A file matching a catalogue size with a different checksum is rejected.
+Identification alone does not confirm compatibility. Render a short
+line before using the model. A failed preview never switches models.
 
 | Catalogue variant | First use | Offline preparation |
 | --- | --- | --- |

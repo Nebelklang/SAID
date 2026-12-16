@@ -12,7 +12,7 @@ import time
 import wave
 
 from ..core.jobs import project_lock, write_receipt
-from ..core.model_readiness import DRAMA_VARIANTS, _identity
+from ..core.model_readiness import Artifact, DRAMA_VARIANTS, _identity
 from ..core.packs import store_path
 from ..core.provenance import hash_file
 
@@ -22,14 +22,23 @@ SPEC = SOURCE / "model_specs/fish_drama3.json"
 _BINARY = "audiocpp_cli.exe" if os.name == "nt" else "audiocpp_cli"
 
 
-def identify(model):
+def identify(model, *, _verified=None):
     """Match by content. A custom file name and an installed file name are equivalent."""
     before = _identity(model)
     size = before[2]
+    def fingerprint():
+        if _verified is not None and _verified[:2] == (model, before):
+            return _verified[2]
+        return hash_file(model)
     choices = [(key, item) for key, item in DRAMA_VARIANTS.items() if item.size == size]
     if not choices:
-        raise ValueError("unknown_drama_model")
-    digest = hash_file(model)
+        from .gguf import layout
+        engine = layout(model)
+        digest = fingerprint()
+        if _identity(model) != before:
+            raise ValueError("drama_model_pin_mismatch")
+        return "local-" + engine, Artifact(model.name, size, digest, "")
+    digest = fingerprint()
     key, item = next(((k, v) for k, v in choices if v.sha256 == digest), (None, None))
     if item is None or _identity(model) != before:
         raise ValueError("drama_model_pin_mismatch")
@@ -93,11 +102,16 @@ def compile_line(text, seconds, *, direction=""):
 
 def render_selected(setup, text):
     """Snapshot the explicit selection, never fall back to a previously configured variant."""
+    verified = None
     with setup.lock:
         candidate = setup.benchmark_target()
         provider = setup.provider
         if candidate:
-            model, digest, _ = candidate
+            model, digest, variant = candidate
+            if variant == "local":
+                job, stamps = setup.checked_files.get("drama3", (None, ()))
+                if job is setup.drama_install and len(stamps) == 1 and stamps[0][0] == model:
+                    verified = (model, stamps[0][1], digest)
             provider = None
         elif setup.drama_install["state"] == "idle":
             model = getattr(provider, "checked_model", lambda: None)()
@@ -106,10 +120,10 @@ def render_selected(setup, text):
             model = None
     if not model:
         raise ValueError("model_not_ready")
-    return render(model, text, provider=provider, expected_sha256=digest)
+    return render(model, text, provider=provider, expected_sha256=digest, _verified=verified)
 
 
-def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provider=None, expected_sha256=None):
+def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provider=None, expected_sha256=None, _verified=None):
     line = compile_line(text, seconds)
     if type(threads) is not int or not 1 <= threads <= 128:
         raise ValueError("invalid_threads")
@@ -121,10 +135,11 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
             item = provider.artifact
             key = next(k for k, v in DRAMA_VARIANTS.items() if v == item)
         else:
-            key, item = identify(model)
+            key, item = identify(model) if _verified is None else identify(model, _verified=_verified)
         if expected_sha256 is not None and expected_sha256 != item.sha256:
             raise ValueError("drama_model_pin_mismatch")
-        integrated = item.filename.startswith("Drama-35B-A3B-v3-")
+        integrated = (key == "local-speech.cpp" if key.startswith("local-")
+                      else item.filename.startswith("Drama-35B-A3B-v3-"))
         if not integrated:
             exe = ensure_runtime(root, backend)
         if _identity(model) != before:

@@ -136,3 +136,39 @@ def test_selected_model_cannot_switch_to_another_valid_variant(tmp_path, monkeyp
     monkeypatch.setattr(runtime,"identify",lambda f: ("q3",ready.DRAMA_VARIANTS["q3"]))
     with pytest.raises(ValueError,match="drama_model_pin_mismatch"):
         runtime.render(model, "Hello", root=tmp_path, expected_sha256=ready.DRAMA_VARIANTS["q2"].sha256)
+
+def _local_file(path, speech=False):
+    import struct
+    def number(n):
+        return struct.pack("<Q", n)
+    def string(s):
+        return number(len(s)) + s.encode()
+    names = (["token_embd", "ad.codebook_embd", "codec.dec.out_conv.weight"] if speech else
+             ["model_weights/model.language_model.embed_tokens.weight",
+              "model_weights/audio_decoder.codebook_embeddings.weight",
+              "codec_weights/decoder.model.0.conv.weight"])
+    blob = b"GGUF" + struct.pack("<IQQ", 3, 3, 2)
+    for k, v in [("general.architecture", "drama3" if speech else "audiocpp"),
+                 ("audiocpp.model_spec.family", "fish_drama3")]:
+        blob += string(k) + struct.pack("<I", 8) + string(v)
+    for i, name in enumerate(names):
+        blob += string(name) + struct.pack("<IQIQ", 1, 8, 0, i * 32)
+    path.write_bytes(blob + bytes(-len(blob) % 32 + 96))
+
+
+@pytest.mark.parametrize("speech", [True, False])
+def test_local_layout_ignores_filename(tmp_path, speech, monkeypatch):
+    path = tmp_path / ("native.gguf" if speech else "Drama-35B-A3B-v3-test.gguf")
+    _local_file(path, speech)
+    key, item = runtime.identify(path)
+    assert key == ("local-speech.cpp" if speech else "local-drama3-lowmem")
+    stamp = ready._identity(path)
+    verified = (path, stamp, item.sha256)
+    monkeypatch.setattr(runtime, "hash_file", lambda p: pytest.fail("duplicate hash"))
+    assert runtime.identify(path, _verified=verified) == (key, item)
+    blob = path.read_bytes()
+    for bad in (blob[:-96], blob[:48], blob.replace(b"GGUF", b"FAKE"), blob[:24]+bytes([255])*8+blob[32:]):
+        path.write_bytes(bad)
+        with pytest.raises(ValueError, match="unknown_drama_model"):
+            runtime.identify(path, _verified=verified)
+

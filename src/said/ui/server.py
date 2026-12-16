@@ -1383,18 +1383,19 @@ class Handler(BaseHTTPRequestHandler):
                 setup = self.server.model_setup
                 if not setup or setup.read_only or self.server.device:
                     return self.json({"error": "read_only"}, 403)
-                if set(data) != {"text"}:
+                backend = data.get("backend","cpu")
+                if set(data) - {"text","backend"} or "text" not in data or backend not in ("cpu","vulkan"):
                     return self.json({"error": "invalid_preview"}, 400)
                 from ..native.runtime import render_selected
                 try:
-                    return self.json(render_selected(setup, data["text"]))
+                    return self.json(render_selected(setup, data["text"], backend=backend))
                 except (OSError, ValueError, RuntimeError) as exc:
                     code = str(exc)
                     return self.json({"error": code if code in {
                         "unknown_drama_model", "drama_model_pin_mismatch", "cmake_required",
                         "native_build_failed", "native_model_or_codec_error", "native_render_timeout",
                         "invalid_spoken_text", "model_changed", "model_not_ready",
-                        "unsupported_speech_backend", "upstream_hash_mismatch", "speech_runtime_changed"} else "preview_unavailable"}, 409)
+                        "vulkan_unavailable", "unsupported_speech_backend", "upstream_hash_mismatch", "speech_runtime_changed"} else "preview_unavailable"}, 409)
             if self.path == "/api/model-setup":
                 if self.server.model_setup is None:
                     raise KeyError(self.path)

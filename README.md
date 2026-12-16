@@ -643,17 +643,23 @@ line before using the model. A failed preview never switches models.
 | Catalogue variant | First use | Offline preparation |
 | --- | --- | --- |
 | `q2`, `q3`, `q4`, `q4-compact`, `q4-f32`, `q4-bf16` | SAID checks a pinned source archive, applies Nebelklang's changes and builds the runtime. Install CMake 3.20 or newer and a C++17 compiler first. | Set `SAID_DRAMA_SOURCE_ARCHIVE` to the verified tar.gz. |
-| `q4-speech`, `q5`, `q6`, `q8`, `f16` | These files include the codec. The adapter checks a platform-specific [speech.cpp](https://github.com/nyosegawa/speech.cpp) archive. The verified `q4-speech` CPU configuration below uses a different loader. | Set `SAID_DRAMA_SPEECH_ARCHIVE` to the matching [pinned ZIP](src/said/native/speech_codec.py). |
+| `q4-speech`, `q5`, `q6`, `q8`, `f16` | On CPU and Vulkan, SAID reads the pinned GGUF directly with Nebelklang's loader, including the embedded codec. | Use the same source archive and compiler as for `q4`. For Vulkan, install the Vulkan SDK with glslc and a compatible graphics driver. |
 
-For the exact catalogue `q4-speech` file on CPU, Nebelklang's C++
-loader maps the embedded weights directly, including the codec.
-Use the same compiler and source archive as for `q4`.
-Set `SAID_DRAMA_Q4_SPEECH_ENGINE=speech.cpp` to select the previous
-engine explicitly. Other embedded-codec variants still use speech.cpp.
+Under **Models > Render speech > Processing device**, choose CPU (default)
+or GPU via Vulkan. The result names the engine and backend. Vulkan can
+keep some expert layers on the CPU when GPU memory is limited.
 
-The CLI defaults to CPU. GPU builds require a compatible toolchain and an
-explicit backend. The table describes routing. Confirm the selected
-variant locally with a short preview before scheduling work.
+We checked tensor names, shapes, storage types and offsets against the
+headers of all five embedded-codec variants. The full speech test used
+`q4-speech`. For the other four, verify a short line on your hardware
+before scheduling work.
+
+To use [speech.cpp](https://github.com/nyosegawa/speech.cpp) explicitly,
+set `SAID_DRAMA_SPEECH_ENGINE=speech.cpp`. The older
+`SAID_DRAMA_Q4_SPEECH_ENGINE` setting takes precedence for `q4-speech`.
+For offline use of this alternative, point `SAID_DRAMA_SPEECH_ARCHIVE`
+at the matching [pinned ZIP](src/said/native/speech_codec.py).
+Unlisted embedded-codec files still use that engine.
 
 [Fish Audio Drama 3](https://huggingface.co/fishaudio/drama-3) supplies
 the model. The first runtime derives from [drama3-lowmem](https://github.com/naokinkfj/drama3-lowmem) and audio.cpp

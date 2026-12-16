@@ -90,6 +90,7 @@ def test_preview_checks_output_and_uses_selected_model(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("variant", ("q4-speech", "q5", "q6", "q8", "f16"))
 def test_integrated_codec_uses_the_selected_gguf(tmp_path, monkeypatch, variant):
+    monkeypatch.setenv("SAID_DRAMA_SPEECH_ENGINE", "speech.cpp")
     if variant == "q4-speech":
         monkeypatch.setenv("SAID_DRAMA_Q4_SPEECH_ENGINE", "speech.cpp")
     from said.native import speech_codec

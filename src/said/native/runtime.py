@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -100,7 +101,16 @@ def compile_line(text, seconds, *, direction=""):
     return {"spoken": text.strip(), "direction": direction, "frames": int(seconds * 44100 / 2048)}
 
 
-def render_selected(setup, text):
+def _vulkan_device(exe):
+    # Ask the very same binary, so indices respect the driver's visibility mask.
+    result = subprocess.run([str(exe),"--list-devices"], cwd=SOURCE, capture_output=True, timeout=30)
+    devices = re.findall(rb'^Vulkan:(\d+) ".*" \[(I?GPU)\]\r?$', result.stdout, re.M)
+    if result.returncode or not devices:
+        raise RuntimeError("vulkan_unavailable")
+    return min(devices, key=lambda row: row[1]!=b"GPU")[0].decode("ascii")
+
+
+def render_selected(setup, text, *, backend="cpu"):
     """Snapshot the explicit selection, never fall back to a previously configured variant."""
     verified = None
     with setup.lock:
@@ -120,7 +130,7 @@ def render_selected(setup, text):
             model = None
     if not model:
         raise ValueError("model_not_ready")
-    return render(model, text, provider=provider, expected_sha256=digest, _verified=verified)
+    return render(model, text, backend=backend, provider=provider, expected_sha256=digest, _verified=verified)
 
 
 def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provider=None, expected_sha256=None, _verified=None):
@@ -140,11 +150,13 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
             raise ValueError("drama_model_pin_mismatch")
         integrated = (key == "local-speech.cpp" if key.startswith("local-")
                       else item.filename.startswith("Drama-35B-A3B-v3-"))
-        # The compact head, tower and DAC mapping has been verified only for
-        # this catalogue checkpoint on CPU. An engine error cannot swap routes.
-        bridge = key == "q4-speech" and backend == "cpu"
+        # Only the pinned checkpoint family shares this tensor map. A local
+        # GGUF with similar metadata must never enter the fixed-shape loader.
+        bridge = key in {"q4-speech","q5","q6","q8","f16"} and backend in {"cpu","vulkan"}
         if bridge:
-            chosen = os.environ.get("SAID_DRAMA_Q4_SPEECH_ENGINE", "drama3-lowmem")
+            chosen = os.environ.get("SAID_DRAMA_SPEECH_ENGINE", "drama3-lowmem")
+            if key == "q4-speech":
+                chosen = os.environ.get("SAID_DRAMA_Q4_SPEECH_ENGINE", chosen)
             if chosen not in {"drama3-lowmem", "speech.cpp"}:
                 raise ValueError("unsupported_speech_backend")
             bridge = chosen == "drama3-lowmem"
@@ -168,6 +180,8 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
                    "--mode", "offline", "--model", str(model), "--text", line["spoken"],
                    "--max-tokens", str(line["frames"]), "--threads", str(threads), "--seed", "123",
                    "--model-spec-override", str(spec), "--out-format", "pcm16", "--out", str(output)]
+                if backend == "vulkan":
+                    cmd.extend(["--device", _vulkan_device(exe)])
             started = time.monotonic()
             try:
                 result = subprocess.run(cmd, cwd=SOURCE, capture_output=True, timeout=1800)

@@ -1624,7 +1624,15 @@
   "9652729043ed91482392c1aa08af5d813190d0ace2e7982d2539d28240ab8d8b"
  ],
  "external/ggml/src/ggml-vulkan/CMakeLists.txt": [
-  "2f3d10a851fa6f26da351dc72c15a24a56845f196e9e26bb82be12271272f9e9"
+  "2f3d10a851fa6f26da351dc72c15a24a56845f196e9e26bb82be12271272f9e9",
+  "9a2f1f962aba12f8e7bf6868afe21ed9781ef2c3cd03af76626b61d27b1b7d48",
+  [
+   [
+    150,
+    150,
+    45
+   ]
+  ]
  ],
  "external/ggml/src/ggml-vulkan/cmake/host-toolchain.cmake.in": [
   "1c333fc25586feb395aa6eecc1ffac4ff66fd79968a117904c1259b47ded25d4"

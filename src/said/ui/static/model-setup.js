@@ -416,22 +416,26 @@ export function modelSetupView({t, request, session, demo}) {
     const text=el("textarea",{rows:2,maxLength:400,placeholder:l(saidGermanCopy["model-setup.enter_spoken_words_only"],"Enter spoken words only")});
     const note=el("p",{role:"status"});
     const audio=el("audio",{controls:true,hidden:true});
+    const backend=el("select",{id:"drama-backend"},
+      el("option",{value:"cpu"},"CPU"),
+      el("option",{value:"vulkan"},"GPU · Vulkan"));
     const play=button(l(saidGermanCopy["model-setup.render_speech"],"Render speech"),async()=>{
       if(!text.value.trim())return text.focus();
       play.disabled=true;
       text.disabled=true;
       audio.pause();
       audio.hidden=true;
-      note.textContent=l(saidGermanCopy["model-setup.checking_model_preparing_the_local_cpu_engine_and_re"],"Checking model, preparing the local CPU engine and rendering speech …");
+      backend.disabled=true;
+      note.textContent=backend.selectedOptions[0].textContent+" · "+l("Modell prüfen und Sprache erzeugen …","Checking model and rendering speech …");
       try{
-        const result=await request("/api/drama-preview",{text:text.value});
+        const result=await request("/api/drama-preview",{text:text.value,backend:backend.value});
         if(!root.isConnected)return;
         if(!result.audio || !result.samples)throw Error("preview_unavailable");
         const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
         audio.onloadeddata=audio.onerror=()=>URL.revokeObjectURL(url);
         audio.src=url;
         audio.hidden=false;
-        note.textContent=result.variant+" · "+result.engine+" · "+(result.samples/result.rate).toFixed(2)+" s · "+
+        note.textContent=result.variant+" · "+result.engine+" · "+result.backend.toUpperCase()+" · "+(result.samples/result.rate).toFixed(2)+" s · "+
           (result.reached_limit?l(saidGermanCopy["model-setup.frame_limit_reached_check_the_ending_"],"Frame limit reached. Check the ending."):
             l(saidGermanCopy["model-setup.check_the_words_and_ending_"],"Check the words and ending."));
       }catch(error){
@@ -440,6 +444,7 @@ export function modelSetupView({t, request, session, demo}) {
           native_build_failed:l(saidGermanCopy["model-setup.build_failed_check_the_c_compiler_and_build_log_"],"Build failed. Check the C++ compiler and build.log."),
           model_not_ready:l(saidGermanCopy["model-setup.check_a_local_drama_3_file_first_"],"Check a local Drama 3 file first."),
           invalid_spoken_text:l(saidGermanCopy["model-setup.enter_speech_without_markup_or_role_tags_"],"Enter speech without markup or role tags."),
+          vulkan_unavailable:l("Keine Vulkan-GPU verfügbar. Prüfe den Treiber oder wähle CPU.","No Vulkan GPU available. Check the driver or choose CPU."),
           unsupported_speech_backend:l(saidGermanCopy["model-setup.no_supported_speech_cpp_runtime_for_this_platform_"],"No supported speech.cpp runtime for this platform."),
           upstream_hash_mismatch:l(saidGermanCopy["model-setup.runtime_archive_checksum_mismatch_"],"Runtime archive checksum mismatch."),
           speech_runtime_changed:l(saidGermanCopy["model-setup.the_runtime_archive_has_changed_"],"The runtime archive has changed."),
@@ -448,12 +453,16 @@ export function modelSetupView({t, request, session, demo}) {
           native_model_or_codec_error:l(saidGermanCopy["model-setup.could_not_run_the_model_or_codec_"],"Could not run the model or codec.")
         };
         note.textContent=why[error.message]||l(saidGermanCopy["model-setup.no_audio_generated_"],"No audio generated.");
-      }finally{play.disabled=false;text.disabled=false;}
+      }finally{play.disabled=false;text.disabled=false;backend.disabled=false;}
     });
     root.insertBefore(el("details",{className:"stack"},el("summary",{},l(saidGermanCopy["model-setup.render_speech_drama_3"],"Render speech · Drama 3")),
       el("p",{},l(saidGermanCopy["model-setup.last_checked_file_or_saved_model_the_first_run_needs"],
         "Last checked file or saved model. The first run needs CMake and C++17 and can take several minutes.")),
-      el("label",{},l(saidGermanCopy["model-setup.speech"],"Speech"),text),play,note,audio),queue);
+      el("label",{},l(saidGermanCopy["model-setup.speech"],"Speech"),text),
+      el("details",{},el("summary",{},l("Rechenleistung","Processing device")),
+        el("label",{},l("Gerät","Device"),backend),
+        el("small",{},l("Vulkan benötigt das Vulkan SDK und einen passenden Grafiktreiber.","Vulkan requires the Vulkan SDK and a compatible graphics driver."))),
+      play,note,audio),queue);
   }
   if(!demo){
     const source=el("input",{name:"profile-source",value:"folder"});
@@ -502,8 +511,8 @@ export function modelSetupView({t, request, session, demo}) {
     description.textContent=pin.standard ?
       l(saidGermanCopy["model-setup.recommended_by_default_local_preview_builds_the_runt"],
         "Recommended by default. Local preview builds the runtime on demand.") :
-      (pin.id==="q4-speech"?l("Auf der CPU verwendet SAID die eigene C++-Laufzeit. Der erste Start braucht CMake und einen C++17-Compiler. ",
-        "On CPU, SAID uses its own C++ runtime. First use requires CMake and a C++17 compiler. "):
+      (["q4-speech","q5","q6","q8","f16"].includes(pin.id)?l("CPU und Vulkan verwenden die eigene C++-Laufzeit. Der erste Start braucht CMake und einen C++17-Compiler. ",
+        "On CPU and Vulkan, SAID uses its own C++ runtime. First use requires CMake and a C++17 compiler. "):
         pin.label?l(saidGermanCopy["model-setup.for_speech_cpp_with_integrated_codec_"],"For speech.cpp with integrated codec. "):"")+
       l(saidGermanCopy["model-setup.preview_checks_the_selected_file_an_incompatible_cod"],
         "Preview checks the selected file. An incompatible codec stops the render.");

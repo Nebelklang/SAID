@@ -27,8 +27,6 @@ lettering. When you [edit a comic](#start-a-book-comic-manga-or-audiobook),
 check both the text and what remains behind it. This example illustrates
 the editing decisions. It was drawn specifically for this guide.
 
-![Two readings of I never said that. Stress I to suggest a different speaker or THAT to suggest different words.](docs/diagrams/said.svg)
-
 **Noncommercial projects only** · [License and source-sharing terms](#license) · [Offline setup](docs/install.md) · [Workspace](docs/ui.md) · [Release checks](RELEASE-REPORT.json) · [Contributing](CONTRIBUTING.md)
 
 **We treat AI output as a first draft.** A translation can be fluent and
@@ -598,17 +596,29 @@ can omit or invent details. Check names, numbers and who is speaking.
 
 ### Using Drama 3 as a language compiler
 
-In our internal dubbing experiments, a **language compiler** turns an
-approved translation and acting cues into instructions for a local
-[Drama 3 renderer](https://huggingface.co/fishaudio/drama-3). The translator
-chooses the words. Drama 3 generates speech from those words. The codec
-decodes the generated audio codes into a recording.
+![Two readings of I never said that. Stress I to suggest a different speaker or THAT to suggest different words.](docs/diagrams/said.svg)
 
-**Early Access scope.** The public SDK does not include this research
-adapter or a Drama 3 synthesis command. The diagram shows an example of
-the internal workflow. It does not show automatic speech-to-speech translation.
+**Nebelklang developed the translation and timing tools in SAID.**
+[Fish Audio](https://huggingface.co/fishaudio/drama-3) developed the underlying
+Drama 3 speech model. Our C++ work builds on
+[drama3-lowmem](https://github.com/naokinkfj/drama3-lowmem), audio.cpp and ggml.
 
-![The warning maps to Finger weg and the quieter name stays after the pause. The internal adapter plans timing for a German take that still needs a listening check.](docs/diagrams/drama3-language-compiler.svg)
+**Development build.** We generated speech in the WebUI with Q2, Q4 and
+Q4-BF16. The same Q4 sentence produced identical WAV files through the
+CLI and WebUI. This checks reproducibility, not acting quality. The SDK
+in this checkout still requires a separate renderer. The diagram shows
+the intended performance, not an automatic transfer of the original acting.
+
+**What Nebelklang built**
+
+* **Translation and direction.** Keep spoken words separate from acting
+  notes. Map emphasis between aligned phrases, even when word order changes.
+* **Timing and review.** Calculate the available speech frames, compare
+  pitch and alternate takes, and flag incomplete endings for review.
+* **C++ runtime changes.** Check saved prompt state before reuse, distribute
+  model experts across CPU and GPU, and process multiple decoder lanes.
+
+![Nebelklang's timing tools map the warning to Finger weg and allow 43 frames. Fish Audio Drama 3 supplies the voice model. The intended pause and softer name require listening.](docs/diagrams/drama3-language-compiler.svg)
 
 Suppose the actor says “Don't touch that, Alex!” in a two-second slot,
 sharply at first, then softly on the name. The approved German line is
@@ -616,68 +626,13 @@ sharply at first, then softly on the name. The approved German line is
 keep the softer name after the pause. Copying English word timestamps
 one by one would put the emphasis in the wrong place.
 
-**What we have tested internally**
+**What a scene needs beyond a sentence preview**
 
-- Given a word alignment, we can map emphasis across changes in word order
-  and compare pitch contours. A German compound can correspond to several
-  source words. Uncertain matches still need a person to resolve them.
-- We can compare alternate takes for timing and changes in voicing, such
-  as a whispered ending. If the last word is cut short, one repair keeps
-  the earlier timing guide and lets the renderer finish the word freely.
-- In one timing experiment, a guide fixes the semantic codebook for a set
-  number of frames. The renderer generates the remaining acoustic codes
-  using the voice reference. We check the wording and timing again after
-  synchronization. A take that fits can still sound wrong.
-
-**How to build a compatible adapter**
-
-1. Replace the call that sends a translated string straight to synthesis
-   with a planning step. Read the cue ID, speaker, source dialogue, approved
-   target text, locale and time window. Keep the subtitle and the spoken
-   version separate. Resolve names, numbers and pronunciation before rendering.
-2. Align phrases by meaning. Mark pauses, stress, breaths and any visible
-   mouth closures in the reference. Map these anchors to the target phrases.
-   Keep a language switch inside a sentence in one take. If the speaker or
-   wording is unresolved, return the cue for review.
-3. In the adapter, build the model input from the target speech and the
-   performance plan. Keep directions out of the spoken text. In one German experiment
-   we wrote the direction in Mandarin and used `[language: de]` for speech.
-   Check the model revision and runtime before using that syntax elsewhere.
-   Bind the authorized voice reference, model revision, seed and audio
-   frame budget to the request. Generate fresh acoustic codes for the
-   translated words. Changing a language tag on the original codes cannot
-   translate them.
-4. Decode the complete take and check it against the cue. If it overruns,
-   revise the phrasing or delivery and repeat the check. Preserve final
-   consonants, breaths and decay. Never cut the tail to make a take pass.
-
-Keep the model weights and codec unchanged. In the host code, replace
-the single text-to-speech call with a request builder before inference
-and a take checker after decoding. Keep the original cue ID throughout
-so SAID can match the returned recording to the right occurrence.
-
-Voice design describes a voice in words. Reference-based synthesis uses
-an authorized recording. Listen for unintended carryover of accent, rhythm
-or emotion from the reference, especially across languages. Record the
-runtime and model revision with the seed. A seed alone cannot guarantee
-identical audio across runtimes.
-
-The following is **adapter pseudocode**. The function names illustrate
-where to change your integration and are not SAID or Drama 3 API names.
-
-```text
-compile_dub(cue, reference, renderer):
-    require reviewed(cue.translation) and confirmed(cue.speaker)
-    require authorized(reference.voice) and compatible(renderer)
-    plan = align_by_meaning(reference.performance, cue.translation)
-    if unresolved(plan): return review(cue.id, plan)
-    frames = floor(cue.slot_seconds * renderer.sample_rate / renderer.samples_per_frame)
-    if frames < 1: return review(cue.id, "slot too short")
-    request = encode_request(cue.translation, cue.locale, plan, reference.voice,
-                             renderer.revision, frames, cue.seed)
-    take = renderer.decode(renderer.generate(request))
-    return review(cue.id, take, check_words_and_timing(take, plan, cue))
-```
+Confirm the speaker, language, approved line and time window. A host
+integrating the scene pipeline supplies synthesis, synchronization and
+wording checks. Compare the result against the original scene before
+accepting it. If the last word is cut off, revise the wording or timing
+and listen again. Never trim a word just to fit the slot.
 
 Use the **codec's** sample rate for the budget. For a renderer with
 2,048 samples per frame at 44,100 Hz, two seconds fit 43 complete frames.

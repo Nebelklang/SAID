@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="704" viewBox="0 0 1040 704" role="img" aria-labelledby="title description">
   <title id="title">How SAID plans a translated take for Drama 3</title>
-  <desc id="description">An original performance supplies the warning, pause and softer name. An approved translation supplies the German words. An internal research adapter uses aligned phrases and asks a local renderer for one complete take. Listen before approval.</desc>
+  <desc id="description">Nebelklang developed the SAID phrase alignment and timing tools and adapted the C++ runtime. Fish Audio supplies Drama 3. The diagram shows an intended German performance, not measured output.</desc>
   <rect width="1040" height="704" rx="26" fill="#091726"/>
   <g font-family="Arial, Helvetica, sans-serif" fill="#F3F8FF">
     <text x="36" y="58" font-size="33" font-weight="700">How the warning changes in German</text>
-    <text x="1004" y="55" font-size="20" font-weight="700" text-anchor="end" fill="#B7CCE2">SAID RESEARCH</text>
+    <text x="1004" y="55" font-size="20" font-weight="700" text-anchor="end" fill="#B7CCE2">SAID  /  NEBELKLANG</text>
     <rect x="36" y="88" width="472" height="168" rx="16" fill="#103332"/>
     <rect x="532" y="88" width="472" height="168" rx="16" fill="#172D4A"/>
     <g font-size="19" font-weight="700" letter-spacing="1">
@@ -25,12 +25,12 @@
       <path d="M520 295V308M512 300L520 308L528 300" stroke="#F3F8FF"/>
     </g>
     <rect x="36" y="318" width="968" height="110" rx="16" fill="#16293D" stroke="#39546E" stroke-width="2"/>
-    <text x="60" y="357" font-size="26" font-weight="700">Internal research adapter</text>
+    <text x="60" y="357" font-size="26" font-weight="700">SAID tools developed by Nebelklang</text>
     <text x="60" y="396" font-size="22" fill="#D1DEEB">Map the warning to “Finger weg”. Keep the pause before “Alex”.</text>
     <rect x="741" y="335" width="236" height="36" rx="18" fill="#293F54"/>
     <text x="859" y="360" text-anchor="middle" font-size="20" fill="#F4D597">2 s · 43 frames at most</text>
     <path d="M520 428V457M512 449L520 457L528 449" fill="none" stroke="#F3F8FF" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
-    <text x="36" y="487" font-size="19" font-weight="700" fill="#B7CCE2" letter-spacing="1">DRAMA 3  /  GERMAN TAKE FOR REVIEW</text>
+    <text x="36" y="487" font-size="19" font-weight="700" fill="#B7CCE2" letter-spacing="1">FISH AUDIO DRAMA 3  /  NEBELKLANG C++ ADAPTATION</text>
     <text x="1004" y="487" text-anchor="end" font-size="18" fill="#B7CCE2">Example timing</text>
     <rect x="36" y="506" width="490" height="91" rx="12" fill="#16433F"/>
     <rect x="534" y="506" width="120" height="91" rx="12" fill="#393327"/>

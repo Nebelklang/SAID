@@ -582,9 +582,14 @@ the recording before you approve them.
 ### Create subtitles without dubbing
 
 Choose **Film**, **Episode** or **Game** and select **Subtitles only**.
-For a game, use a separate MKV or MP4 cutscene. Disconnect the disc
-source before using the video. The download is a subtitle file for a
-player, not a modification to a game archive.
+For a game, disconnect the disc source and choose a separate cutscene
+with **Choose video file**. Select the file directly even if a folder
+import skipped it. SAID accepts MKV, MP4, MOV, WebM and Bink video
+(`.bik`, `.bk2`, `.bik2`). Select the audio stream you want to hear.
+A Bink soundtrack can be readable even when the picture cannot play.
+If the tools cannot read it, set `SAID_BINK_TOOLS` to a trusted local
+folder containing compatible FFmpeg and FFprobe executables before
+starting SAID. The subtitle download leaves the game archive unchanged.
 
 * **Transcribe** by choosing the audio track and entering the same
   language twice. For mixed sound, enable dialogue isolation. For an
@@ -600,6 +605,8 @@ player, not a modification to a game archive.
 
 Check the two recognition passes against the recording. They use different
 amounts of context around speech and can both miss the same words.
+Open **Check transcription** to jump to a flagged line. A repeated
+phrase may be intentional. Listen before shortening it.
 Under **Download subtitles**, choose Original for the source transcript.
 For edited subtitles, create the text export first. Check the SRT or
 WebVTT file in a player. The plain sidecar preserves cue times, not

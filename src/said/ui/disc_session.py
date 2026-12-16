@@ -35,7 +35,7 @@ try:
         path = filedialog.askopenfilename(parent=root, filetypes=[("PCM WAV", "*.wav")])
     elif sys.argv[1] == "media":
         path = filedialog.askopenfilename(parent=root, title="SAID · Audio / Video",
-                                          filetypes=[("Audio / Video", "*.mkv *.mp4 *.m4b *.m4a *.mp3 *.wav *.flac *.ogg *.opus")])
+                                          filetypes=[("Audio / Video", "*.mkv *.mp4 *.mov *.webm *.bik *.bk2 *.bik2 *.m4b *.m4a *.mp3 *.wav *.flac *.ogg *.opus")])
     elif sys.argv[1] == "sound":
         path = filedialog.askopenfilename(parent=root, filetypes=[("Audio / Video", sys.argv[2])])
     else:

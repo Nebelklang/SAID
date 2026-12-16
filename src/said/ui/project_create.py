@@ -219,9 +219,9 @@ class BrowserProjects:
         return hash_json([str(path), _identity(path.stat())])
 
     def bind_media(self, path, expected=None):
-        from said.dialogue.readers import media_tracks
+        from said.dialogue.readers import media_tracks, PROJECT_VIDEO
 
-        if path.suffix.lower() not in (".mkv", ".mp4", ".m4b", ".m4a", ".mp3", ".wav", ".flac", ".ogg", ".opus"):
+        if path.suffix.lower() not in (*PROJECT_VIDEO, ".m4b", ".m4a", ".mp3", ".wav", ".flac", ".ogg", ".opus"):
             raise ValueError("Unsupported media file")
         candidate = path.absolute()
         revision = self._media_revision(candidate)
@@ -662,10 +662,11 @@ class BrowserProjects:
             except (OSError, ValueError, KeyError) as exc:
                 raise ProjectInputError("externalChanged") from exc
         elif has_track:
+            from said.dialogue.readers import PROJECT_VIDEO
             captions = bool(plan and "subtitles" in plan["goals"]
                             and set(plan["goals"]) <= {"subtitles","translate"})
             if medium == "game" and (not captions or not self.media_path
-                    or self.media_path.suffix.lower() not in (".mkv", ".mp4")
+                    or self.media_path.suffix.lower() not in PROJECT_VIDEO
                     or not any(t["type"]=="video" for t in (self.media or {}).get("tracks",[]))):
                 raise ProjectInputError("gameVideo")
             raw, media = self._track_source(data["track"], source, folder, rollback,

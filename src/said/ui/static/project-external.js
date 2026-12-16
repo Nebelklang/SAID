@@ -121,7 +121,7 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
     if(files.length)add([files[0].id]);
     const nativeFiles=files.filter(i=>i.kind==="workspace");
     message.textContent=(files.length?tr(saidGermanCopy["project-external.sources_found_"],"Sources found · ")+files.length:
-      tr(saidGermanCopy["project-external.no_source_found_use_track_selection_below_for_mkv_or"],"No source found. Use track selection below for MKV or MP4."))+
+      tr(saidGermanCopy["project-external.no_source_found_use_track_selection_below_for_mkv_or"],"No source found. Choose the video file separately and select its track."))+
       (result.partial || result.skipped ? tr(saidGermanCopy["project-external._partial_scan_choose_a_subfolder_if_needed_"]," · Partial scan. Choose a subfolder if needed."):"");
     if(nativeFiles.length)message.textContent=nativeFiles.length+tr(saidGermanCopy["project-external._project_files_newest_first"]," project files · newest first")+
       (result.partial?tr(saidGermanCopy["project-external._more_files_in_folder"]," · more files in folder"):"");

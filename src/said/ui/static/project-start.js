@@ -786,7 +786,7 @@ function browserStart(t, session, {request, confirm}) {
     track.replaceChildren(option("",()=>de?saidGermanCopy["project-start.no_track_txt_json_or_typed_text"]:"No track · TXT, JSON or typed text"));
     if(session.media_picker){
       mediaPicker.replaceChildren(icon("chapters"),el("span",{},()=>session.media?(de?saidGermanCopy["project-start.change_file"]:"Change file"):
-        medium.value==="audiobook"?(de?saidGermanCopy["project-start.choose_audiobook_recording"]:"Choose audiobook recording"):(de?saidGermanCopy["project-start.choose_mkv_or_mp4"]:"Choose MKV or MP4")));
+        medium.value==="audiobook"?(de?saidGermanCopy["project-start.choose_audiobook_recording"]:"Choose audiobook recording"):(de?saidGermanCopy["project-start.choose_mkv_or_mp4"]:"Choose video file")));
       inventory.append(el("div",{className:"row"},mediaPicker,session.media && disconnect,mediaRefresh),mediaMessage);
     }
     if (session.media) {
@@ -1284,7 +1284,7 @@ function browserStart(t, session, {request, confirm}) {
         decoderMissing:de?saidGermanCopy["project-start.ffmpeg_missing_set_up_ffmpeg_locally_or_choose_json_"]:"FFmpeg missing. Set up FFmpeg locally or choose JSON.",
         mediaChanged:session.media_picker?(de?saidGermanCopy["project-start.the_file_changed_or_was_replaced_choose_the_file_aga"]:"The file changed or was replaced. Choose the file again and check the track."):
           (de?saidGermanCopy["project-start.media_changed_reopen_the_session_with_the_current_fi"]:"Media changed. Reopen the session with the current file or choose TXT or JSON."),
-        gameVideo:de?"Wähle ein Spielvideo im MKV- oder MP4-Format.":"Choose an MKV or MP4 game video.",
+        gameVideo:de?"Wähle ein Spielvideo mit Tonspur (MKV, MP4, MOV, WebM oder Bink).":"Choose a game video with audio (MKV, MP4, MOV, WebM or Bink).",
         mediaInvalid:de?saidGermanCopy["project-start.unreadable_track_check_the_format_and_local_decoder_"]:"Unreadable track. Check the format and local decoder or choose JSON.",
         profileChanged:de?saidGermanCopy["project-start.the_profile_changed_select_the_evidence_again_"]:"The profile changed. Select the evidence again."
       };
@@ -1308,6 +1308,11 @@ function browserStart(t, session, {request, confirm}) {
       if(key==="bookRead"){
         error.textContent=de?saidGermanCopy["project-start.section_not_confirmed_check_the_recording_ffmpeg_and"]:
           "Section not confirmed. Check the recording, FFmpeg and recognizer. Start again to resume after the last saved section.";
+        if (/\.(bik2?|bk2)$/i.test(session.media?.name || "")) {
+          error.textContent += de
+            ? " Bei Bink müssen FFmpeg und FFprobe die Tonspur lesen können. Falls nötig, setze SAID_BINK_TOOLS vor dem Start auf den Ordner mit beiden Programmen."
+            : " For Bink, FFmpeg and FFprobe must support the audio track. If needed, set SAID_BINK_TOOLS to the folder containing both programs before launch.";
+        }
         error.focus();
         return;
       }

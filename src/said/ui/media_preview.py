@@ -10,7 +10,7 @@ import uuid
 import wave
 import zipfile
 
-from said.dialogue.readers import _bounded_output
+from said.dialogue.readers import _bounded_output, media_decoder as decoder
 from said.game import port_audio, zip_assets
 from said.game.port_afs import inspect_afs
 from . import engine_preview
@@ -102,16 +102,6 @@ def _wave(span,rate,channels):
         w.setparams((channels,2,rate,0,"NONE",""))
         w.writeframes(span)
     return "audio/wav", out.getvalue()
-
-
-def decoder(path, name="ffmpeg"):
-    root = os.getenv("SAID_BINK_TOOLS")
-    if root and FORMATS.get(path.suffix.lower()) == "bink":
-        base = Path(root)
-        if not base.is_absolute() or base.as_posix().startswith("//"):
-            raise ValueError("Invalid local Bink tools")
-        return str((base / (name + (".exe" if os.name == "nt" else ""))).resolve(strict=True))
-    return name
 
 
 def _bink_count(header):

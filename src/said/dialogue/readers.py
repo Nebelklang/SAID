@@ -142,8 +142,22 @@ def _subtitle(path, table, *, locale):
     return _subtitle_projection(rows)
 
 
+BINK_VIDEO = (".bik", ".bk2", ".bik2")
+PROJECT_VIDEO = (".mkv", ".mp4", ".mov", ".webm", *BINK_VIDEO)
+
+
+def media_decoder(path, name="ffmpeg"):
+    root = os.getenv("SAID_BINK_TOOLS")
+    if root and path.suffix.lower() in BINK_VIDEO:
+        base = Path(root)
+        if not base.is_absolute() or base.as_posix().startswith("//"):
+            raise ValueError("Invalid local Bink tools")
+        return str((base / (name + (".exe" if os.name == "nt" else ""))).resolve(strict=True))
+    return name
+
+
 def _container_input(path):
-    container = {".mkv": "matroska", ".webm": "matroska", ".mp4": "mov", ".mov": "mov",
+    container = {**dict.fromkeys(BINK_VIDEO, "bink"), ".mkv": "matroska", ".webm": "matroska", ".mp4": "mov", ".mov": "mov",
                  ".m4a": "mov", ".m4b": "mov", ".mp3": "mp3", ".wav": "wav",
                  ".flac": "flac", ".ogg": "ogg", ".opus": "ogg"}.get(path.suffix.lower())
     require(container is not None, "Unsupported embedded subtitle container")
@@ -204,7 +218,7 @@ def media_tracks(path, *, with_chapters=False):
     fields = "stream=index,codec_type,codec_name,channels,sample_rate,time_base:stream_disposition=attached_pic:stream_tags=language,title"
     if with_chapters:
         fields += ":chapter=time_base,start,end:chapter_tags=title"
-    raw = _bounded_output(["ffprobe", "-v", "error", "-of", "json", "-show_entries", fields,
+    raw = _bounded_output([media_decoder(path, "ffprobe"), "-v", "error", "-of", "json", "-show_entries", fields,
                            *_container_input(path)], (2048 if with_chapters else 256) * 1024, 20)
     probe = json.loads(raw)
     streams = probe["streams"]
@@ -247,23 +261,38 @@ def media_tracks(path, *, with_chapters=False):
     return tracks, chapters
 
 
-def audio_origin(path, track, rate, samples=None):
+def audio_decoder(path, default):
+    if path.suffix.lower() in BINK_VIDEO and os.environ.get("SAID_BINK_TOOLS"):
+        return Path(media_decoder(path))
+    return default
+
+
+def _frame_clock(path, track):
     """Verify every decoded frame without holding a feature's timestamps in RAM."""
     from fractions import Fraction
 
     index = track["index"]
     native = int(track["sample_rate"])
     require(8000 <= native <= 192000, "Invalid audio rate")
-    args = ["ffprobe", "-v", "error", "-select_streams", str(index),
-            "-show_frames", "-show_entries", "frame=pts,stream_index,nb_samples",
+    args = [media_decoder(path, "ffprobe"), "-v", "error", "-select_streams", str(index),
+            "-show_frames", "-show_entries", "frame=pts,stream_index,nb_samples,pkt_pos",
             "-of", "compact=p=0", *_container_input(path)]
 
     def frames(stream):
+        previous_pos = next_pts = None
         for line in stream:
             if not line.startswith(b"stream_index="):
                 continue
-            fields = dict(item.split(b"=", 1) for item in line.split(b"|") if b"=" in item)
-            yield {k:int(fields[k.encode()]) for k in ("stream_index","pts","nb_samples")}
+            fields = dict(item.split(b"=", 1) for item in line.rstrip().split(b"|") if b"=" in item)
+            pos = fields.get(b"pkt_pos", b"")
+            if (path.suffix.lower() in BINK_VIDEO and fields.get(b"pts") == b"N/A"
+                    and pos.isdigit() and pos == previous_pos
+                    and Fraction(track["time_base"]) * native == 1):
+                # Multiple decoded blocks in a single Bink packet share one PTS.
+                fields[b"pts"] = next_pts
+            frame = {k:int(fields[k.encode()]) for k in ("stream_index","pts","nb_samples")}
+            previous_pos, next_pts = pos, frame["pts"] + frame["nb_samples"]
+            yield frame
 
     with decoder_workdir(args) as cwd, subprocess.Popen(
             args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -277,6 +306,14 @@ def audio_origin(path, track, rate, samples=None):
             timer.cancel()
             if process.poll() is None:
                 process.kill()
+    return first, count
+
+
+def audio_origin(path, track, rate, samples=None):
+    from fractions import Fraction
+
+    first, count = _frame_clock(path, track)
+    native = int(track["sample_rate"])
     if samples is not None:
         require(abs(Fraction(count * rate, native) - samples) <= 1, "Audio length changed")
     return round(first * Fraction(track["time_base"]) * rate)
@@ -310,11 +347,15 @@ def dialogue_pcm(path, track, output, decoder):
     rate = int(track["sample_rate"])
     require(track["type"] == "audio" and 1 <= channels <= 8 and 8000 <= rate <= 192000,
             "Unsupported audio format")
-    raw = _bounded_output(["ffprobe", "-v", "error", "-of", "json", "-select_streams", str(index),
-                           "-show_frames", "-show_entries", "frame=pts,nb_samples,stream_index",
-                           *_container_input(path)], 8 * 1024 * 1024, 60)
-    frames = json.loads(raw)["frames"]
-    first, count = decoded_clock(frames, index, rate, track["time_base"])
+    if path.suffix.lower() in BINK_VIDEO:
+        first, count = _frame_clock(path, track)
+        decoder = audio_decoder(path, decoder)
+    else:
+        raw = _bounded_output([media_decoder(path, "ffprobe"), "-v", "error", "-of", "json", "-select_streams", str(index),
+                               "-show_frames", "-show_entries", "frame=pts,nb_samples,stream_index",
+                               *_container_input(path)], 8 * 1024 * 1024, 60)
+        frames = json.loads(raw)["frames"]
+        first, count = decoded_clock(frames, index, rate, track["time_base"])
     size = 2 * channels * count
     require(count <= 300 * rate and size <= 160 * 1024 * 1024, "Audio exceeds the local clip limit")
     pcm = _bounded_output([str(decoder), "-nostdin", "-v", "error", *_container_input(path),

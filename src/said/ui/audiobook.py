@@ -124,6 +124,10 @@ class Book:
         self.engine, self.path, self.index, self.locale = engine, path, index, locale
         self.source = hash_file(path)
         self.key = hash_json(["sections-v2", self.source, index, locale, engine.identity, SECONDS, RATE])
+        self.decoder = engine.ffmpeg
+        if path.suffix.lower() in readers.BINK_VIDEO:
+            self.decoder = readers.audio_decoder(path, self.decoder)
+            self.key = hash_json([self.key, hash_file(Path(self.decoder))])
         self.captions, self.separator = captions, separator
         if captions:
             from ..dialogue.speech_windows import VERSION
@@ -177,7 +181,7 @@ class Book:
             if self.done:
                 validate()
                 return
-            raw = _decode(self.path, self.index, self.engine.ffmpeg, self.position, self.tail)
+            raw = _decode(self.path, self.index, self.decoder, self.position, self.tail)
             pcm, final = _section(raw)
             def decode(block):
                 return _recognize(self.engine, self.root, block, self.source, self.index, self.locale)

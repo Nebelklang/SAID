@@ -1,8 +1,28 @@
 """Two context windows per speech island. All indices are mono 16 kHz samples."""
+import re
+
 from .cascade import _normalized
 
 RATE = 16000
-VERSION = "offset-speech-v3"
+VERSION = "offset-speech-v4"
+
+
+def _loop_hint(text):
+    """Flag possible loops for listening only. Retain the entire transcript."""
+    tokens = re.findall(r"[^\W_]+", text.casefold())
+    for width in range(1, min(8, len(tokens) // 4) + 1):
+        for i in range(len(tokens) - 4 * width + 1):
+            phrase = tokens[i:i + width]
+            if phrase * 4 == tokens[i:i + 4 * width] and any(t.isalpha() for t in phrase):
+                return True
+    # In unspaced scripts, require a multi-character loop dominating the cue.
+    compact = "".join(tokens)
+    if not re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", compact):
+        return False
+    for hit in re.finditer(r"([^\W\d_]{2,24})\1{3,}", compact):
+        if len(hit[0]) * 3 >= len(compact) * 2:
+            return True
+    return False
 
 
 def dialogue_pcm(pcm, separate):
@@ -77,8 +97,7 @@ def recognize(pcm, decode, *, separate=None, missed=None):
                 a,b = span["start_sample"],span["end_sample"]
                 if 2*(min(end,b)-max(start,a)) < b-a:
                     drift = True
-        tokens = [_normalized(t) for t in (words[0] or words[1]).split()]
-        repeat = any(a and a==b==c==d for a,b,c,d in zip(tokens,tokens[1:],tokens[2:],tokens[3:]))
+        repeat = _loop_hint(words[0] or words[1])
         flag = "repeat" if repeat else "disagree" if not agree else "timing" if drift else "agree"
         if flag == "agree" and any(s.get("review_required") for group in readings for s in group):
             flag = "review"

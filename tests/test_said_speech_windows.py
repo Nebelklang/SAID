@@ -3,6 +3,81 @@ from said.dialogue import speech_windows as windows
 import pytest
 
 
+@pytest.mark.parametrize("line,expected", [
+    ("hello there! " * 4, "repeat"),
+    ("Thank you for watching. " * 4, "repeat"),
+    ("\u3042\u308a\u304c\u3068\u3046\u3002" * 4, "repeat"),
+    ("\u8c22\u8c22" * 4, "repeat"),
+    ("Nein!Nein!Nein!Nein!", "repeat"),
+    ("2026 10000000", "agree"),
+    ("1 1 1 1", "agree"),
+    ("Na, na, na!", "agree"),
+    ("\u306f\u306f\u306f\u306f", "agree"),
+    ("I know you know I know you know", "agree"),
+])
+def test_review_repeated_phrases_without_dropping_words(monkeypatch, line, expected):
+    monkeypatch.setattr(windows, "islands", lambda chunk: [(0, 16000)])
+
+    def decode(chunk):
+        start = chunk.index(b"\x01") // 2
+        return [dict(text=line, start_sample=start, end_sample=start + 16000)]
+
+    result = windows.recognize(b"\x01\x00" * 16000, decode)
+    assert [s["text"] for s in result] == [line]
+    assert result[0]["comparison"] == expected
+
+
+@pytest.mark.parametrize("suffix,position,valid", [
+    (".bk2", "123", True), (".bik", "123", True), (".bik2", "123", True),
+    (".bk2", "124", False), (".bk2", "N/A", False), (".mp4", "123", False),
+])
+def test_packet_clock_requires_same_bink_packet(monkeypatch, tmp_path, suffix, position, valid):
+    import io
+    from unittest.mock import MagicMock
+    from said.dialogue import readers
+
+    monkeypatch.delenv("SAID_BINK_TOOLS", raising=False)
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.wait.return_value = process.poll.return_value = 0
+    process.stdout = io.BytesIO((
+        "stream_index=3|pts=0|nb_samples=1920|pkt_pos=123\n"
+        f"stream_index=3|pts=N/A|nb_samples=1920|pkt_pos={position}\n"
+    ).encode())
+    def start(args, **kwargs):
+        assert args[args.index("-select_streams") + 1] == "3"
+        return process
+    monkeypatch.setattr(readers.subprocess, "Popen", start)
+    track = dict(index=3, sample_rate="48000", time_base="1/48000")
+    args = (tmp_path / ("test" + suffix), track, 16000, 1280)
+    if valid:
+        assert readers.audio_origin(*args) == 0
+    else:
+        with pytest.raises(ValueError):
+            readers.audio_origin(*args)
+
+
+def test_bink_dialogue_uses_bound_decoder_and_stream(monkeypatch, tmp_path):
+    import io
+    import os
+    from said.dialogue import readers
+
+    executable = tmp_path / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    executable.touch()
+    monkeypatch.setenv("SAID_BINK_TOOLS", str(tmp_path))
+    track = dict(index=3, sample_rate="48000", channels=2, type="audio", time_base="1/48000")
+    monkeypatch.setattr(readers, "_frame_clock", lambda path, selected: (1920, 3840))
+
+    def capture(args, size, timeout):
+        assert args[0] == str(executable.resolve())
+        assert args[args.index("-map") + 1] == "0:3"
+        return bytes(size)
+
+    monkeypatch.setattr(readers, "_bounded_output", capture)
+    result = readers.dialogue_pcm(tmp_path / "test.bk2", track, io.BytesIO(), "unused")
+    assert result["samples"] == 3840 and result["first_pts"] == 1920
+
+
 def test_silence_never_starts_inference():
     def unexpected(*args):
         pytest.fail("unnecessary inference")

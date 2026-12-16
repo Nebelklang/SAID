@@ -39,6 +39,7 @@ size_t checked_tensor_byte_size(const core::TensorShape & shape, ggml_type type)
 }
 
     const size_t expected = checked_tensor_byte_size(shape, type);
+    std::shared_ptr<std::vector<std::byte>> owned;
                         shape_cursor > gguf_get_arr_n(gguf, shapes_key) ||
                         static_cast<size_t>(tensor_rank) > gguf_get_arr_n(gguf, shapes_key) - shape_cursor) {
                 const auto physical_shape = info.shape.empty()
@@ -48,10 +49,12 @@ size_t checked_tensor_byte_size(const core::TensorShape & shape, ggml_type type)
         leased_storage_ = bytes_;
         // Reject truncated payloads at open, including when every consumer maps.
         for (const auto & info : infos_) { (void) require_data_range(info); }
+        if (info_by_name_.count("ad.codebook_embd") && info_by_name_.count("codec.dec.out_conv.weight")
+            && info_by_name_.count("token_embd")) bind_speech_layout();
         bytes_.reset();
-        bytes_->discard_range(data_begin_ + info.data_offset, byte_size);
-            bytes_->discard_range(data_begin_ + info.data_offset, byte_size);
-        bytes_->discard_range(data_begin_ + info.data_offset, byte_size);
+        if (!info.owned) bytes_->discard_range(data_begin_ + info.data_offset, byte_size);
+            if (!info.owned) bytes_->discard_range(data_begin_ + info.data_offset, byte_size);
+        if (!info.owned) bytes_->discard_range(data_begin_ + info.data_offset, byte_size);
     }
 
     std::optional<MappedTensorRange> mapped_tensor_range(
@@ -61,12 +64,15 @@ size_t checked_tensor_byte_size(const core::TensorShape & shape, ggml_type type)
         const auto & info = require_info(name);
         validate_expected_shape(name, info.shape, expected_shape);
         const ggml_type type = ggml_type_for_tensor_storage(resolve_tensor_storage_type(*this, name, storage_type));
-        if (info.type != type) return std::nullopt;
+        if (info.owned || info.type != type) return std::nullopt;
         validate_raw_tensor_byte_size(name, shape_from_dims(expected_shape), type, info.byte_size);
         auto lock = lock_storage();
         (void) require_data_range(info); // overflow-safe before pointer arithmetic
         if (!bytes_->is_mapped()) return std::nullopt; // ordinary read fallback
         return MappedTensorRange{source_path_, data_begin_ + info.data_offset, info.byte_size, bytes_};
+    #include "said_speech.h"
+
+        if (info.owned) return {info.owned->data(), info.owned->size()};
         if (!bytes_) {
             // release_storage may drop the source's reference, but existing
             // views pin this generation. Do not reopen a replaced pathname.

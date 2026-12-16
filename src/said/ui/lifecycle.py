@@ -84,14 +84,38 @@ class Lifecycle:
         while self.setup.benchmarks.running:
             time.sleep(.2)
 
+    def switch(self, target):
+        # The current lifecycle POST owns one pending slot. Keep it open until
+        # the checkpoint succeeds so a full disk leaves the current UI usable.
+        with self.lock:
+            if self.closing:
+                raise RuntimeError("closing")
+            self.closing = True
+            self.lock.wait_for(lambda: self.pending <= 1)
+        try:
+            projects = getattr(self.server,"browser_projects",None)
+            if projects:
+                projects.locations.checkpoint()
+        except BaseException:
+            with self.lock:
+                self.closing = False
+            raise
+        self._finish(target)
+
     def stop(self):
         with self.lock:
             if self.closing:
                 return
             self.closing = True
+        self._finish(None)
+
+    def _finish(self, switch):
         def finish():
             try:
                 self.drain()
+                if switch:
+                    from . import updates
+                    updates.publish(switch)
             finally:
                 self.server.shutdown()
         threading.Thread(target=finish, daemon=True).start()
@@ -121,8 +145,10 @@ class Lifecycle:
                 self.offer = updates.check()
                 return handler.json({"version":self.offer, "installable":bool(self.offer and updates.enabled())})
             if action == "install" and self.offer and updates.enabled():
-                updates.prepare(self.offer)
-                self.stop()
+                self.switch(updates.prepare(self.offer))
+                return handler.json({"closing":True})
+            if action == "rollback" and updates.can_rollback():
+                self.switch("rollback")
                 return handler.json({"closing":True})
             return handler.json({"error":"unavailable"}, 409)
         except Exception:

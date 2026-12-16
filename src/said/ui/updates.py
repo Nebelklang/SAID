@@ -52,13 +52,65 @@ def check():
     return best if best!=__version__ else None
 
 
+def can_rollback():
+    return bool(os.environ.get("SAID_SETUP_BACK") and os.environ.get("SAID_SETUP_SIGNAL")
+                and os.environ.get("SAID_SETUP_HOME"))
+
+
 def enabled():
     return (os.name=="nt" and os.environ.get("SAID_SETUP_FEATURES") in ("text","speech","studio")
-            and all(os.environ.get(k) for k in ("SAID_SETUP_HOME","SAID_SETUP_PYTHON","SAID_SETUP_SIGNAL"))
+            and all(os.environ.get(k) for k in ("SAID_SETUP_HOME","SAID_SETUP_SOURCE","SAID_SETUP_PYTHON","SAID_SETUP_SIGNAL"))
             and re.fullmatch("[0-9a-fA-F]{64}", os.environ.get("SAID_UPDATE_PUBLIC_KEY","")) is not None)
 
 
-def unpack(blob, dest, version):
+def _reserved(part):
+    import ntpath
+    return ntpath.isreserved(part) if hasattr(ntpath,"isreserved") else PureWindowsPath(part).is_reserved()
+
+
+def inventory(root):
+    raw = (root/"MANIFEST.sha256").read_bytes()
+    if len(raw)>2**20:
+        raise ValueError("manifest size")
+    result = {}
+    seen = {"manifest.sha256"}
+    for row in raw.decode("utf-8").splitlines():
+        digest, sep, name = row.partition("  ")
+        if (not sep or not re.fullmatch("[a-f0-9]{64}", digest) or name.casefold() in seen
+                or any(p in ("",".","..") or p.endswith((" ",".")) or _reserved(p)
+                       or re.search(r'[\\:<>|?*"\x00-\x1f]',p) for p in name.split("/"))):
+            raise ValueError("manifest entry")
+        seen.add(name.casefold())
+        result[name] = digest
+    if len(result)>4999 or not {"setup_said.py","pyproject.toml","src/said/__init__.py"} <= result.keys():
+        raise ValueError("incomplete")
+    return result
+
+
+def verify(root, previous=None, exact=False):
+    from .workspaces import local_path
+    entries = inventory(root)
+    if exact:
+        actual = {f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_file()}
+        if actual - {"MANIFEST.sha256"} - entries.keys():
+            raise ValueError("unexpected file")
+    reuse = {digest:name for name,digest in inventory(previous).items()} if previous else {}
+    size = 0
+    for name,digest in entries.items():
+        path = local_path(root,name)
+        if not path.exists() and digest in reuse:
+            source = local_path(previous,reuse[digest])
+            if not source.is_file() or source.stat().st_size>4*LIMIT-size:
+                raise ValueError("invalid base")
+            path.parent.mkdir(parents=True,exist_ok=True)
+            with source.open("rb") as src, path.open("xb") as dst:
+                shutil.copyfileobj(src,dst)
+        size += path.stat().st_size
+        if size>4*LIMIT or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
+            raise ValueError("file mismatch")
+
+
+def unpack(blob, dest, version, previous=None):
     with zipfile.ZipFile(io.BytesIO(blob)) as archive:
         files = archive.infolist()
         if len(files)>5000 or sum(f.file_size for f in files)>4*LIMIT:
@@ -66,7 +118,7 @@ def unpack(blob, dest, version):
         seen = set()
         for f in files:
             parts = f.filename.removesuffix("/").split("/")
-            if (any(p in ("",".","..") or p.endswith((" ",".")) or PureWindowsPath(p).is_reserved()
+            if (any(p in ("",".","..") or p.endswith((" ",".")) or _reserved(p)
                     or re.search(r'[\\:<>|?*"\x00-\x1f]',p) for p in parts)
                     or stat.S_ISLNK(f.external_attr>>16) or f.filename.casefold() in seen):
                 raise ValueError("member")
@@ -76,34 +128,54 @@ def unpack(blob, dest, version):
                 path.parent.mkdir(parents=True,exist_ok=True)
                 with path.open("xb") as out:
                     out.write(archive.read(f))
+    verify(dest,previous,exact=True)
     import tomllib
     with (dest/"pyproject.toml").open("rb") as stream:
         if tomllib.load(stream)["project"]["version"] != version:
             raise ValueError("version mismatch")
-    if not (dest/"setup_said.py").is_file() or not (dest/"MANIFEST.sha256").is_file():
-        raise ValueError("incomplete")
+
+
+def publish(name):
+    base = Path(os.environ["SAID_SETUP_HOME"])
+    signal = base / os.environ["SAID_SETUP_SIGNAL"]
+    tmp = signal.with_suffix(".tmp")
+    with tmp.open("x", encoding="ascii") as out:
+        out.write(name)
+        out.flush()
+        os.fsync(out.fileno())
+    tmp.replace(signal)
+
+
+def signed(url):
+    signature = fetch(url+".sig",64)
+    blob = fetch(url,LIMIT)
+    ed25519_verifier(os.environ["SAID_UPDATE_PUBLIC_KEY"])(blob,signature)
+    return blob
 
 
 def prepare(version):
     if not enabled() or order(version)<=order(__version__):
         raise ValueError("unsupported")
     url = f"https://github.com/nebelklang/SAID/releases/download/v{version}/SAID-{version}.zip"
-    signature = fetch(url+".sig",64)
-    blob = fetch(url,LIMIT)
-    ed25519_verifier(os.environ["SAID_UPDATE_PUBLIC_KEY"])(blob,signature)
+    from urllib.error import HTTPError
+    previous = Path(os.environ["SAID_SETUP_SOURCE"])
+    pin = hashlib.sha256((previous/"MANIFEST.sha256").read_bytes()).hexdigest()
+    try:
+        blob = signed(url[:-4]+"-from-"+pin+".zip")
+    except HTTPError as exc:
+        if exc.code != 404:
+            raise
+        blob,previous = signed(url),None
     base = Path(os.environ["SAID_SETUP_HOME"])
     dest = Path(tempfile.mkdtemp(prefix="release-",dir=base))
     try:
-        unpack(blob,dest,version)
+        unpack(blob,dest,version,previous)
         subprocess.run([os.environ["SAID_SETUP_PYTHON"],"-I","-B",str(dest/"setup_said.py"),
                         "--check","--features",os.environ["SAID_SETUP_FEATURES"]],
                        check=True, cwd=dest, env=dict(os.environ, SAID_SETUP_APPROVED="1"),
                        stdin=subprocess.DEVNULL,timeout=1800)
-        signal = base / os.environ["SAID_SETUP_SIGNAL"]
-        with signal.open("x", encoding="ascii") as out:
-            out.write(dest.name)
-            out.flush()
-            os.fsync(out.fileno())
+        verify(dest)
+        return dest.name
     except BaseException:
         shutil.rmtree(dest,ignore_errors=True)
         raise

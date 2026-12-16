@@ -1,6 +1,11 @@
 #include "cache_snapshot.h"
     ggml_tensor * position_one = nullptr;  // [drama3-fast batch3] the batched step's cache slot
     int64_t rows = 1;
+        const std::string codebook = "audio_decoder.codebook_embeddings.weight";
+        const bool compact = source->require_metadata(codebook).shape ==
+            std::vector<int64_t>{9 * c.codebook_size, c.hidden_size};
+        code_embeddings_ = source->require_f32(codebook, {(compact ? 9 : 10) * c.codebook_size, c.hidden_size});
+        if (compact) code_embeddings_.insert(code_embeddings_.begin(), c.codebook_size * c.hidden_size, 0.0F);
         rows_graph_.reset();  // [drama3-fast batch3]
         rows_graph_forced_.reset();  // [drama3-dub v12]
         if (slot_buffer_) ggml_backend_buffer_free(slot_buffer_);  // [drama3-fast batch]

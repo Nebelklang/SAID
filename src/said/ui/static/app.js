@@ -2420,6 +2420,20 @@ function progressShell() {
           ws.disc.edition,ws.disc.name].filter(Boolean))].join(" · ")),
       ws?.media && el("small", {}, ws.media.name, " · #", String(ws.media.track.index),
         " · ", ws.media.track.codec, " · ", ws.media.spoken_reference ? "Tag " : "", ws.media.track.language || copy("unknown")),
+      (ws?.media?.container_sha256 || ws?.media?.clock?.container_sha256) && !ws.read_only && !session.paired_device &&
+        button(bilingual("Originaldatei neu verbinden","Reconnect original file"),async event=>{
+          const control=event.currentTarget;
+          control.disabled=true;
+          try{
+            const reply=await request("/api/project-media",{action:"relink",workspace:ws.id});
+            if(!reply.cancelled){
+              session.media=reply.media;
+              control.textContent=bilingual("Für diese Sitzung verbunden","Connected for this session")+" · "+reply.media.name;
+            }
+          }catch{
+            control.textContent=bilingual("Original prüfen und erneut wählen","Check and reselect the original");
+          }finally{control.disabled=false;}
+        }),
       ws?.media?.audiobook && el("small",{},ws.media.audiobook.sections,bilingual(saidGermanCopy["app._sections_review_text_and_timing"]," sections · Review text and timing")),
       ws?.media?.spoken_reference && el("small", {}, copy("audioDerived"), " · PTS ",
         String(ws.media.clock.first_pts), " × ", ws.media.clock.time_base, " s",
@@ -3379,19 +3393,21 @@ async function boot() {
     const status=el("p",{role:"status","aria-live":"polite"});
     const check=button(bilingual(saidGermanCopy["app.check_for_updates"],"Check for updates"),()=>manage("check"),{id:"check-release"});
     const install=button(bilingual(saidGermanCopy["app.install_and_restart"],"Install and restart"),()=>manage("install"),{hidden:true});
+    const back=button(bilingual("Vorherige Version starten","Start previous version"),()=>manage("rollback"),{id:"rollback-said",hidden:!session.rollback});
     const quit=button(bilingual(saidGermanCopy["app.shut_down_said"],"Shut down SAID"),()=>manage("shutdown"),{id:"quit-said"});
     async function manage(action){
       if(action!=="check" && !confirm(bilingual(
         saidGermanCopy["app.save_changes_in_all_tabs_first_said_will_wait_for_ru"],
         "Save changes in all tabs first. SAID will wait for running work. ")+
-        (action==="install"?bilingual(saidGermanCopy["app.download_the_update_and_dependencies_and_restart_"],"Download the update and dependencies and restart?"):
+        (action==="rollback"?bilingual("Zur vorherigen Version wechseln? Deine Projekte bleiben erhalten.","Return to the previous version? Your projects are kept."):
+        action==="install"?bilingual(saidGermanCopy["app.download_the_update_and_dependencies_and_restart_"],"Download the update and dependencies and restart?"):
           bilingual(saidGermanCopy["app.shut_down_said_now_"],"Shut down SAID now?"))))return;
-      check.disabled=install.disabled=quit.disabled=true;
+      check.disabled=back.disabled=install.disabled=quit.disabled=true;
       status.textContent=action==="install"?bilingual(saidGermanCopy["app.preparing_update_"],"Preparing update …"):bilingual(saidGermanCopy["app.please_wait_"],"Please wait …");
       try{
         const result=await request("/api/lifecycle",{action});
         if(result.closing){
-          status.textContent=action==="install"?bilingual(saidGermanCopy["app.said_will_restart_after_current_work_finishes_you_ca"],"SAID will restart after current work finishes. You can close this tab."):
+          status.textContent=action!=="shutdown"?bilingual(saidGermanCopy["app.said_will_restart_after_current_work_finishes_you_ca"],"SAID will restart after current work finishes. You can close this tab."):
             bilingual(saidGermanCopy["app.said_will_close_after_current_work_finishes_you_can_"],"SAID will close after current work finishes. You can close this tab.");
           return;
         }
@@ -3403,9 +3419,9 @@ async function boot() {
         install.hidden=true;
         status.textContent=bilingual(saidGermanCopy["app.action_failed_check_your_connection_and_try_again_"],"Action failed. Check your connection and try again.");
       }
-      check.disabled=install.disabled=quit.disabled=false;
+      check.disabled=back.disabled=install.disabled=quit.disabled=false;
     }
-    dom("shortcuts").append(el("hr"),el("h3",{},"SAID "+session.said_version),check,install,quit,status);
+    dom("shortcuts").append(el("hr"),el("h3",{},"SAID "+session.said_version),check,install,back,quit,status);
   }
   dom("close-help").onclick = () => dom("shortcuts").close();
   dom("shortcut-toggle").checked = remembered("shortcuts") !== "off";

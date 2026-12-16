@@ -149,6 +149,11 @@ def _stream(vault, entry, dst=None):
         raise ValueError("Damaged snapshot")
 
 
+def _owner(folder):
+    from .project_locations import Locations
+    return Locations.identity(folder) or folder.name
+
+
 def snapshot(folder):
     vault = local_path(folder.parent, ".said-history")
     entries = _files(folder)
@@ -156,9 +161,9 @@ def snapshot(folder):
     if entries != _files(folder):
         raise ValueError("Changed project")
     schema = CHUNK_SCHEMA if any(isinstance(v,dict) for v in stored.values()) else SCHEMA
-    record = {"schema":schema,"project":folder.name,"files":stored}
+    record = {"schema":schema,"project":_owner(folder),"files":stored}
     pin = hash_json(record)
-    manifest = local_path(vault, folder.name+"/"+pin+".said")
+    manifest = local_path(vault, _owner(folder)+"/"+pin+".said")
     if not manifest.exists():
         write_receipt(manifest,record,create_only=True)
     if read_snapshot(folder,pin) != stored:
@@ -170,18 +175,18 @@ def read_snapshot(folder,pin):
     if not isinstance(pin,str) or len(pin)!=64 or any(c not in "0123456789abcdef" for c in pin):
         raise ValueError
     vault = local_path(folder.parent, ".said-history")
-    record = document(vault, folder.name+"/"+pin+".said")
+    record = document(vault, _owner(folder)+"/"+pin+".said")
     if not isinstance(record,dict):
         raise ValueError
     record.pop("written_at",None)
-    if (hash_json(record)!=pin or record.get("schema") not in (SCHEMA,CHUNK_SCHEMA) or record.get("project")!=folder.name
+    if (hash_json(record)!=pin or record.get("schema") not in (SCHEMA,CHUNK_SCHEMA) or record.get("project")!=_owner(folder)
             or not isinstance(record.get("files"),dict) or "start.json" not in record["files"]):
         raise ValueError
     return record["files"]
 
 
 def history(folder):
-    directory = local_path(folder.parent, ".said-history/"+folder.name)
+    directory = local_path(folder.parent, ".said-history/"+_owner(folder))
     if not directory.is_dir():
         return []
     import re

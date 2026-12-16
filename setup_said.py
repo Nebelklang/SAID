@@ -33,7 +33,25 @@ def main():
         entry=base/name/"setup_said.py"
         if entry.resolve()!=entry or not entry.is_file():
             raise SystemExit("Missing installation. Use --original.")
-        subprocess.run([sys.executable,"-I","-B",str(entry),*sys.argv[1:]],check=True)
+        manifest=entry.parent/"MANIFEST.sha256"
+        receipt=base/(name+".sha256")
+        if receipt.exists():
+            if hashlib.sha256(manifest.read_bytes()).hexdigest()!=receipt.read_text(encoding="ascii"):
+                raise SystemExit("Changed manifest. Use --original.")
+            for row in manifest.read_text(encoding="utf-8").splitlines():
+                path=entry.parent/row[66:]
+                if (path.resolve()!=path or not path.is_relative_to(entry.parent)
+                        or hashlib.sha256(path.read_bytes()).hexdigest()!=row[:64]):
+                    raise SystemExit("Changed installation. Use --original.")
+        rollback=base/("back-"+secrets.token_hex(16))
+        child=dict(os.environ,SAID_SETUP_BACK=str(rollback))
+        subprocess.run([sys.executable,"-I","-B",str(entry),*sys.argv[1:]],check=True,env=child)
+        if rollback.exists():
+            if rollback.read_text(encoding="ascii")!=name or active.read_text(encoding="ascii")!=name:
+                raise SystemExit("Installation changed. Restart SAID.")
+            active.replace(base/("previous-"+secrets.token_hex(16)))
+            rollback.unlink()
+            return main()
     if active.exists() and not args.original and not args.check:
         return launch(active.read_text(encoding="ascii"))
     selection=base/"features.txt"
@@ -103,16 +121,28 @@ def main():
             env.setdefault("SSL_CERT_FILE",str(roots))
         signal=base/("next-"+secrets.token_hex(16))
         if not args.offline and not args.original and not wheels.is_dir():
-            env.update(SAID_SETUP_HOME=str(base),SAID_SETUP_PYTHON=sys.executable,
+            env.update(SAID_SETUP_HOME=str(base),SAID_SETUP_SOURCE=str(root),SAID_SETUP_PYTHON=sys.executable,
                        SAID_SETUP_FEATURES=features,SAID_SETUP_SIGNAL=signal.name)
         run("said","ui","serve",*(["--no-open"] if args.no_open else []))
         if signal.exists():
             name=signal.read_text(encoding="ascii")
+            if name=="rollback":
+                back=Path(os.environ["SAID_SETUP_BACK"])
+                if back.parent!=root.parent or not back.name.startswith("back-"):
+                    raise SystemExit("Invalid rollback.")
+                with back.open("x",encoding="ascii") as marker:
+                    marker.write(root.name)
+                return
+            pin=hashlib.sha256((base/name/"MANIFEST.sha256").read_bytes()).hexdigest()
+            with (base/(name+".sha256")).open("x",encoding="ascii") as receipt:
+                receipt.write(pin)
+                receipt.flush()
+                os.fsync(receipt.fileno())
             signal.replace(active)
             try:
                 launch(name)
             except (OSError,subprocess.CalledProcessError,SystemExit):
-                if active.read_text(encoding="ascii")==name:
+                if active.exists() and active.read_text(encoding="ascii")==name:
                     active.unlink()
                 raise SystemExit("Update failed. Restart to return to the previous version.")
 

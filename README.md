@@ -643,7 +643,13 @@ line before using the model. A failed preview never switches models.
 | Catalogue variant | First use | Offline preparation |
 | --- | --- | --- |
 | `q2`, `q3`, `q4`, `q4-compact`, `q4-f32`, `q4-bf16` | SAID checks a pinned source archive, applies Nebelklang's changes and builds the runtime. Install CMake 3.20 or newer and a C++17 compiler first. | Set `SAID_DRAMA_SOURCE_ARCHIVE` to the verified tar.gz. |
-| `q4-speech`, `q5`, `q6`, `q8`, `f16` | These files include the codec. The adapter checks a platform-specific [speech.cpp](https://github.com/nyosegawa/speech.cpp) archive. The C++ changes in the first row apply only to that build. | Set `SAID_DRAMA_SPEECH_ARCHIVE` to the matching [pinned ZIP](src/said/native/speech_codec.py). |
+| `q4-speech`, `q5`, `q6`, `q8`, `f16` | These files include the codec. The adapter checks a platform-specific [speech.cpp](https://github.com/nyosegawa/speech.cpp) archive. The verified `q4-speech` CPU configuration below uses a different loader. | Set `SAID_DRAMA_SPEECH_ARCHIVE` to the matching [pinned ZIP](src/said/native/speech_codec.py). |
+
+For the exact catalogue `q4-speech` file on CPU, Nebelklang's C++
+loader maps the embedded weights directly, including the codec.
+Use the same compiler and source archive as for `q4`.
+Set `SAID_DRAMA_Q4_SPEECH_ENGINE=speech.cpp` to select the previous
+engine explicitly. Other embedded-codec variants still use speech.cpp.
 
 The CLI defaults to CPU. GPU builds require a compatible toolchain and an
 explicit backend. The table describes routing. Confirm the selected

@@ -140,12 +140,25 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
             raise ValueError("drama_model_pin_mismatch")
         integrated = (key == "local-speech.cpp" if key.startswith("local-")
                       else item.filename.startswith("Drama-35B-A3B-v3-"))
+        # The compact head, tower and DAC mapping has been verified only for
+        # this catalogue checkpoint on CPU. An engine error cannot swap routes.
+        bridge = key == "q4-speech" and backend == "cpu"
+        if bridge:
+            chosen = os.environ.get("SAID_DRAMA_Q4_SPEECH_ENGINE", "drama3-lowmem")
+            if chosen not in {"drama3-lowmem", "speech.cpp"}:
+                raise ValueError("unsupported_speech_backend")
+            bridge = chosen == "drama3-lowmem"
+            integrated = not bridge
         if not integrated:
             exe = ensure_runtime(root, backend)
         if _identity(model) != before:
             raise RuntimeError("model_changed")
         with tempfile.TemporaryDirectory(dir=root, prefix="voice-") as work:
             output = Path(work) / "preview.wav"
+            spec = SPEC
+            if bridge:
+                from .speech_layout import prepare
+                spec = prepare(model, Path(work), SPEC)
             if integrated:
                 from . import speech_codec
                 exe = speech_codec.runtime(root, backend, Path(work))
@@ -154,7 +167,7 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
                 cmd = [str(exe), "--task", "tts", "--family", "fish_drama3", "--backend", backend,
                    "--mode", "offline", "--model", str(model), "--text", line["spoken"],
                    "--max-tokens", str(line["frames"]), "--threads", str(threads), "--seed", "123",
-                   "--model-spec-override", str(SPEC), "--out-format", "pcm16", "--out", str(output)]
+                   "--model-spec-override", str(spec), "--out-format", "pcm16", "--out", str(output)]
             started = time.monotonic()
             try:
                 result = subprocess.run(cmd, cwd=SOURCE, capture_output=True, timeout=1800)

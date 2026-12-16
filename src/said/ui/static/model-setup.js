@@ -502,7 +502,9 @@ export function modelSetupView({t, request, session, demo}) {
     description.textContent=pin.standard ?
       l(saidGermanCopy["model-setup.recommended_by_default_local_preview_builds_the_runt"],
         "Recommended by default. Local preview builds the runtime on demand.") :
-      (pin.label?l(saidGermanCopy["model-setup.for_speech_cpp_with_integrated_codec_"],"For speech.cpp with integrated codec. "):"")+
+      (pin.id==="q4-speech"?l("Auf der CPU verwendet SAID die eigene C++-Laufzeit. Der erste Start braucht CMake und einen C++17-Compiler. ",
+        "On CPU, SAID uses its own C++ runtime. First use requires CMake and a C++17 compiler. "):
+        pin.label?l(saidGermanCopy["model-setup.for_speech_cpp_with_integrated_codec_"],"For speech.cpp with integrated codec. "):"")+
       l(saidGermanCopy["model-setup.preview_checks_the_selected_file_an_incompatible_cod"],
         "Preview checks the selected file. An incompatible codec stops the render.");
     detail.replaceChildren(el("strong",{},size(pin.size)+" · Hugging Face · "+pin.repository),description,

@@ -1392,6 +1392,7 @@ function browserStart(t, session, {request, confirm}) {
       const answer=await request("/api/project-locations",action==="pick"?{action}:{action,id:previous});
       locationNote.textContent="";
       showLibraries(answer);
+      if(answer.restart)locationNote.textContent=de?"Bibliothek wieder verbunden. Starte SAID neu, um die Titel zu sehen.":"Library reconnected. Restart SAID to see its titles.";
       if(action==="pick"&&!answer.selected)libraryChoice.value=previous;
       if(action==="default")locationNote.textContent=de?saidGermanCopy["project-start.default_saved_"]:"Default saved.";
     }catch{

@@ -556,7 +556,8 @@ class Handler(BaseHTTPRequestHandler):
         self.json(result)
 
     def get_session(self):
-        result = {"paired_device": self.server.device, "said_version": __version__, "token": self.server.csrf, "draft_scope": self.server.draft_scope, "lang": self.server.language, "locales": interface_locales(),
+        from .updates import can_rollback
+        result = {"rollback":can_rollback() and not self.server.device, "paired_device": self.server.device, "said_version": __version__, "token": self.server.csrf, "draft_scope": self.server.draft_scope, "lang": self.server.language, "locales": interface_locales(),
                   "model_presets": _model_presets(self.server.model_status_provider)}
         if self.server.capabilities:
             result["capabilities"] = True

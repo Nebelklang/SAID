@@ -169,9 +169,9 @@ class BrowserProjects:
 
     def _discover(self):
         for folder in self.locations.folders():
-                if not _PROJECT_DIR.fullmatch(folder.name):
-                    continue
                 try:
+                    if not folder.is_dir() or not self.locations.identity(folder):
+                        continue
                     record = document(folder, "start.json")
                     if record and record.get("schema") == "said.ui.start.v1":
                         token = record.get("import_id")
@@ -218,7 +218,7 @@ class BrowserProjects:
             raise ValueError("Expected a regular media file")
         return hash_json([str(path), _identity(path.stat())])
 
-    def bind_media(self, path):
+    def bind_media(self, path, expected=None):
         from said.dialogue.readers import media_tracks
 
         if path.suffix.lower() not in (".mkv", ".mp4", ".m4b", ".m4a", ".mp3", ".wav", ".flac", ".ogg", ".opus"):
@@ -229,7 +229,7 @@ class BrowserProjects:
             tracks, chapters = media_tracks(candidate, with_chapters=True)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ValueError("Cannot inventory local media. Check the file and ffprobe.") from exc
-        if revision != self._media_revision(candidate):
+        if revision != self._media_revision(candidate) or (expected and revision!=expected):
             raise ValueError("Media changed during inventory")
         self._book = None
         self.media_path = candidate
@@ -238,6 +238,30 @@ class BrowserProjects:
     def choose_media(self, data):
         from .disc_session import choose
 
+        if set(data)=={"action","workspace"} and data["action"]=="relink":
+            if not isinstance(data["workspace"],str):
+                raise ProjectInputError("mediaInvalid")
+            ws = self.workspaces.get(data["workspace"])
+            if not ws or ws.read_only or not ws.media:
+                raise ProjectInputError("mediaInvalid")
+            pin = ws.media.get("container_sha256") or ws.media.get("clock",{}).get("container_sha256")
+            if not pin:
+                raise ProjectInputError("mediaInvalid")
+            with self.lock:
+                before = self.media and self.media["revision"]
+            chosen = choose("media")
+            if not chosen:
+                return {"cancelled":True}
+            path = plain(Path(chosen))
+            revision = self._media_revision(path)
+            if hash_file(path)!=pin:
+                raise ProjectInputError("mediaChanged")
+            with self.lock:
+                self._check_revision(before)
+                if self._media_revision(path)!=revision:
+                    raise ProjectInputError("mediaChanged")
+                self.bind_media(path,expected=revision)
+                return {"media":self.media}
         if set(data) != {"action", "revision"} or data["action"] not in ("pick","clear"):
             raise ProjectInputError("mediaInvalid")
         with self.lock:
@@ -417,8 +441,10 @@ class BrowserProjects:
                 or (record.get("layout") == "locale-v1" and root.name != "job-" + config["target_locale"])):
             raise ValueError("Unexpected project language")
         ws = Workspace(root, read_only=self.read_only, subtitle=record["selection"]["evidence"],
-                         language_group=folder.name[-32:] if "targets" in record else None,
+                         language_group=(self.locations.identity(folder) or folder.name)[-32:] if "targets" in record else None,
                          start=record["selection"], media=record.get("media"), disc=record.get("disc"))
+        if local_path(folder,"start.json").is_file():
+            ws.id = self.locations.workspace_id(folder,ws,self.read_only)
         native = record.get("external")
         if isinstance(native, dict) and isinstance(native.get("format"), str):
             self.import_formats[ws.id] = native["format"]
@@ -647,6 +673,10 @@ class BrowserProjects:
         if binding:
             record["disc"] = binding
         if media:
+            pin = media.get("clock",{}).get("container_sha256") or hash_file(self.media_path)
+            if self._media_revision()!=media["revision"]:
+                raise ProjectInputError("mediaChanged")
+            media["container_sha256"] = pin
             record["media"] = {**media, "chapters": self.media.get("chapters", [])}
         if len(targets) > 1:
             record["targets"] = targets
@@ -675,5 +705,10 @@ class BrowserProjects:
         if external:
             self.originals[folder] = original
         self.locations.register(folder,created)
+        for ws in created.values():
+            try:
+                self.locations.workspace_id(folder,ws,self.read_only)
+            except (OSError,ValueError):
+                self.locations.unindexed += 1
         self.workspaces.update(created)
         return {"workspace": next(iter(created))}

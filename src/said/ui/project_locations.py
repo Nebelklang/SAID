@@ -50,17 +50,85 @@ class Locations:
             except (ValueError, OSError):
                 self.offline.add(key)
 
+    @staticmethod
+    def identity(folder):
+        # Original folder names end in a random 128-bit project ID.
+        # Only adopt a renamed directory if one previous, missing owner matches.
+        from .project_create import _PROJECT_DIR
+        from said.core.provenance import hash_file
+        start = local_path(folder,"start.json")
+        if not start.is_file():
+            return None
+        index = local_path(folder.parent,".said-index")
+        if _PROJECT_DIR.fullmatch(folder.name):
+            return folder.name
+        if folder.name.startswith(".") or not index.is_dir():
+            return None
+        digest = hash_file(start)
+        matches = []
+        for path in index.glob("*.said"):
+            if not _PROJECT_DIR.fullmatch(path.stem) or local_path(folder.parent,path.stem).exists():
+                continue
+            row = document(index,path.name)
+            if (isinstance(row,dict) and row.get("schema")=="said.project.v1"
+                    and row.get("folder")==path.stem and row.get("original_start")==digest):
+                matches.append(path.stem)
+        if len(matches)!=1:
+            return None
+        for other in folder.parent.iterdir():
+            if other==folder or other.name.startswith(".") or not other.is_dir():
+                continue
+            source = local_path(other,"start.json")
+            if source.is_file() and hash_file(source)==digest:
+                return None
+        return matches[0]
+
+    def workspace_id(self, folder, workspace, read_only):
+        # Keep IDs outside imported data. Never take an ID from a project file.
+        from said.core.provenance import hash_file
+        owner = self.identity(folder)
+        if not owner:
+            return workspace.id
+        library = next(key for key,path in self.roots.items() if path==folder.parent)
+        name = f".said-history/ids/{library}/{owner}/{workspace.root.name}.json"
+        key = hash_file(local_path(folder,"start.json"))
+        row = document(self.base.parent,name)
+        if row is None:
+            if not read_only:
+                write_receipt(local_path(self.base.parent,name),
+                              {"schema":"said.workspace.id.v1","start":key,"id":workspace.id},create_only=True)
+            return workspace.id
+        if (not isinstance(row,dict) or row.get("schema")!="said.workspace.id.v1"
+                or not isinstance(row.get("id"),str) or len(row["id"])!=20
+                or any(c not in "0123456789abcdef" for c in row["id"])):
+            raise ValueError("Invalid identity")
+        return row["id"] if row["start"]==key else workspace.id
+
+    def checkpoint(self):
+        """One resumable, content-addressed checkpoint per available project."""
+        from .project_snapshots import snapshot
+        for key in self.roots:
+            if key in self.offline:
+                continue
+            root = self.checked(key)
+            if key == "home" and not root.exists():
+                continue
+            for folder in root.iterdir():
+                if folder.is_dir() and self.identity(folder):
+                    snapshot(folder)
+
     def register(self, folder, group):
         # Adopt old job-N and locale-v1 trees without changing any source paths.
         try:
-            index = local_path(folder.parent, ".said-index/" + folder.name + ".said")
+            owner = self.identity(folder) or folder.name
+            index = local_path(folder.parent, ".said-index/" + owner + ".said")
             if index.exists():
                 old = document(index.parent,index.name)
-                if not isinstance(old,dict) or old.get("schema")!="said.project.v1" or old.get("folder")!=folder.name:
+                if not isinstance(old,dict) or old.get("schema")!="said.project.v1" or old.get("folder")!=owner:
                     self.unindexed += 1
                 return
             from said.core.provenance import hash_file
-            record = {"schema":"said.project.v1","folder":folder.name,
+            record = {"schema":"said.project.v1","folder":owner,"project_id":owner[-32:],
                       "jobs":[ws.root.name for ws in group.values()],
                       "original_start":hash_file(local_path(folder,"start.json"))}
             from .project_snapshots import _copy
@@ -80,14 +148,28 @@ class Locations:
         parent = plain(Path(chosen))
         if not parent.is_dir() or parent.is_relative_to(self.base.parent / ".said-history"):
             raise ValueError
-        root = local_path(parent, "SAID-Projects")
+        root = parent if local_path(parent,_MARK).is_file() else local_path(parent,"SAID-Projects")
         for key, path in self.roots.items():
             if path in (parent,root):
                 self.checked(key)
                 return {**self.describe(),"selected":key}
             if root.is_relative_to(path) or path.is_relative_to(root):
                 raise ValueError
-        if root.exists() or len(self.roots) >= 64 or self.failed:
+        if root.exists():
+            mark = document(root,_MARK)
+            if not isinstance(mark,dict) or mark.get("schema") != _SCHEMA:
+                raise ValueError
+            key = mark.get("id")
+            if key == "home" or key not in self.roots:
+                raise ValueError
+            try:
+                self.roots[key].lstat()
+            except FileNotFoundError:
+                self.save(self.default,{**self.roots,key:root})
+                self.offline.discard(key)
+                return {**self.describe(),"selected":key,"restart":True}
+            raise ValueError("Duplicate library")
+        if len(self.roots) >= 64 or self.failed:
             raise ValueError
         key = uuid.uuid4().hex
         root.mkdir()
@@ -104,6 +186,11 @@ class Locations:
             raise ValueError
         if previous is None and len(self.roots) != 1:
             raise ValueError
+        if previous is not None:
+            from .project_snapshots import _copy
+            from said.core.provenance import hash_file
+            pin = hash_file(self.path)
+            _copy(self.path,local_path(self.base.parent,".said-history/locations/"+pin),pin)
         write_receipt(self.path, {"schema":_SCHEMA,"default":key,"roots":self.paths(roots)})
         self.default, self.roots = key, roots
 

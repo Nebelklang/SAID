@@ -192,7 +192,9 @@ static bool uses_avx2_expert_math(ggml_backend_t cpu) {
         }
         const auto name = c.lm_head_prefix + ".weight";
         std::optional<std::vector<float>> rows;
-        if (c.mapped_lm_head_rows) {
+        if (source.require_metadata(name).shape == std::vector<int64_t>{c.lm_head_count + 1, c.hidden_size}) {
+            rows = source.require_f32(name, {c.lm_head_count + 1, c.hidden_size});
+        } else if (c.mapped_lm_head_rows) {
             rows = source.try_read_mapped_f32_rows(name, {c.vocab_size, c.hidden_size},
                 {{c.lm_head_eos, 1}, {c.lm_head_first, c.lm_head_count}});
             std::fprintf(stderr, "[drama3_backbone] mapped_lm_head_rows=%d\n", rows ? 1 : 0);

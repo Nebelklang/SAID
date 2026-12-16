@@ -896,9 +896,6 @@ Check the options with `said text check --help` and `said text export --help`.
 Use a new empty private folder outside the repository. Stay there for all
 five example commands. No uploads, installs or servers.
 
-**Scope** Noncommercial use only. Paid, monetized or internal business use
-requires a separate prior written license. Check third-party rights separately.
-
 **Stop rule** Run one command at a time. Require exit code 0 **and** the
 evidence below before continuing. On any failure, missing field or doubt,
 stop immediately. Preserve the files. Report the step, exit code and a

@@ -12,6 +12,7 @@ from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
 from said import epub_text
+from said.game import print_fonts
 from said.core.provenance import hash_bytes
 
 MIB = 1024**2
@@ -449,7 +450,7 @@ def validate(doc):
                     and 0 <= row["confidence"] <= 1
                 )
             check(
-                row.get("font", "auto") in ("auto", "source", *FONTS)
+                row.get("font", "auto") in ("auto", "source", *FONTS, *print_fonts.CATALOG)
                 and row.get("shape", "rect") in ("rect", "ellipse", "polygon")
             )
             for field in ("source", "target"):
@@ -624,7 +625,7 @@ def _face(row):
             font = "japanese"
         if re.search(r"[\uac00-\ud7af]", text):
             font = "korean"
-    path = FONTS[font]
+    path = print_fonts.resolve(font) if font in print_fonts.CATALOG else FONTS[font]
     face = ImageFont.truetype(path, 96)
     # Reject missing glyphs instead of publishing replacement boxes.
     missing = bytes(face.getmask(chr(0x10FFFF)))

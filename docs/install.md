@@ -31,12 +31,30 @@ or on PATH. Select a local Faster Whisper directory in model setup.
 It needs config.json, model.bin, tokenizer.json and the vocabulary files
 from the same model. Start with a short recording. Confirm the dialogue
 track and check the first and last words before starting a long job.
-Hosts with the optional Parakeet v3 worker can also select a local
+For optional Parakeet v3 recognition, select a local
 `parakeet-tdt-0.6b-v3.nemo` file. Keep Faster Whisper configured for
-unsupported languages and uncertain passages. Install the Parakeet worker
-separately. For a [Drama 3 sentence preview](../README.md#using-drama-3-as-a-language-compiler),
+unsupported languages and uncertain passages. SAID includes a local worker. Set `SAID_PARAKEET_PYTHON` to the absolute
+path of a Python interpreter with NeMo ASR and PyTorch before starting SAID.
+The main interpreter needs Faster Whisper for speech detection.
+The worker checks the checkpoint hash before loading it. For a [Drama 3 sentence preview](../README.md#using-drama-3-as-a-language-compiler),
 check the model and build prerequisites before the first run. A catalogue
 entry alone does not establish that the runtime is ready.
+
+## Opening a comic with missing fonts
+
+Open a page in the print studio. **Missing fonts** lists the affected page
+numbers. On the local Windows PC, select **Download font** and confirm the
+family and size. The app fetches the font and its SIL Open Font License
+from a pinned revision of Google Fonts on GitHub. It verifies both files
+before offering the font. Opening a document alone starts no downloads.
+
+Fonts are shared per user and stored outside the project. Set up any
+required families before going offline. A paired device can use the
+installed fonts. If a local file differs, SAID leaves it untouched.
+Choose another font for the region or repair the local copy first.
+
+Preview the actual words before exporting. A font that covers individual
+characters may still need additional shaping support for connected scripts.
 
 ## Manual offline setup
 

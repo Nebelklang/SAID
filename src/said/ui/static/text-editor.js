@@ -752,10 +752,50 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
     block.append(select,hint,loadVoice,note);
     return block;
   }
+  let drafting=false;
+  const batchStatus=el("small",{role:"status"});
+  const batchStop=button(l("Nach diesem Abschnitt pausieren","Pause after this batch"),()=>{
+    drafting=false;batchStop.disabled=true;
+  },{hidden:true});
+  const batchStart=button(l("Fehlende Untertitel übersetzen","Translate missing subtitles"),async()=>{
+    if(!page||busy||drafting||!page.subtitle_language)return;
+    const revision=page.revision;
+    drafting=true;batchStop.disabled=false;batchStop.hidden=false;batchStart.disabled=true;
+    let done=0, count=0, skipped=0;
+    try{
+      while(drafting&&panel.isConnected&&panel.open){
+        const part=await request(path,{action:"page",offset:done,query:""});
+        if(part.revision!==revision||part.offset!==done)throw Error("stale");
+        if(!drafting||!panel.isConnected||!panel.open)break;
+        const ids=part.items.filter(r=>r.local_draft&&!r.text&&!r.reference&&!r.suggestion&&
+          !r.preserve_target&&!state.edits.has(r.id)&&!state.undo.has(r.id)).map(r=>r.id);
+        skipped+=part.items.length-ids.length;
+        if(ids.length){
+          const result=await request(path,{action:"subtitle_drafts",ids,revision,noncommercial:true});
+          if(result.revision!==revision||result.items.length!==ids.length)throw Error("stale");
+          count+=result.items.length;
+        }
+        done+=part.items.length;
+        batchStatus.textContent=done+" / "+part.total+" · "+count+l(" neue Vorschläge"," new suggestions");
+        if(done>=part.total||!part.items.length)break;
+      }
+      batchStatus.textContent=(drafting?l("Fertig","Done"):l("Pausiert","Paused"))+" · "+count+l(" neu · "," new · ")+skipped+l(" übersprungen"," skipped");
+    }catch(e){
+      batchStatus.textContent=l("Angehalten. Gespeicherte Vorschläge bleiben erhalten. ","Stopped. Saved suggestions are kept. ")+message(e);
+    }finally{
+      drafting=false;batchStop.hidden=true;batchStart.disabled=false;
+      if(panel.isConnected&&panel.open&&!busy)await load(state.offset);
+    }
+  });
+  const batch=el("details",{className:"subtitle-drafts",hidden:true},
+    el("summary",{},l("Ganze Spur übersetzen","Translate entire track")),
+    el("small",{},l("NLLB-200 · Nur nichtkommerziell. Erstellt lokal deutsche Vorschläge für alle Seiten, auch außerhalb des Suchfilters. Bestehende Texte bleiben erhalten. Vor dem Speichern jede Zeile prüfen.",
+      "NLLB-200 · Noncommercial only. Drafts German suggestions locally across all pages, including filtered rows. Existing text is preserved. Review each line before saving.")),
+    batchStart,batchStop,batchStatus);
   const panel=el("details",{className:"stack text-editor"},
     el("summary",{},icon("text"),el("span",{},title),el("small",{},ws.source_locale+" → "+ws.target_locale),badge),
-    sourcePanel,banner,tools,local,status,list);
-  panel.addEventListener("toggle",()=>{if(!panel.open)stop();});
+    sourcePanel,banner,batch,tools,local,status,list);
+  panel.addEventListener("toggle",()=>{if(!panel.open){drafting=false;stop();}});
   const observer=new MutationObserver(()=>{
     if(!panel.isConnected){stop();observer.disconnect();}
   });
@@ -820,6 +860,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         ...(voiceFilter?{voice_filter:voiceFilter}:{})});
       if(!panel.isConnected)return;
       state.offset=page.offset;
+      batch.hidden=!page.subtitle_language;
       showSource(page.voice_import);
       showFilters(page.voice_import);
       if(page.notes_unavailable){
@@ -1083,6 +1124,9 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         !!item.reference_issues?.length && el("ul",{className:"agent-warning reference-issues"},
           item.reference_issues.map(code=>el("li",{},modIssueLabel(code,l)))),
         !item.text && !!item.reference.trim() && copy),
+      item.suggestion&&!draft&&!item.text&&el("div",{className:"subtitle-proposal"},
+        el("p",{dir:"auto"},item.suggestion),
+        button(l("Vorschlag einsetzen","Use suggestion"),()=>insert(item.suggestion))),
       item.local_draft && el("details",{className:"local-translation"},
         el("summary",{},l(saidGermanCopy["text-editor.german_draft_local"],"German draft · local")),
         el("small",{},"NLLB-200 · "+item.local_draft+" → de · CC BY-NC 4.0 · "+

@@ -142,10 +142,11 @@ function taskList(initial,update) {
 }
 
 const presets = {
-  dub:["dub"], sync:["dub","subtitles"], voice:["voice"], frames:["frames"], text:["text","texture"]
+  dub:["dub"], captions:["subtitles"], sync:["dub","subtitles"], voice:["voice"], frames:["frames"], text:["text","texture"]
 };
 function presetLabel(key){
   return {
+    captions:l("Nur Untertitel","Subtitles only"),
     dub:l(saidGermanCopy["project-plan.dub_only"],"Dub only"),sync:l(saidGermanCopy["project-plan.dub_subtitles"],"Dub + subtitles"),
     voice:l(saidGermanCopy["project-plan.voice_unvoiced_lines"],"Voice unvoiced lines"),frames:l(saidGermanCopy["project-plan.on_screen_text"],"On-screen text"),
     text:l(saidGermanCopy["project-plan.text_textures"],"Text + textures")
@@ -319,12 +320,13 @@ function goalExtensions(session,optionsForPlan){
 export function questionnaire(session, initial = {}, preset, workspace) {
   let defaults;
   let screen=!!workspace?.sandbox?.screen || ["film","episode","series"].includes(workspace?.start?.medium);
+  let gameVideo=workspace?.start?.medium==="game";
   const allowed=k=>allowedGoal(k,screen);
   let chosen=!!workspace?.plan || !!initial.goals?.length && !workspace?.sandbox;
   const active=k=>allowed(k) && boxes[k].checked;
   const boxes = {};
   const shortcuts=Object.keys(presets).map(key =>
-      button([icon({dub:"brand",sync:"text",voice:"voice_repair",frames:"texture",text:"layers"}[key]),()=>presetLabel(key)],
+      button([icon({dub:"brand",captions:"text",sync:"text",voice:"voice_repair",frames:"texture",text:"layers"}[key]),()=>presetLabel(key)],
         ()=>choose(key),{name:key}));
   const summary = el("small", {role:"status"});
   const only=button(()=>l(saidGermanCopy["project-plan.tasks_only"],"Tasks only"),()=>{
@@ -486,9 +488,10 @@ export function questionnaire(session, initial = {}, preset, workspace) {
     el("small",{},()=>l(saidGermanCopy["project-plan.optional_library_grouping_planning_leaves_files_iden"],
       "Optional library grouping. Planning leaves files, identity and Bible intact.")));
   function setMedium(medium) {
+    if(medium!==undefined)gameVideo=medium==="game";
     if(medium!==undefined) screen=["film","episode","series"].includes(medium);
     for(const [key,box] of Object.entries(boxes)) box.closest("label").hidden=!allowed(key);
-    for(const b of node.querySelectorAll("button[name]")) if(presets[b.name]) b.hidden=!presets[b.name].every(allowed);
+    for(const b of node.querySelectorAll("button[name]")) if(presets[b.name]) b.hidden=(b.name==="captions"&&!screen&&!gameVideo)||!presets[b.name].every(allowed);
     for(const item of tasks.items)item.relabel();
     addons.draw();
     update();

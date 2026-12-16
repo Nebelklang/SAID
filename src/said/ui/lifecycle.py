@@ -57,6 +57,7 @@ class Lifecycle:
         self.update_lock = threading.Lock()
         self.offer = None
         self.media = None
+        self.font_offers = {}
         self.backup_offer = None
         self.prepared = None
 
@@ -126,6 +127,42 @@ class Lifecycle:
         from . import updates
         if handler.server.device or handler.client_address[0] not in ("127.0.0.1", "::1"):
             return handler.json({"error":"local_only"}, 403)
+        if data.get("action") in ("offer_font", "install_font"):
+            from said.game import print_fonts
+            projects = getattr(handler.server, "browser_projects", None)
+            if not self.media or not projects or projects.read_only or handler.server.retiring.is_set():
+                return handler.json({"error":"local_only"}, 403)
+            import secrets
+            family = data.get("font")
+            offer = data["action"] == "offer_font"
+            fields = {"action","font","revision"} if offer else {"action","font","revision","ticket"}
+            if (set(data) != fields or data["revision"] != print_fonts.REVISION
+                    or not isinstance(family, str) or family not in print_fonts.CATALOG):
+                return handler.json({"error":"invalid_action"}, 400)
+            if not self.media.online:
+                return handler.json({"error":"unavailable"}, 409)
+            if offer:
+                try:
+                    if print_fonts.conflict(family):
+                        return handler.json({"conflict":True})
+                except OSError:
+                    return handler.json({"conflict":True})
+                ticket = secrets.token_hex(16)
+                with self.lock:
+                    self.font_offers[family] = (ticket, time.monotonic()+120)
+                return handler.json({"ticket":ticket})
+            with self.lock:
+                saved = self.font_offers.get(family)
+                if not saved or data["ticket"] != saved[0] or time.monotonic() >= saved[1]:
+                    return handler.json({"error":"expired"}, 409)
+                del self.font_offers[family]
+            try:
+                self.media.queue_font(family)
+            except ValueError:
+                return handler.json({"error":"invalid_action"}, 400)
+            except RuntimeError:
+                return handler.json({"error":"unavailable"}, 409)
+            return handler.json({"queued":True})
         from .project_snapshots import AUTO_BYTES, BackupBudget
         limit = data.get("backup_bytes", AUTO_BYTES)
         if (type(limit) is not int or limit < 0 or limit > 2**53-1 or

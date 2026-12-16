@@ -557,7 +557,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_session(self):
         from .updates import can_rollback
-        result = {"rollback":can_rollback() and not self.server.device, "paired_device": self.server.device, "said_version": __version__, "token": self.server.csrf, "draft_scope": self.server.draft_scope, "lang": self.server.language, "locales": interface_locales(),
+        media = getattr(getattr(self.server, "lifecycle", None), "media", None)
+        fonts = "paired" if self.server.device else "unsupported" if not media else "online" if media.online else "offline"
+        result = {"font_setup": fonts, "rollback":can_rollback() and not self.server.device, "paired_device": self.server.device, "said_version": __version__, "token": self.server.csrf, "draft_scope": self.server.draft_scope, "lang": self.server.language, "locales": interface_locales(),
                   "model_presets": _model_presets(self.server.model_status_provider)}
         if self.server.capabilities:
             result["capabilities"] = True
@@ -1038,6 +1040,24 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "not_found"}, 404)
                 return
             self.reply(cover, mime)
+            return
+        if route == ["text-export"] and "subtitles" in query:
+            try:
+                formats = query["subtitles"]
+                versions = query.get("version", [])
+                if (len(formats)!=1 or set(query)-{"subtitles","version","original"}
+                        or not (query.get("original")==["1"] and "version" not in query
+                                or "original" not in query and len(versions)==1 and SHA256.fullmatch(versions[0]))):
+                    raise ValueError("Invalid subtitle request")
+                fmt = formats[0]
+                payload, notes = progress.media_subtitles(ws, fmt, versions[0] if versions else None)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                self.json({"error":"exportUnavailable"}, 409)
+                return
+            name = "translation" if versions else "transcript"
+            self.reply(payload, "application/octet-stream", headers={
+                "Content-Disposition": f'attachment; filename="{name}.{fmt}"',
+                "X-SAID-Subtitle-Checks": json.dumps(notes)})
             return
         if route == ["text-export"]:
             versions = query.get("version", [])

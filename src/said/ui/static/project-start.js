@@ -812,6 +812,8 @@ function browserStart(t, session, {request, confirm}) {
     typed.onchange();
     if(bound)file.disabled=true;
     dialogue.checked = false;
+    mixedTrack.checked=false;
+    refreshCaptions();
     dialogue.required = Boolean(audioSelected());
     audio.hidden = dialogue.disabled = !dialogue.required;
     submit.disabled = dialogue.required;
@@ -944,7 +946,6 @@ function browserStart(t, session, {request, confirm}) {
     series.hidden = medium.value !== "episode";
     folder?.show(folderSources.get(file));
     if(folder)folder.panel.hidden=!medium.value || !!game.value;
-    inventory.hidden = isGame || !medium.value || folderSources.has(file);
     track.value = "";
     track.onchange();
     showDirection();
@@ -1026,6 +1027,50 @@ function browserStart(t, session, {request, confirm}) {
   const goalHint=el("small",{className:"goal-hint"});
   const goals=el("details",{className:"start-goals"},
     el("summary",{},icon("layers"),()=>de?saidGermanCopy["project-start.choose_project_goals"]:"Choose project goals",goalHint),plan.node);
+  function captionsOnly(){
+    const selected=plan.read().goals;
+    return ["film","episode","game"].includes(medium.value)&&selected.includes("subtitles")&&
+      selected.every(k=>["subtitles","translate"].includes(k));
+  }
+  const captionHelp=el("small",{className:"caption-help",hidden:true},()=>de?
+    "Tonspur wählen, um Untertitel zu erstellen. Zum Übersetzen eine Untertitelspur oder eine vorhandene Untertiteldatei importieren. Für beides Tonspur und Zielsprache wählen. Ohne Übersetzung dieselbe Sprache zweimal wählen. Vorhandene Einzelaufträge bleiben als Entwürfe erhalten. Die Untertitel starten keine Vertonung.":
+    "Choose audio to generate subtitles, or import existing subtitles to translate. For both, select audio and a target language. Use the same language twice for transcription only. Existing tasks stay as drafts. No dubbing starts.");
+  const captionAudio=el("small",{hidden:true},()=>de?"Lange Dialogspuren werden abschnittsweise gespeichert. Zur Fortsetzung dieselbe Datei, Spur, Sprache und Erkennung wählen.":"Long dialogue tracks are saved in sections. Resume with the same file, track, language and recognizer.");
+  const videoConflict=el("small",{role:"alert",hidden:true},()=>de?
+    "Die gewählte Videospur ist noch verbunden. Zurück zu „Nur Untertitel“ oder unter Quelle „Keine Spur“ wählen.":
+    "The video track is still selected. Choose Subtitles only or select No track under Source.");
+  const mixedTrack=el("input",{type:"checkbox",name:"mixed",autocomplete:"off"});
+  const mixedLabel=el("label",{className:"inline",hidden:true},mixedTrack,
+    ()=>de?"Fertige Tonmischung · Dialog vor der Erkennung trennen":"Mixed soundtrack · isolate dialogue before recognition");
+  const mixedConsent=el("span",{hidden:true},()=>de?"Ich darf diese Tonspur lokal verarbeiten.":"I may process this soundtrack locally.");
+  dialogue.parentElement.append(mixedConsent);
+  mixedTrack.onchange=()=>{
+    dialogue.checked=false;
+    submit.disabled=dialogue.required;
+    refreshCaptions();
+  };
+  audio.prepend(captionAudio,mixedLabel);
+  function refreshCaptions(){
+    const active=captionsOnly(), book=medium.value==="audiobook";
+    videoConflict.hidden=medium.value!=="game"||active||!track.value;
+    inventory.hidden=!medium.value||folderSources.has(file)||(medium.value==="game"&&!active&&!track.value);
+    if(!videoConflict.hidden){
+      dialogue.checked=false;
+      submit.disabled=dialogue.required;
+    }
+    captionHelp.hidden=captionAudio.hidden=!active;
+    audio.querySelector(".clip-hint").hidden=book||active;
+    mixedLabel.hidden=!active;
+    if(!active&&mixedTrack.checked){
+      mixedTrack.checked=false;
+      dialogue.checked=false;
+      submit.disabled=dialogue.required;
+    }
+    mixedConsent.hidden=!mixedTrack.checked;
+    audio.querySelector(".speech-confirm").hidden=book||mixedTrack.checked;
+    audio.querySelector(".book-confirm").hidden=!book;
+  }
+  goals.addEventListener("goalchange",refreshCaptions);
   let filledTitle="", filledEdition="";
   const disc = session.disc === true || session.disc_picker === true ? discImport(request,session,{
     goals,getPlan:()=>plan, lock(value) { inputs.disabled = busy = value; },
@@ -1073,7 +1118,6 @@ function browserStart(t, session, {request, confirm}) {
     release(){
       folderSources.delete(file);
       folder.show(null);
-      inventory.hidden=medium.value==="game" || !medium.value;
       track.onchange();
       updateSteps();
       file.focus();
@@ -1123,6 +1167,8 @@ function browserStart(t, session, {request, confirm}) {
     if(!track.value && typed.checked && !line.value.trim())
       return invalid(line,de?saidGermanCopy["project-start.enter_the_first_line_of_dialogue_"]:"Enter the first line of dialogue.");
     const bound=folderSources.get(file);
+    if(selection.medium==="game"&&track.value&&(data.disc||!captionsOnly()))
+      return invalid(track,de?"Für ein Spielvideo nur Untertitel wählen und die Spielquelle lösen. Alternativ die Videospur abwählen.":"For a game video, select subtitles only and disconnect the game source, or deselect the video track.");
     if(bound && data.disc)return invalid(work,de?saidGermanCopy["project-start.remove_one_source_first_"]:"Remove one source first.");
     if(!bound && !track.value && !typed.checked && (!chosen || chosen.size>120*1024))
       return invalid(file,de?saidGermanCopy["project-start.choose_a_txt_or_json_file_up_to_120_kib_or_start_wit"]:
@@ -1137,7 +1183,7 @@ function browserStart(t, session, {request, confirm}) {
     try {
       if (bound) data.external=bound.ticket;
       else if (track.value) data.track = {revision: session.media.revision, index: Number(track.value),
-        ...(audioSelected() ? {dialogue: dialogue.checked} : {})};
+        ...(audioSelected() ? {dialogue: dialogue.checked,...(captionsOnly()&&mixedTrack.checked?{mixed:true}:{})} : {})};
       else if (typed.checked) data.text = JSON.stringify(splitLines.checked && !lineMode.hidden ?
         Object.fromEntries(textRows(line.value)) : {line_1:line.value});
       else {
@@ -1180,7 +1226,7 @@ function browserStart(t, session, {request, confirm}) {
       waitingForConfirmation=true;
       pausing=false;
       pauseBook.disabled=false;
-      bookRun.hidden=!(medium.value==="audiobook" && audioSelected());
+      bookRun.hidden=!((medium.value==="audiobook"||captionsOnly()) && audioSelected());
       if(!bookRun.hidden){
         error.textContent="";
         bookStatus.textContent=de?saidGermanCopy["project-start.checking_recording_and_saved_sections_"]:"Checking recording and saved sections …";
@@ -1197,7 +1243,7 @@ function browserStart(t, session, {request, confirm}) {
           (de?saidGermanCopy["project-start.section_"]:"Section ")+progress.sections;
         if(!panel.isConnected || pausing){
           error.textContent=bookStatus.textContent+(de?saidGermanCopy["project-start._start_again_to_resume_"]:". Start again to resume.");
-          submit.textContent=de?saidGermanCopy["project-start.resume_audiobook"]:"Resume audiobook";
+          submit.textContent=captionsOnly()?(de?"Untertitel fortsetzen":"Resume subtitles"):de?saidGermanCopy["project-start.resume_audiobook"]:"Resume audiobook";
           return false;
         }
         return true;
@@ -1238,6 +1284,7 @@ function browserStart(t, session, {request, confirm}) {
         decoderMissing:de?saidGermanCopy["project-start.ffmpeg_missing_set_up_ffmpeg_locally_or_choose_json_"]:"FFmpeg missing. Set up FFmpeg locally or choose JSON.",
         mediaChanged:session.media_picker?(de?saidGermanCopy["project-start.the_file_changed_or_was_replaced_choose_the_file_aga"]:"The file changed or was replaced. Choose the file again and check the track."):
           (de?saidGermanCopy["project-start.media_changed_reopen_the_session_with_the_current_fi"]:"Media changed. Reopen the session with the current file or choose TXT or JSON."),
+        gameVideo:de?"Wähle ein Spielvideo im MKV- oder MP4-Format.":"Choose an MKV or MP4 game video.",
         mediaInvalid:de?saidGermanCopy["project-start.unreadable_track_check_the_format_and_local_decoder_"]:"Unreadable track. Check the format and local decoder or choose JSON.",
         profileChanged:de?saidGermanCopy["project-start.the_profile_changed_select_the_evidence_again_"]:"The profile changed. Select the evidence again."
       };
@@ -1251,6 +1298,11 @@ function browserStart(t, session, {request, confirm}) {
         field.after(message);
         error.textContent="";
         message.focus();
+        return;
+      }
+      if(key==="dialogueModel"){
+        error.textContent=de?"Dialogtrennung noch nicht bereit. Modellstatus und Downloads prüfen und danach erneut starten.":"Dialogue separation is not ready. Check models and downloads, then retry.";
+        error.focus();
         return;
       }
       if(key==="bookRead"){
@@ -1414,7 +1466,7 @@ function browserStart(t, session, {request, confirm}) {
     el("div", {className: "alpha-start-fields"}, field(c("startWork"), work), field(c("startEdition"), edition)),
     series, el("small", {}, c("startHint")),
     el("div",{className:"row start-audio"},sound,takeOpen),others,
-    goals, el("h3",{className:"source-heading"},icon("text"),()=>de?saidGermanCopy["project-start.source"]:"Source"),inventory, manual,
+    goals, videoConflict, captionHelp, el("h3",{className:"source-heading"},icon("text"),()=>de?saidGermanCopy["project-start.source"]:"Source"),inventory, manual,
     el("h3",{},icon("swap"),()=>de?saidGermanCopy["project-start.languages"]:"Languages"),languages,
     el("div", {className: "language-pair"}, field(()=>de?saidGermanCopy["project-start.original_language"]:"Original language", source),
       button(icon("swap"), () => {
@@ -1444,7 +1496,7 @@ function browserStart(t, session, {request, confirm}) {
 
   // This navigation reads the form, never creates a project or selects a source.
   const sourceTarget=()=>folderSources.has(file)?(folder.panel.open=true,folder.clear):track.value ? audioSelected() && !dialogue.checked ? dialogue : track :
-    typed.checked ? line : file.files.length ? file : track.options.length>1 ? track : !inventory.hidden && session.media_picker ? mediaPicker : typed;
+    typed.checked ? line : file.files.length ? file : !inventory.hidden && track.options.length>1 ? track : !inventory.hidden && session.media_picker ? mediaPicker : typed;
   const steps=[
     ["projects",()=>de?saidGermanCopy["project-start.title"]:"Title",()=>medium.value ? work : typeButtons.firstElementChild],
     ["layers",()=>de?saidGermanCopy["project-start.goals"]:"Goals",()=>{goals.open=true;return goals.querySelector("summary");}],

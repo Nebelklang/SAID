@@ -282,11 +282,14 @@ class BrowserProjects:
         if revision != (self.media["revision"] if self.media else None):
             raise ProjectInputError("mediaChanged")
 
-    def _track_source(self, choice, source, folder, rollback, *, audiobook=False):
+    def _track_source(self, choice, source, folder, rollback, *, audiobook=False, captions=False):
         from said.dialogue.readers import embedded_cues
 
         audio = isinstance(choice, dict) and "dialogue" in choice
         fields = {"revision", "index", "dialogue"} if audio else {"revision", "index"}
+        mixed = audio and captions and choice.get("mixed") is True
+        if mixed:
+            fields.add("mixed")
         if (not self.media or not isinstance(choice, dict) or set(choice) != fields
                 or type(choice["index"]) is not int or choice["revision"] != self.media["revision"]
                 or self._media_revision() != choice["revision"]):
@@ -295,8 +298,8 @@ class BrowserProjects:
         if audio:
             if not track or track["type"] != "audio" or choice["dialogue"] is not True:
                 raise AudioImportError("audioHint")
-            if audiobook:
-                return self._book_source(track, source)
+            if audiobook or captions:
+                return self._book_source(track, source, captions=captions, mixed=mixed)
             return self._audio_source(track, source, folder, rollback)
         if not track or not track["format"]:
             raise ProjectInputError("mediaInvalid")
@@ -314,7 +317,7 @@ class BrowserProjects:
         raw = json.dumps(rows, ensure_ascii=False).encode("utf-8")
         return raw, {"name": self.media["name"], "revision": choice["revision"], "track": track}
 
-    def _book_source(self, track, locale):
+    def _book_source(self, track, locale, *, captions=False, mixed=False):
         from .audiobook import Book, OfflineWhisper, RATE
         from ..dialogue import spoken_reference as spoken
         from ..dialogue.cascade import Cascade
@@ -323,7 +326,21 @@ class BrowserProjects:
         if not (model or primary):
             raise AudioImportError("audioModel")
         revision = self.media["revision"]
-        binding = (revision, track["index"], locale, model, primary)
+        separator = model_id = None
+        if mixed:
+            studio = getattr(self, "sound_studio", None)
+            if not studio:
+                raise AudioImportError("dialogueModel")
+            pref = studio.preferences({"prepare":True})
+            if pref["state"] != "ready":
+                raise AudioImportError("dialogueModel")
+            from ..game import tiger_worker, mdx_worker
+            selected = pref["model"]
+            model_id = [selected, *([tiger_worker.RUNTIME,tiger_worker.PINS[selected][2]]
+                        if selected=="tiger-dnr" else [mdx_worker.RUNTIME,mdx_worker.WEIGHT_SHA])]
+            def separator(samples, rate):
+                return studio.scene_dialogue(samples, rate, selected)[0]
+        binding = (revision, track["index"], locale, model, primary, captions, model_id)
         def validate():
             if self._media_revision() != revision:
                 raise AudioImportError("mediaChanged")
@@ -338,7 +355,8 @@ class BrowserProjects:
                     if not model or not exc.name.startswith("game_dubbing_pipeline"):
                         raise
                     engine = OfflineWhisper(model)
-                self._book = (binding, Book(self.root.parent, self.media_path, track["index"], locale, engine))
+                self._book = (binding, Book(self.root.parent, self.media_path, track["index"], locale, engine, captions=captions,
+                                            separator=separator, model_id=model_id))
             book = self._book[1]
             book.advance(validate)
         except AudioImportError:
@@ -355,11 +373,35 @@ class BrowserProjects:
         self._book = None
         if not book.rows:
             raise AudioImportError("audioEmpty")
+        offset = 0
+        if captions:
+            from said.dialogue import readers
+            try:
+                offset = readers.audio_origin(self.media_path, track, RATE, book.position)
+                validate()
+            except (OSError, KeyError, ValueError, IndexError, TypeError, ZeroDivisionError) as exc:
+                raise AudioImportError("mediaInvalid") from exc
+            for row in book.rows:
+                for edge in ("start", "end"):
+                    row[edge+"_ms"] = round(Fraction((row[edge+"_sample"]+offset)*1000, RATE))
+                if row["start_ms"] < 0 or row["end_ms"] <= row["start_ms"]:
+                    raise AudioImportError("mediaInvalid")
+        checks = {}
+        if captions:
+            from collections import Counter
+            flags = [[r["id"], r["start_ms"], r["comparison"]] for r in book.rows
+                     if r["comparison"] != "agree"]
+            checks = {"window_checks":dict(Counter(row.pop("comparison") for row in book.rows)),
+                      "flagged_windows":flags[:100],
+                      "missed_count":len(book.missed),
+                      "missed_ms":[[round((x+offset)*1000/RATE) for x in pair] for pair in book.missed[:100]],
+                      "dialogue_model":model_id[0] if model_id else None}
         return json.dumps(book.rows, ensure_ascii=False).encode(), {
+            **checks,
             "name": self.media["name"], "revision":revision, "track":track,
-            "audiobook":{"sections":book.count, "binding":book.key},
+            ("transcription" if captions else "audiobook"):{"sections":book.count, "binding":book.key},
             "clock":{"sample_rate":RATE,"samples":book.position,"index":track["index"],
-                     "first_pts":0,"time_base":f"1/{RATE}","format":"pcm_s16le",
+                     "first_pts":offset,"time_base":f"1/{RATE}","format":"pcm_s16le",
                      "container_sha256":book.source},
             "review_required":True, "timing":"asr_estimated"}
 
@@ -560,6 +602,8 @@ class BrowserProjects:
         library = self.locations.checked(destination)
         has_track = "track" in data
         has_external = "external" in data
+        if has_track and "disc" in data:
+            raise ValueError("Choose one game source")
         if has_external and ("text" in data or has_track or "disc" in data):
             raise ProjectInputError("externalChanged")
         from . import project_plan
@@ -618,10 +662,14 @@ class BrowserProjects:
             except (OSError, ValueError, KeyError) as exc:
                 raise ProjectInputError("externalChanged") from exc
         elif has_track:
-            if medium == "game":
-                raise ValueError("Select film, episode or audiobook")
+            captions = bool(plan and "subtitles" in plan["goals"]
+                            and set(plan["goals"]) <= {"subtitles","translate"})
+            if medium == "game" and (not captions or not self.media_path
+                    or self.media_path.suffix.lower() not in (".mkv", ".mp4")
+                    or not any(t["type"]=="video" for t in (self.media or {}).get("tracks",[]))):
+                raise ProjectInputError("gameVideo")
             raw, media = self._track_source(data["track"], source, folder, rollback,
-                                            audiobook=medium == "audiobook")
+                                            audiobook=medium == "audiobook", captions=captions)
             if raw is None:
                 return media
         else:

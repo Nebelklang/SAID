@@ -324,6 +324,27 @@ def read_text_export(ws, version):
     return state, payload, extension
 
 
+def media_subtitles(ws, fmt, version=None):
+    """Use only the original timed source or the verified text export."""
+    from said.text.timed_sidecar import render
+    from said.text.format_export import _path
+
+    if (ws.review or not ws.media or not ws.start or ws.start.get("medium") not in ("film","episode","game")
+            or ws.kind != "project" or _text_format(ws.root) != "json"):
+        raise ValueError("No media transcript")
+    if version is None:
+        source = job.config(ws.root)["source"]
+        path = _path(ws.root.parent / "source.json")
+        payload = read_stable_bytes(path, limit=DOCUMENT_LIMIT)
+        if Path(source["path"]) != path or hash_bytes(payload) != source["sha256"]:
+            raise ValueError("Transcript changed")
+    else:
+        state, payload, extension = read_text_export(ws, version)
+        if state != "fresh" or extension != "json":
+            raise ValueError("Translation changed")
+    return render(payload, fmt)
+
+
 def write_text_export(ws, version):
     if ws.review:
         raise KeyError("Review workspaces have no text export")

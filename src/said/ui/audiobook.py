@@ -26,7 +26,10 @@ def _decode(path, index, decoder, start, previous):
     # Containers with imprecise seeks fall back to counting decoded samples.
     guard = min(RATE, start)
     length = SECONDS * RATE + 1
-    for fast in ((True, False) if start else (False,)):
+    # Identical silence at unrelated timestamps cannot prove a seek landed
+    # correctly. Count from the beginning in that case, even after a restart.
+    seekable = start and previous != _digest(bytes(2 * guard))
+    for fast in ((True, False) if seekable else (False,)):
         seek = max(0, (start - guard) // RATE - 3) if fast else 0
         skip = start - guard - seek * RATE
         args = [str(decoder), "-nostdin", "-v", "error", "-xerror"]
@@ -110,19 +113,28 @@ def _recognize(engine, root, pcm, source, index, locale):
         window = spoken.pcm_window(path, digest, engine.hashes)
         ref = {"sha256":digest, "id":str(index)}
         job = service.AsrJob(source, ref["id"], locale, ref, path.name, (), ())
-        return engine(job, window)["segments"]
+        result = engine(job, window)
+        if result.get("review_required"):
+            return [dict(span, review_required=True) for span in result["segments"]]
+        return result["segments"]
 
 
 class Book:
-    def __init__(self, parent, path, index, locale, engine):
+    def __init__(self, parent, path, index, locale, engine, *, captions=False, separator=None, model_id=None):
         self.engine, self.path, self.index, self.locale = engine, path, index, locale
         self.source = hash_file(path)
-        self.key = hash_json(["sections-v1", self.source, index, locale, engine.identity, SECONDS, RATE])
+        self.key = hash_json(["sections-v2", self.source, index, locale, engine.identity, SECONDS, RATE])
+        self.captions, self.separator = captions, separator
+        if captions:
+            from ..dialogue.speech_windows import VERSION
+            from importlib.metadata import version
+            self.key = hash_json([self.key, VERSION, version("faster-whisper"), model_id])
         self.root = local_path(parent, ".audiobooks/" + self.key)
         self.root.mkdir(parents=True, exist_ok=True)
         plain(self.root)
         self.done = False
         self.rows = []
+        self.missed = []
         self.position = self.count = 0
         self.tail = None
 
@@ -141,7 +153,12 @@ class Book:
             b += self.position
             rows.append({"id":f"asr/{self.index}/{len(self.rows)+len(rows)+1}", "text":span["text"],
                          "start_sample":a, "end_sample":b,
+                         **({"comparison":span["comparison"]} if self.captions else {}),
                          "start_ms":round(a*1000/RATE), "end_ms":round(b*1000/RATE)})
+        for a,b in part.get("missed", []):
+            if not (type(a) is int and type(b) is int and 0 <= a < b <= part["end"]-self.position):
+                raise ValueError("Invalid speech window")
+            self.missed.append((a+self.position,b+self.position))
         self.rows.extend(rows)
         self.position, self.tail = part["end"], part["tail"]
         self.count += 1
@@ -162,9 +179,20 @@ class Book:
                 return
             raw = _decode(self.path, self.index, self.engine.ffmpeg, self.position, self.tail)
             pcm, final = _section(raw)
-            segments = _recognize(self.engine, self.root, pcm, self.source, self.index, self.locale)
+            def decode(block):
+                return _recognize(self.engine, self.root, block, self.source, self.index, self.locale)
+            missed = []
+            if self.captions:
+                from ..dialogue.speech_windows import recognize
+                from contextlib import nullcontext
+                from ..dialogue.cascade import Cascade
+                context = self.engine.resident(keep_warm=not final) if isinstance(self.engine, Cascade) else nullcontext()
+                with context:
+                    segments = recognize(pcm, decode, separate=self.separator, missed=missed)
+            else:
+                segments = decode(pcm)
             part = {"book":self.key, "start":self.position, "end":self.position+len(pcm)//2,
-                    "tail":_digest(pcm[-RATE*2:]), "pcm":_digest(pcm), "final":final, "segments":segments}
+                    "tail":_digest(pcm[-RATE*2:]), "pcm":_digest(pcm), "final":final, "segments":segments, "missed":missed}
             validate()
             # Publish only a validated, complete section. On a write error the
             # caller discards the in-memory cursor and reloads the durable prefix.

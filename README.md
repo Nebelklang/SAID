@@ -72,8 +72,8 @@ or studio tools. The launcher asks before downloading dependencies. Models
 and FFmpeg are separate. See [installation and repair](docs/install.md).
 
 **Speech recognition** turns recorded dialogue into text. For a fresh install,
-choose Faster Whisper and a local model. If your host also provides the
-Parakeet v3 worker and model, SAID uses Parakeet first for supported
+choose Faster Whisper and a local model. With a configured NeMo environment
+and Parakeet v3 checkpoint, SAID uses Parakeet first for supported
 languages, including English and German. [How SAID chooses a recognizer](#choosing-speech-models)
 
 **Speech synthesis** creates new audio. [Drama 3 can design a voice from a
@@ -575,9 +575,36 @@ which recognizer SAID will use.
 | Both engines | Parakeet v3 runs first for its 25 supported languages. Faster Whisper handles other languages and checks uncertain passages, for example when word times overlap. |
 | Parakeet v3 only | Use a supported source language. Review uncertain lines against the recording. Other languages require Faster Whisper. |
 
-The public installer supplies neither the Parakeet worker nor its weights.
+SAID includes the local Parakeet bridge. NeMo and the weights are separate.
 A model file alone cannot start the worker. Compare disputed lines with
 the recording before you approve them.
+
+### Create subtitles without dubbing
+
+Choose **Film**, **Episode** or **Game** and select **Subtitles only**.
+For a game, use a separate MKV or MP4 cutscene. Disconnect the disc
+source before using the video. The download is a subtitle file for a
+player, not a modification to a game archive.
+
+* **Transcribe** by choosing the audio track and entering the same
+  language twice. For mixed sound, enable dialogue isolation. For an
+  isolated dialogue track, leave it off. Long files use saved sections.
+* **Translate existing subtitles** by choosing a readable subtitle track
+  instead of audio. No recognizer is needed. Use the existing project
+  importer for a separate subtitle file.
+* **Transcribe and translate** by choosing audio and a different target
+  language. In **Edit dialogue**, review the text. With local NLLB
+  configured, **Translate entire track** offers German suggestions for
+  supported sources. The suggestions stay separate from saved edits.
+  Review names, forms of address and meaning before accepting each line.
+
+Check the two recognition passes against the recording. They use different
+amounts of context around speech and can both miss the same words.
+Under **Download subtitles**, choose Original for the source transcript.
+For edited subtitles, create the text export first. Check the SRT or
+WebVTT file in a player. The plain sidecar preserves cue times, not
+styling. Line widths and reading speeds are review hints. A discontinuous
+audio clock requires a corrected source before transcription can finish.
 
 ### From original dialogue to a German draft
 

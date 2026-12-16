@@ -127,7 +127,8 @@ def _parakeet_languages():
     try:
         from game_dubbing_pipeline.adapters.asr.local_parakeet import PARAKEET_V3_LANGUAGES
     except ImportError:
-        return ()
+        from ..dialogue.nemo_asr import available, LANGUAGES
+        return tuple(sorted(LANGUAGES)) if available() else ()
     return tuple(sorted(PARAKEET_V3_LANGUAGES))
 
 

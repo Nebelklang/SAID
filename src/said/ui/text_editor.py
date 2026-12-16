@@ -19,22 +19,62 @@ def _draft_language(root):
         return source_key(config["source_locale"])
 
 
+def _suggestions(root, rows, additions=None):
+    """Keep proposals separate from accepted wording, bound to the exact timed source."""
+    from ..text.print_translation import REVISION
+    from ..core.provenance import hash_json
+    from ..core.jobs import write_receipt
+    from .workspaces import local_path, document
+
+    config = job.config(root)
+    key = hash_json([config["source"]["sha256"], config["source_locale"], config["target_locale"], REVISION])
+    # Stable buckets also work for filtered lists and changed page offsets.
+    buckets = {}
+    for row in rows:
+        digest = hash_json([row["id"],row["source"]])
+        buckets.setdefault(digest[:2], {})[digest] = row["id"]
+    result = {}
+    for bucket, ids in buckets.items():
+        relative = f".subtitle-drafts/{key}/{bucket}.json"
+        data = document(root, relative, {})
+        if not isinstance(data, dict):
+            raise ValueError("Invalid subtitle cache")
+        updates = {}
+        for digest, ident in ids.items():
+            value = data.get(digest)
+            if value is None and additions and ident in additions:
+                updates[digest] = value = additions[ident]
+            if isinstance(value, str) and 0 < len(value) <= 16000:
+                result[ident] = value
+        if updates:
+            write_receipt(local_path(root, relative), updates)
+    return result
+
+
 def _local_draft(handler, root, data):
     from . import print_workspace as mt
     from ..text.print_translation import MAX_PARAGRAPH, REVISION, SOURCES
-    if (set(data) != {"action", "id", "revision", "noncommercial"}
-            or data["noncommercial"] is not True or not isinstance(data["id"], str)):
+    batch = data["action"] == "subtitle_drafts"
+    field = "ids" if batch else "id"
+    ids = data.get(field) if batch else [data.get(field)]
+    if (set(data) != {"action", field, "revision", "noncommercial"}
+            or data["noncommercial"] is not True or not isinstance(ids, list)
+            or not 1 <= len(ids) <= 20 or not all(isinstance(k, str) for k in ids)
+            or len(set(ids)) != len(ids)):
         return handler.json({"error":"invalid_body"},400)
     with project_lock(root,"web-text-draft",write_status=False,thread_wait=_EDITOR_WAIT):
         revision = job.export_revision(root)
-        if revision != data["revision"]:
+        if revision != data["revision"] or not job.status(root)["source_fresh"]:
             return handler.json({"error":"stale"},409)
         language = _draft_language(root)
-        row = next((r for r in job.rows(root) if r["id"] == data["id"]), None)
-        if (not language or not row or row.get("tokens") or not row["source"].strip()
-                or len(row["source"]) > MAX_PARAGRAPH):
+        saved = read_state(root,"translations")["translations"] if batch else {}
+        requested = set(ids)
+        rows = {r["id"]:r for r in job.rows(root) if r["id"] in requested}
+        if (not language or len(rows) != len(ids) or any(
+                row.get("tokens") or not row["source"].strip() or len(row["source"]) > MAX_PARAGRAPH
+                or batch and (key in saved or row.get("reference")) for key,row in rows.items())):
             return handler.json({"error":"unsupported_line"},422)
-        source = row["source"].strip()
+        sources = [rows[key]["source"].strip() for key in ids]
     if not mt._gate.acquire(False):
         return handler.json({"error":"busy"},429)
     try:
@@ -42,17 +82,22 @@ def _local_draft(handler, root, data):
         with diagnostics.job("translate") as run:
             run.step("translate")
             value = mt._local_translation(getattr(handler.server, "browser_projects", None) or handler.server,
-                data, lambda model: model.translate([source], source_language=SOURCES[language],
-                                                    target_language="deu_Latn")[source])
+                data, lambda model: model.translate(sources, source_language=SOURCES[language],
+                                                    target_language="deu_Latn"))
     except mt.TranslationUnavailable:
         return handler.json({"error":"translation_unavailable"},422)
     finally:
         mt._gate.release()
     with project_lock(root,"web-text-draft",write_status=False,thread_wait=_EDITOR_WAIT):
-        if revision != job.export_revision(root) or language != _draft_language(root):
+        if revision != job.export_revision(root) or language != _draft_language(root) or not job.status(root)["source_fresh"]:
             return handler.json({"error":"stale"},409)
-    return handler.json({"id":row["id"], "revision":revision, "model_revision":REVISION,
-                         "draft":value, "language":language})
+        if batch:
+            answers = _suggestions(root, rows.values(), {key:value[s] for key,s in zip(ids,sources,strict=True)})
+            return handler.json({"revision":revision, "model_revision":REVISION, "language":language,
+                                 "items":[{"id":key,"draft":answers[key]} for key in ids]})
+    result = {"revision":revision, "model_revision":REVISION, "language":language}
+    answers = [{"id":key,"draft":value[source]} for key,source in zip(ids,sources,strict=True)]
+    return handler.json({**result, **answers[0]})
 
 
 def handle(handler, ws, data):
@@ -62,7 +107,14 @@ def handle(handler, ws, data):
     root = ws.root
     try:
         from ..core.address_policy import policy,update
-        if data.get("action") == "local_draft":
+        if data.get("action") == "subtitle_drafts":
+            projects = getattr(handler.server, "browser_projects", None)
+            protected = getattr(projects, "unchanged_targets", {}).get(ws.id, ())
+            if (not ws.start or ws.start.get("medium") not in ("film","episode","game")
+                    or not isinstance(data.get("ids"), list)
+                    or any(not isinstance(k,str) or k in protected for k in data["ids"])):
+                return handler.json({"error":"invalid_body"},400)
+        if data.get("action") in ("local_draft", "subtitle_drafts"):
             return _local_draft(handler, root, data)
         if data.get("action")=="address":
             if job.config(root)["target_locale"].lower().split("-")[0]!="de" or not any(r["id"]==data["id"] for r in job.rows(root)):
@@ -130,6 +182,13 @@ def handle(handler, ws, data):
                     from .print_workspace import _translation_path
                     from ..text.print_translation import MAX_PARAGRAPH
                     if _translation_path():
+                        if getattr(ws,"start",None) and (ws.start.get("medium") in ("film","episode") or
+                                ws.start.get("medium")=="game" and getattr(ws,"media",None)):
+                            page["subtitle_language"] = language
+                            proposals = _suggestions(root, items)
+                            for item in items:
+                                if not item["text"] and not item.get("reference") and item["id"] in proposals:
+                                    item["suggestion"] = proposals[item["id"]]
                         for item, row in zip(items, rows[offset:offset+20]):
                             if (not row.get("tokens") and row["source"].strip()
                                     and len(row["source"]) <= MAX_PARAGRAPH and not item.get("preserve_target")):

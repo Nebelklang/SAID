@@ -1034,6 +1034,33 @@ function textExportControl(ws) {
         return !edits?.size || await confirmSavedText(ws,"download",edits);
       }
     });
+  const timed=ws.media&&["film","episode","game"].includes(ws.start?.medium);
+  const captionNote=el("small",{role:"status"});
+  async function captions(fmt,original){
+    if(pending||(!original&&choice?.action!=="download"))return;
+    pending=true;
+    try{
+      const params=new URLSearchParams({subtitles:fmt,...(original?{original:"1"}:{version:choice.version})});
+      if(!original){
+        const edits=textDrafts(ws,session.draft_scope);
+        if(edits?.size&&!await confirmSavedText(ws,"download",edits))return;
+      }
+      const res=await fetch(base(project)+"/text-export?"+params);
+      if(!res.ok)throw Error();
+      const {wide,fast,overlap}=JSON.parse(res.headers.get("X-SAID-Subtitle-Checks"));
+      const blob=await res.blob();
+      if(!control.isConnected||route.project!==project||switchingLanguage)return;
+      captionNote.textContent=bilingual("Prüfhinweise","Review")+" · "+wide+bilingual(" zu breit"," wide")+" · "+fast+bilingual(" zu schnell"," fast")+" · "+overlap+bilingual(" überlappend"," overlapping");
+      const url=URL.createObjectURL(blob);
+      el("a",{href:url,download:(original?"transcript.":"translation.")+fmt}).click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch{notice(t("exportUnavailable"));}finally{pending=false;}
+  }
+  const translated=["srt","vtt"].map(f=>button(f.toUpperCase()+" · "+bilingual("Bearbeitet","Edited"),()=>captions(f,false),{disabled:true}));
+  const sidecars=timed&&el("details",{className:"subtitle-sidecars"},
+    el("summary",{},bilingual("Untertitel herunterladen","Download subtitles")),
+    el("small",{},bilingual("Original enthält keine Änderungen. Für die bearbeitete Fassung zuerst den Textexport erstellen. Zeiten und Wortlaut prüfen, besonders nach Spracherkennung.","Original excludes edits. Create the text export first for the edited version. Check timing and wording, especially after speech recognition.")),
+    el("div",{className:"row"},...["srt","vtt"].map(f=>button(f.toUpperCase()+" · Original",()=>captions(f,true))),...translated),captionNote);
   const guide=native && el("small",{className:"return-guide",hidden:true},
     ws.import_format==="fcproj"?
       bilingual(saidGermanCopy["app.create_the_text_export_first_then_download_a_private"],
@@ -1046,6 +1073,7 @@ function textExportControl(ws) {
       native.update(next);
     }
     choice = next;
+    for(const b of translated)b.disabled=next?.action!=="download";
     if(next?.action==="retry"){
       control.hidden=false;
       control.textContent=bilingual(saidGermanCopy["app.recheck_export"],"Recheck export");
@@ -1059,7 +1087,7 @@ function textExportControl(ws) {
     control.hidden = next?.action !== "create" && next?.action !== "download";
     control.textContent = t(next?.action === "download" ? "exportDownload" : "exportCreate");
   };
-  return native?el("div",{className:"row export-actions"},control,native.node,guide):control;
+  return native||timed?el("div",{className:"row export-actions"},control,native?.node,guide,sidecars):control;
 }
 
 
@@ -2434,6 +2462,19 @@ function progressShell() {
             control.textContent=bilingual("Original prüfen und erneut wählen","Check and reselect the original");
           }finally{control.disabled=false;}
         }),
+      ws?.media?.window_checks && el("details",{className:"window-checks"},
+        el("summary",{},bilingual("Spracherkennung prüfen","Check transcription")+" · "+
+          (ws.media.window_checks.agree||0)+bilingual(" übereinstimmend"," matching")+" · "+
+          ["timing","disagree","repeat","review"].reduce((n,k)=>n+(ws.media.window_checks[k]||0),ws.media.missed_count||0)+bilingual(" auffällig"," flagged")),
+        el("small",{},(ws.media.dialogue_model||bilingual("Dialogspur","Dialogue track"))+" · "+
+          bilingual("Zwei versetzte Durchläufe. Auch übereinstimmende Stellen können falsch sein. Bis zu 100 Hinweise anzeigen.",
+                    "Two offset passes. Matching results can still be wrong. Showing up to 100 flags.")),
+        ...(ws.media.missed_ms||[]).map(([a,b])=>el("small",{},
+          (a/1000).toFixed(2)+" – "+(b/1000).toFixed(2)+" s · "+bilingual("Mögliche Sprache ohne Text","Possible speech without a transcript"))),
+        ...(ws.media.flagged_windows||[]).map(([id,ms,flag])=>button(
+          (ms/1000).toFixed(2)+" s · "+(flag==="timing"?bilingual("Zeitversatz","Timing"):
+          flag==="review"?bilingual("Erkennung prüfen","Check recognizer"):flag==="repeat"?bilingual("Wiederholung","Repetition"):bilingual("Wortlaut abweichend","Wording differs")),
+          ()=>visitText(ws,id)))),
       ws?.media?.audiobook && el("small",{},ws.media.audiobook.sections,bilingual(saidGermanCopy["app._sections_review_text_and_timing"]," sections · Review text and timing")),
       ws?.media?.spoken_reference && el("small", {}, copy("audioDerived"), " · PTS ",
         String(ws.media.clock.first_pts), " × ", ws.media.clock.time_base, " s",

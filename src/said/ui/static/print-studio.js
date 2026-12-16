@@ -133,10 +133,13 @@ export function printStudio(session,request,initial,kind,types) {
       }
     }
   }
+  let extraFonts={},fontOptions={},fontRevision="";
   const versions=new Map();
   async function list(id){(await prepareList(id))();}
   async function prepareList(id){
-    const {items,local_mt}=await api("list");
+    const {items,local_mt,fonts,font_options,font_revision}=await api("list");
+    fontOptions=font_options||{};fontRevision=font_revision;
+    extraFonts=fonts||{};
     localMT=local_mt;
     for(const entry of items)versions.set(entry.id,entry.version);
     return ()=>{
@@ -241,6 +244,75 @@ export function printStudio(session,request,initial,kind,types) {
           entries.append(bar(()=>(pages?tr(saidGermanCopy["print-studio.page_"],"Page "):doc.epub?tr(saidGermanCopy["print-studio.passage_"],"Passage "):tr(saidGermanCopy["print-studio.line_"],"Line "))+numberOf(item.cursor),item.available?restore:()=>label+tr(saidGermanCopy["print-studio._different_source_image"]," · different source image")));
         }
       })),entries);
+  }
+  function letteringPanel(){
+    const current=doc, panel=el("details",{className:"print-fonts"});
+    const missing=new Map();
+    for(const [page,regions] of Object.entries(doc.edits||{})){
+      for(const {font} of regions){
+        if(!Object.hasOwn(fontOptions,font)||Object.hasOwn(extraFonts,font))continue;
+        if(!missing.has(font))missing.set(font,new Set());
+        missing.get(font).add(Number(page)+1);
+      }
+    }
+    const summary=el("summary",{});
+    const label=()=>summary.textContent=missing.size?
+      tr("Fehlende Schriften","Missing fonts")+" ("+missing.size+")":tr("Weitere Schriften","More fonts");
+    label();
+    panel.open=missing.size>0;
+    panel.append(summary,el("small",{},copy("Google Fonts · SIL Open Font License · Nur die gewählte Schrift wird geladen.","Google Fonts · SIL Open Font License · Only the selected font will download.")));
+    const offer=(key)=>{
+      const {name,bytes}=fontOptions[key], pages=missing.get(key);
+      const note=el("span",{role:"status"});
+      const item=el("div",{className:"bar"},el("span",{},name+" · "+Math.ceil(bytes/1024)+" KiB"+
+        (pages?" · "+tr("Seiten ","Pages ")+[...pages].join(", "):"")));
+      const start=button(copy("Schrift laden","Download font"),async()=>{
+        start.disabled=true;
+        try{
+          const entry={font:key,revision:fontRevision};
+          const {ticket,conflict}=await request("/api/lifecycle",{action:"offer_font",...entry});
+          if(conflict){
+            note.textContent=tr("Lokale Schriftdatei oder Lizenz weicht ab. Sie bleibt unverändert. Andere Schrift wählen.","Local font or license differs. Files kept. Select another font.");
+            start.disabled=false;
+            return;
+          }
+          if(!confirm(tr("Von Google Fonts über GitHub auf diesen PC laden? ","Download from Google Fonts via GitHub to this PC? ")+name+" · "+Math.ceil(bytes/1024)+" KiB")){
+            start.disabled=false;
+            return;
+          }
+          await request("/api/lifecycle",{action:"install_font",...entry,ticket});
+          while(panel.isConnected&&doc===current){
+            const {dependencies}=await request("/api/lifecycle",{action:"dependencies"});
+            const state=dependencies["font:"+key];
+            if(state==="ready")break;
+            if(!["queued","installing"].includes(state))throw Error();
+            note.textContent=state==="queued"?tr("Wartet","Queued"):tr("Lädt …","Downloading …");
+            await new Promise(resolve=>setTimeout(resolve,900));
+          }
+          if(!panel.isConnected||doc!==current)return;
+          const {fonts}=await api("list");
+          if(!fonts[key]||doc!==current)throw Error();
+          extraFonts=fonts;
+          for(const select of root.querySelectorAll("select.print-face")){
+            const found=Array.from(select.options).find(o=>o.value===key);
+            if(found)found.textContent=name;else select.append(option(key,name));
+          }
+          missing.delete(key);label();start.remove();
+          note.textContent=tr("Bereit","Ready");
+        }catch{
+          note.textContent=tr("Schrift fehlt weiterhin. Offline-Modus und Verbindung prüfen.","Font unavailable. Check offline mode and connection.");
+          start.disabled=false;
+        }
+      });
+      const unavailable=session.paired_device?copy("Am SAID-PC einrichten","Install on the SAID PC"):
+        session.font_setup==="offline"?copy("Offline-Modus","Offline mode"):
+        session.font_setup!=="online"?copy("Installation hier nicht verfügbar","Installation unavailable here"):null;
+      item.append(unavailable?el("small",{},unavailable):start,note);
+      panel.append(item);
+    };
+    for(const key of missing.keys())offer(key);
+    for(const key of Object.keys(fontOptions))if(!missing.has(key)&&!extraFonts[key])offer(key);
+    return panel.children.length>2?panel:null;
   }
   async function open(next){
     proof?.release?.();
@@ -360,7 +432,7 @@ export function printStudio(session,request,initial,kind,types) {
       !pictorial&&bar(field(copy(saidGermanCopy["print-studio.reading_direction"],"Reading direction"),direction),button(copy(saidGermanCopy["print-studio.previous"],"Previous"),()=>go(numberOf(doc.cursor)-1)),
         field(pages?copy(saidGermanCopy["print-studio.page"],"Page"):doc.epub?copy(saidGermanCopy["print-studio.passage"],"Passage"):copy(saidGermanCopy["print-studio.line"],"Line"),position),()=>tr(saidGermanCopy["print-studio.of_"],"of ")+count,button(copy(saidGermanCopy["print-studio.go_to"],"Go to"),()=>go(Number(position.value))),
         button(copy(saidGermanCopy["print-studio.next"],"Next"),()=>go(numberOf(doc.cursor)+1))),
-      !pictorial&&historyPanel(pages),!pictorial&&repeatList(go),!pages&&!pictorial&&findText(go),doc.epub&&!pictorial&&headingReview(true),doc.epub&&!pictorial&&field(copy(saidGermanCopy["print-studio.chapter"],"Chapter"),chapters),controls,proof,localMT&&!pictorial&&batchReview(),bookDetails(),chapterLanguages(),
+      pages&&letteringPanel(),!pictorial&&historyPanel(pages),!pictorial&&repeatList(go),!pages&&!pictorial&&findText(go),doc.epub&&!pictorial&&headingReview(true),doc.epub&&!pictorial&&field(copy(saidGermanCopy["print-studio.chapter"],"Chapter"),chapters),controls,proof,localMT&&!pictorial&&batchReview(),bookDetails(),chapterLanguages(),
       el("details",{},el("summary",{},copy(saidGermanCopy["print-studio.canon_and_localized_terms"],"Canon and localized terms")),
         bar(field(copy(saidGermanCopy["print-studio.said_project"],"SAID project"),bible),term,button(copy(saidGermanCopy["print-studio.check_sources"],"Check sources"),()=>run(()=>lookup(term.value)))),refs),
       el("details",{},el("summary",{},copy(saidGermanCopy["print-studio.source"],"Source")),"SHA-256 · "+doc.sha256)].filter(Boolean));
@@ -1890,6 +1962,10 @@ export function printStudio(session,request,initial,kind,types) {
     shape.onchange=()=>{repairNote.textContent="";strokes.clear();row.shape=shape.value; change();paint();};
     const font=el("select",{},option("source",copy("Schriftstil annähern (Japanisch)","Match source style (Japanese)")),option("auto",copy(saidGermanCopy["print-studio.automatic"],"Automatic")),option("sans","Arial"),option("narrow","Arial Narrow"),option("serif",copy(saidGermanCopy["print-studio.times_bold"],"Times Bold")),option("book",copy(saidGermanCopy["print-studio.georgia_bold"],"Georgia Bold")),option("bold",copy(saidGermanCopy["print-studio.arial_bold"],"Arial Bold")),
       option("comic","Comic Sans"),option("comic-bold",copy(saidGermanCopy["print-studio.comic_bold"],"Comic Bold")),option("comic-italic",copy(saidGermanCopy["print-studio.comic_italic"],"Comic Italic")),option("shout","Impact"),option("hand","Segoe Print"),option("italic",copy(saidGermanCopy["print-studio.arial_italic"],"Arial Italic")),option("japanese","MS Gothic"),option("korean","Malgun Gothic"),option("chinese","JhengHei"));
+    font.classList.add("print-face");
+    for(const [key,name] of Object.entries(extraFonts))font.append(option(key,name));
+    if(row.font&&![...font.options].some(o=>o.value===row.font))
+      font.append(option(row.font,row.font+" · "+tr("Schrift fehlt","Font missing")));
     font.value=row.font||"auto";
     font.onchange=()=>{row.font=font.value;change();};
     const background=el("select",{},option("solid",copy(saidGermanCopy["print-studio.solid_fill"],"Solid fill")),option("marks",copy(saidGermanCopy["print-studio.isolated_lettering"],"Isolated lettering")),option("restore",copy(saidGermanCopy["print-studio.reconstruct_paper"],"Reconstruct paper")),option("color_marks",copy(saidGermanCopy["print-studio.repair_coloured_lettering_with_a_light_outline"],"Repair coloured lettering with a light outline")),option("pattern",copy(saidGermanCopy["print-studio.repeat_pattern"],"Repeat pattern")),option("overlay",copy(saidGermanCopy["print-studio.text_only"],"Text only")),option("plate",copy(saidGermanCopy["print-studio.background_image"],"Background image")));

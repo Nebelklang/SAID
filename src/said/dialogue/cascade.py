@@ -33,7 +33,7 @@ def silent_word(window, words):
     """Treat a complete word in digital silence as uncertain. Never trim pauses."""
     import wave
 
-    from game_dubbing_pipeline.core.file_integrity import regular_file_generation
+    from .asr_backend import regular_file_generation
 
     from .service import AudioMismatch
 
@@ -80,9 +80,9 @@ def samples(rows, window):
 
 class Cascade:
     def __init__(self, path, whisper, segments):
-        from game_dubbing_pipeline.core.file_integrity import verified_source_hash
+        from .asr_backend import verified_source_hash
 
-        from game_dubbing_pipeline.adapters.asr.local_parakeet import PARAKEET_V3_LANGUAGES
+        from .nemo_asr import LANGUAGES as PARAKEET_V3_LANGUAGES
 
         from .parakeet import Parakeet
         self.languages = PARAKEET_V3_LANGUAGES
@@ -97,19 +97,29 @@ class Cascade:
         self.identity = hash_json(["parakeet-first-v2", self.primary.identity, self.decoder_hash,
                                    whisper.identity if whisper else None, segments])
 
-    def resident(self):
+    def resident(self, *, keep_warm=False):
+        from .nemo_asr import LocalEngine
+        if isinstance(self.primary.engine, LocalEngine):
+            return self.primary.engine.resident(keep_warm=keep_warm)
         return self.primary.resident()
 
     def binding(self, job):
         return hash_json([self.identity, job.expected_text_sha256])
 
     def __call__(self, job, window):
-        from game_dubbing_pipeline.core.file_integrity import verified_source_hash
+        from .asr_backend import verified_source_hash
         expected = job.expected_text_sha256
         if job.locale.split("-")[0].lower() not in self.languages:
             require(self.secondary is not None, "Faster Whisper is required for this language")
             return {**self.secondary(job, window), "engine": "faster-whisper", "reason": "language"}
-        rows = self.primary.transcribe(window, job.locale, self.ffmpeg)
+        from .nemo_asr import WorkerUnavailable
+        try:
+            rows = self.primary.transcribe(window, job.locale, self.ffmpeg)
+        except WorkerUnavailable:
+            if not self.secondary:
+                raise
+            return {**self.secondary(job, window), "engine":"faster-whisper",
+                    "reason":"primary_unavailable", "review_required":True}
         require(verified_source_hash(self.ffmpeg, self.hashes) == self.decoder_hash,
                 "The audio decoder changed during transcription")
         first = {"text": " ".join(row["text"] for row in rows).strip(),

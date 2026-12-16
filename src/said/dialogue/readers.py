@@ -201,7 +201,7 @@ def _bounded_output(args, limit, timeout, *, prefix=False, chunks=None):
 
 def media_tracks(path, *, with_chapters=False):
     """Inventory only. Container language tags never establish an original language."""
-    fields = "stream=index,codec_type,codec_name,channels,sample_rate,time_base:stream_tags=language,title"
+    fields = "stream=index,codec_type,codec_name,channels,sample_rate,time_base:stream_disposition=attached_pic:stream_tags=language,title"
     if with_chapters:
         fields += ":chapter=time_base,start,end:chapter_tags=title"
     raw = _bounded_output(["ffprobe", "-v", "error", "-of", "json", "-show_entries", fields,
@@ -215,6 +215,8 @@ def media_tracks(path, *, with_chapters=False):
         index, kind = stream["index"], stream["codec_type"]
         require(type(index) is int and index >= 0 and not any(t["index"] == index for t in tracks),
                 "Invalid track index")
+        if kind == "video" and stream.get("disposition", {}).get("attached_pic"):
+            continue
         language = stream.get("tags", {}).get("language", "")
         codec = stream.get("codec_name", "")
         title = stream.get("tags", {}).get("title", "")
@@ -243,6 +245,41 @@ def media_tracks(path, *, with_chapters=False):
         except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError):
             continue
     return tracks, chapters
+
+
+def audio_origin(path, track, rate, samples=None):
+    """Verify every decoded frame without holding a feature's timestamps in RAM."""
+    from fractions import Fraction
+
+    index = track["index"]
+    native = int(track["sample_rate"])
+    require(8000 <= native <= 192000, "Invalid audio rate")
+    args = ["ffprobe", "-v", "error", "-select_streams", str(index),
+            "-show_frames", "-show_entries", "frame=pts,stream_index,nb_samples",
+            "-of", "compact=p=0", *_container_input(path)]
+
+    def frames(stream):
+        for line in stream:
+            if not line.startswith(b"stream_index="):
+                continue
+            fields = dict(item.split(b"=", 1) for item in line.split(b"|") if b"=" in item)
+            yield {k:int(fields[k.encode()]) for k in ("stream_index","pts","nb_samples")}
+
+    with decoder_workdir(args) as cwd, subprocess.Popen(
+            args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env={**os.environ, "SENTRY_DSN": ""}) as process:
+        timer = Timer(600, process.kill)
+        timer.start()
+        try:
+            first, count = decoded_clock(frames(process.stdout), index, native, track["time_base"])
+            require(process.wait() == 0, "Audio clock scan failed")
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+    if samples is not None:
+        require(abs(Fraction(count * rate, native) - samples) <= 1, "Audio length changed")
+    return round(first * Fraction(track["time_base"]) * rate)
 
 
 def decoded_clock(frames, index, rate, time_base):

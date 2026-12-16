@@ -158,6 +158,7 @@ def serve(args, *, initialized=None, model_status_provider=None):
         if browser_projects is not None and not args.read_only and not texture:
             from .sound_studio import SoundStudio
             server.sound_studio = SoundStudio(data_dir())
+            browser_projects.sound_studio = server.sound_studio
             server.sound_studio.setup = setup
             server.sound_studio.workspaces = server.workspaces
         from .lifecycle import Lifecycle, watch_console

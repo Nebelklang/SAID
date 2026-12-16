@@ -235,6 +235,9 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
         if op == "list":
             return {
                 "local_mt": bool(_translation_path()),
+                "fonts": studio.print_fonts.installed(),
+                "font_options": studio.print_fonts.options(),
+                "font_revision": studio.print_fonts.REVISION,
                 "items": [
                     {"id": i, "name": t, "version": v, "medium": medium}
                     for i, t, v, medium in db.execute(

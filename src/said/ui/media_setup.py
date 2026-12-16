@@ -146,7 +146,23 @@ class MediaSetup:
         with self.lock:
             self.lock.wait_for(lambda:self.states["lava"] not in ("queued","installing") or self.closing)
 
+    def queue_font(self, family):
+        from said.game import print_fonts
+        if not isinstance(family, str) or family not in print_fonts.CATALOG:
+            raise ValueError("Unknown font")
+        key = "font:" + family
+        with self.lock:
+            if self.closing or not self.online:
+                raise RuntimeError("Unavailable")
+            if self.states.get(key) not in ("queued", "installing"):
+                self.states[key] = "missing"
+                self.enqueue(key)
+
     def install(self,key,local):
+        if key.startswith("font:"):
+            from said.game import print_fonts
+            print_fonts.install(key[5:], cancelled=lambda: self.closing)
+            return
         self.root.mkdir(parents=True,exist_ok=True)
         if self.root.resolve()!=self.root:
             raise ValueError("destination")

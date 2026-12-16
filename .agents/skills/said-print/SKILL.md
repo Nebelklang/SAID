@@ -1,7 +1,9 @@
 ---
 name: said-print
-description: Import, translate and verify books, illustrated EPUBs, comics or manga with local OCR.
+description: Check manga OCR, comics, illustrated pages, books and EPUB reading order.
 ---
+
+For imported EPUBs keep the declared order even when it differs from the manga default. Check vertical columns in the source image. OCR fills source text only. Verify each reading before translating and check the target text separately.
 
 Open the existing WebUI or launch it once.
 
@@ -9,7 +11,7 @@ Open the existing WebUI or launch it once.
 said ui serve --no-open
 ```
 
-Choose the work type under New project. Preserve the imported reading order. For a new manga verify right-to-left order and vertical columns. For a comic check grouped bubbles separately from sound effects. In picture books preserve captions and illustrations as separate regions.
+Choose the work type under New project. Preserve the imported reading order. Only for a new manga without declared order verify right-to-left order and vertical columns. For a comic check grouped bubbles separately from sound effects. In picture books preserve captions and illustrations as separate regions.
 
 Use Import and open. On images use Recognize page with local OCR configured. Check missed regions, names, small annotations and repeated letters against the image. OCR fills source text only. If a reading is uncertain, keep the region pending and show the alternatives.
 

@@ -1,7 +1,9 @@
 ---
 name: said-bible
-description: Maintain versioned production context.
+description: Review local project Bible decisions, character relationships and situational address.
 ---
+
+For shared franchise records use said-profiles-bible. For a question about an exception, explain its scope without writing a decision. A single shout does not prove a permanent change.
 
 Use this for a local project Bible. Shared catalogue contributions belong in SAID Profiles. The commands below are separate choices. Review current decisions first. Import or apply only on request, with real IDs and reviewer attribution. Check who speaks to whom, the scene, urgency, character habits and explicit project rules. Keep uncertain addressees unresolved. Review again after any change and compare the affected lines.
 

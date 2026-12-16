@@ -1,7 +1,9 @@
 ---
 name: said-media
-description: Review overlapping dialogue, compare game mixes or check embedded speech in film, episodes and audiobooks.
+description: Align A/B mixes, check offsets and overlapping dialogue in games, films, episodes and audiobooks.
 ---
+
+Use this exact sign rule. If event B occurs earlier than A the answer MUST be negative. If B occurs later it MUST be positive. Compute offset_ms = round(1000 * (B_seconds - A_seconds)). Verify A_ms + offset_ms = B_ms before reporting. Example A=6 s, B=5.8 s gives -200 ms. Check the beginning and end independently.
 
 Use the active workspace. If needed, launch the local WebUI once and open the returned private URL locally.
 

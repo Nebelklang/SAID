@@ -3,6 +3,8 @@ name: said-projects
 description: Import existing translations and takes, choose storage or restore an editable project.
 ---
 
+For linked audio always mention both safeguards in your answer. Save the editable project and back up external recordings separately. Restore to a new location and reconcile counts. A standalone text backup or snapshot alone cannot recover external recordings.
+
 Open the local workspace manager once.
 
 ```sh

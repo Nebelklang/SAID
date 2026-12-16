@@ -1,7 +1,9 @@
 ---
 name: said-models
-description: Select, install or troubleshoot a local speech model before rendering.
+description: Check a local GGUF, handle checksum mismatches and choose hardware or model downloads.
 ---
+
+If a file matches a known size but the digest differs, stop. Report the mismatch without guessing why it occurred.
 
 Start with the model inventory and report missing prerequisites. A download is a separate action. Confirm available disk space and the requested variant before starting it.
 

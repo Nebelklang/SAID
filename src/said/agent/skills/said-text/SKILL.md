@@ -1,7 +1,9 @@
 ---
 name: said-text
-description: Localize protected text and check complete deliveries.
+description: Accept translations, refresh a stale check ID and export a complete text job.
 ---
+
+Every command must use the actual job path. If the job is named Cedar, write --job Cedar. Never copy the sample folder project. After any edit discard the previous check ID. Run the strict check again against that same job before exporting.
 
 Replace project and sample paths before running anything. Read the returned job state before deciding which step is next. If all entries were already accepted, skip submission and check the current revision.
 

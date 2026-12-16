@@ -1,7 +1,11 @@
 ---
 name: said-game-map
-description: Map an unknown game and prepare a dub.
+description: Survey an unknown game folder, map assets or port an existing mod.
 ---
+
+In your answer replace GAME with the supplied folder, even when it is relative. Never emit a placeholder if a folder is given. Quote paths containing spaces. In PowerShell set $env:SAID_NO_AUTO_INSTALL='1' before the command. In a POSIX shell use export SAID_NO_AUTO_INSTALL=1.
+
+For a census only, run survey and stop. It never installs adapters. If installation is forbidden, set SAID_NO_AUTO_INSTALL=1 in the process environment before any game command. Do not append --no-auto-install to survey.
 
 For porting an existing mod, go directly to the porting section. For a recorded scene use said-media. For a new mapping, keep build, language and platform evidence together. A successful package still needs a target test.
 
@@ -15,7 +19,7 @@ skill to learn what the folder contains and to prepare a dub package. For protec
 - The game folder is read-only. Never write into it and never launch the game.
 - Everything found is a candidate derived from files until a person confirms it. Never invent a mapping.
 - Write only into a work folder outside the game. Replace `GAME`, `WORK` and `MODELS` below with real paths.
-- Adapters install themselves when needed. Pass `--no-auto-install` or set `SAID_NO_AUTO_INSTALL` to stop that
+- Adapters install themselves when needed. Set `SAID_NO_AUTO_INSTALL=1` to stop that
   and report the missing adapter to the person instead.
 
 ## Several games?

@@ -15,10 +15,9 @@ from said.core.jobs import project_lock, write_receipt
 from .games import GameCatalog
 from .inbox import Conflict, Inbox, REQUEST_LIMIT, identifier
 from .project_create import BrowserProjects, ProjectCreation
-from .server import LOOPBACK, make_server
+from .server import LOOPBACK, SESSION, make_server
 from .workspaces import Workspace, data_dir, document, local_path, registered
 
-SESSION = "ui-session.json"
 MAX_LIBRARY_GAMES = 200
 
 
@@ -70,7 +69,8 @@ def session(workspaces, port, *, language="de", process_controls=None, gpu_statu
         model_setup=model_setup,
     ) as server:
         write_receipt(local_path(root, SESSION), {"schema": "said.ui.session.v1", "pid": os.getpid(),
-                      "port": server.server_port, "instance": server.identity, "workspaces": list(workspaces)})
+                      "port": server.server_port, "instance": server.identity, "workspaces": list(workspaces),
+                      **({"preferred_port": server.server_port} if port is None else {})})
         yield server
 
 
@@ -85,7 +85,7 @@ def serve(args, *, initialized=None, model_status_provider=None):
         if args.read_only:
             raise ValueError("--texture requires a writable preview session")
         texture = TexturePreview(args, data_dir())
-    port = args.port if args.port is not None else 8770
+    port = args.port
     creation = None
     if binding := getattr(args, "create_project", None):
         if args.read_only or len(binding) != 1:

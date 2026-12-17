@@ -411,6 +411,13 @@ export function modelSetupView({t, request, session, demo}) {
     el("div",{className:"section-head"},el("h1",{},t("models")),el("a",{href:"#/inventory"},icon("inventory"),t("modelCheck"))),
     demo?el("p",{className:"agent-warning"},l(saidGermanCopy["model-setup.demo_no_download_or_changes_to_your_device_"],
       "Demo · No download or changes to your device.")):el("p",{},t("modelSetup.instructions")),
+    !demo && session?.toolset && el("details",{open:session.toolset!=="studio"},
+      el("summary",{},l("Installierte Werkzeuge","Installed tools")+" · "+({text:"1 Text",speech:l("2 Spracherkennung","2 Speech"),studio:"3 Studio"})[session.toolset]),
+      el("p",{},l("Spiel vertonen? Studio enthält die Werkzeuge. Für Text brauchst du kein Sprachmodell. Für Aufnahmen wähle eine Spracherkennung und für neue KI-Stimmen ein Sprachmodell. Vorhandene Modelle kannst du direkt auswählen.",
+        "Dubbing a game? Studio includes the tools. Text editing needs no voice model. Choose one recognizer for recordings and one voice model for generated speech. You can select existing models.")),
+      el("p",{},l("Zum Wechseln SAID schließen und im entpackten Ordner im Terminal ausführen. Projekte bleiben erhalten.",
+        "To switch, close SAID and run this in the extracted folder. Projects are kept.")),
+      el("code",{},".\\Start-SAID.cmd --features choose")),
     message,restored,queue,pause,hardware,advice,benchmark.panel,extra.panel,form,reverb,status,retry);
   if(!demo && !session?.model_setup?.read_only){
     const text=el("textarea",{rows:2,maxLength:400,placeholder:l(saidGermanCopy["model-setup.enter_spoken_words_only"],"Enter spoken words only")});
@@ -510,7 +517,7 @@ export function modelSetupView({t, request, session, demo}) {
     if(!pin) return;
     description.textContent=pin.standard ?
       l(saidGermanCopy["model-setup.recommended_by_default_local_preview_builds_the_runt"],
-        "Recommended by default. Local preview builds the runtime on demand.") :
+        "Recommended. First local build requires CMake and a C++17 compiler.") :
       (["q4-speech","q5","q6","q8","f16"].includes(pin.id)?l("CPU und Vulkan verwenden die eigene C++-Laufzeit. Der erste Start braucht CMake und einen C++17-Compiler. ",
         "On CPU and Vulkan, SAID uses its own C++ runtime. First use requires CMake and a C++17 compiler. "):
         pin.label?l(saidGermanCopy["model-setup.for_speech_cpp_with_integrated_codec_"],"For speech.cpp with integrated codec. "):"")+

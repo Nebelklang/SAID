@@ -10,6 +10,35 @@ import sys
 import venv
 
 
+def german_ui():
+    import ctypes
+    return sys.platform == "win32" and ctypes.windll.kernel32.GetUserDefaultUILanguage() & 1023 == 7
+
+
+def choose_tools(de, saved=None):
+    labels = {"1":"text","2":"speech","3":"studio"}
+    print("""
+Welche Werkzeuge brauchst du? Das kannst du spaeter aendern.
+1  Text       Texte und vorhandene Untertitel bearbeiten
+2  Sprache    Auch Aufnahmen in Text umwandeln
+3  Studio     Spiele synchronisieren, Filme vertonen oder Comics bearbeiten
+""" if de else """
+Which tools do you need? You can change this later.
+1  Text       Edit text and existing subtitles
+2  Speech     Also transcribe recordings
+3  Studio     Dub games and films or edit comics
+""")
+    print("Den Projekttyp waehlst du spaeter. Grosse KI-Modelle sind separate Downloads." if de else
+          "Choose the project type later. Large AI models download separately.")
+    if saved in labels.values():
+        print(("Bisher: " if de else "Current: ") + saved)
+    while True:
+        answer=input("1 / 2 / 3  [Enter = Studio]: ").strip().lower() or "3"
+        if answer in labels or answer in labels.values():
+            return labels.get(answer,answer)
+        print("Bitte 1, 2 oder 3 eingeben." if de else "Enter 1, 2 or 3.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--original",action="store_true")
@@ -17,9 +46,9 @@ def main():
     parser.add_argument("--check",action="store_true")
     parser.add_argument("--offline",action="store_true")
     parser.add_argument("--no-open",action="store_true")
-    parser.add_argument("--features",choices=["text","speech","studio"])
+    parser.add_argument("--features",choices=["text","speech","studio","choose"])
     args=parser.parse_args()
-    if sys.version_info[:2] != (3,12):
+    if sys.version_info[:2] != (3,12) or sys.maxsize <= 2**32:
         raise SystemExit("Install 64-bit Python 3.12 with pip and venv, then restart.")
     root=Path(__file__).resolve().parent
     os.chdir(root)
@@ -55,10 +84,11 @@ def main():
     if active.exists() and not args.original and not args.check:
         return launch(active.read_text(encoding="ascii"))
     selection=base/"features.txt"
-    features=args.features or (selection.read_text().strip() if selection.exists() else None)
-    if not features:
-        print("1. Text and review   2. Speech recognition   3. Speech, images and audio")
-        features={"1":"text","2":"speech","3":"studio"}.get(input("Choose 1, 2 or 3: ").strip())
+    de=german_ui()
+    saved=selection.read_text().strip() if selection.exists() else None
+    features = args.features or saved
+    if features not in ("text","speech","studio"):
+        features = choose_tools(de, saved)
     extras={"text":"","speech":"[speech]","studio":"[speech,audio,texture,print-reader,print-translation,print-psd,video-search]"}
     if features not in extras:
         raise SystemExit("Choose an installation type first.")
@@ -75,6 +105,9 @@ def main():
     ready=folder/"ready"
     env=dict(os.environ,PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1")
     env.pop("PYTHONPATH",None)
+    env["SAID_TOOLSET"]=features
+    print(("Werkzeuge wechseln: " if de else "Change tools: ") +
+          r".\Start-SAID.cmd --features choose")
     online=not args.offline and not wheels.is_dir()
     env["SAID_AUTO_MEDIA"]="1" if online and features=="studio" else "0"
     env["SAID_OFFLINE"]="0" if online else "1"
@@ -86,9 +119,14 @@ def main():
         if offline and not wheels.is_dir():
             raise SystemExit("Offline setup needs the wheelhouse folder. See docs/install.md.")
         if online and features=="studio":
-            print("Studio starts with LavaSR v2 and FFmpeg/FFprobe if missing (up to 176 MB extra). MOSS is optional.")
-        if not offline and env.pop("SAID_SETUP_APPROVED",None)!="1" and input("Download dependencies? [y/N] ").strip().lower()!="y":
-            raise SystemExit("Setup cancelled. No download started.")
+            print("Studio richtet fehlende Medienwerkzeuge ein (LavaSR v2, FFmpeg/FFprobe, bis zu 176 MB extra)." if de else "Studio starts with LavaSR v2 and FFmpeg/FFprobe if missing (up to 176 MB extra). MOSS is optional.")
+        if not offline and env.pop("SAID_SETUP_APPROVED",None)!="1" and input(
+                (f"Werkzeuge fuer {features} herunterladen? [j/N] " if de else
+                 f"Download {features} tools? [y/N] ")).strip().lower() not in ("j","ja","y","yes"):
+            print("Abgebrochen. Kein Download gestartet." if de else "Cancelled. No download started.")
+            if args.check:
+                raise SystemExit(1)
+            return
         if not python.exists():
             venv.create(folder,with_pip=True)
         pip=["pip","--isolated","install","--disable-pip-version-check","--only-binary=:all:"]
@@ -109,7 +147,10 @@ def main():
             if subprocess.run([str(python),"-I","-c",modules],env=env).returncode:
                 raise SystemExit("A required library could not load. Check the Microsoft C++ runtime, then run --repair.")
         ready.touch()
-    selection.write_text(features)
+    if saved!=features and (not args.check or not saved):
+        pending=selection.with_suffix("."+secrets.token_hex(8))
+        pending.write_text(features,encoding="ascii")
+        pending.replace(selection)
     for name in ("ffmpeg","ffprobe"):
         if env["SAID_AUTO_MEDIA"]!="1" and not shutil.which(name,path=env["PATH"]):
             print(name+" missing. For media input place it in tools or add it to PATH.",flush=True)

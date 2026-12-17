@@ -60,6 +60,7 @@ class Lifecycle:
         self.font_offers = {}
         self.backup_offer = None
         self.prepared = None
+        self.switch_ticket = None
 
     def enter(self):
         with self.lock:
@@ -164,6 +165,17 @@ class Lifecycle:
                 return handler.json({"error":"unavailable"}, 409)
             return handler.json({"queued":True})
         from .project_snapshots import AUTO_BYTES, BackupBudget
+        staged = data.get("action") in ("prepare_install", "prepare_rollback")
+        confirming = data.get("action") == "confirm_switch"
+        if confirming:
+            if set(data) != {"action","ticket"} or not isinstance(data["ticket"],str):
+                return handler.json({"error":"invalid_action"},400)
+            token = data["ticket"]
+            data = {"action":"confirm_switch"}
+        if staged:
+            version = data.get("version")
+            data = dict(data, action=data["action"].removeprefix("prepare_"))
+            data.pop("version",None)
         limit = data.get("backup_bytes", AUTO_BYTES)
         if (type(limit) is not int or limit < 0 or limit > 2**53-1 or
                 set(data) != {"action"} and (set(data)!={"action","backup_bytes"}
@@ -177,18 +189,38 @@ class Lifecycle:
                 status={"dependencies":dict(self.media.states),"offline":not self.media.online,
                         "progress":dict(self.media.progress)}
             return handler.json(status)
-        if action == "shutdown":
-            self.stop()
-            return handler.json({"closing":True})
         if not self.update_lock.acquire(False):
             return handler.json({"error":"busy"}, 409)
         try:
+            if action == "shutdown":
+                self.stop()
+                return handler.json({"closing":True})
+            if confirming:
+                saved = self.switch_ticket
+                if not saved or token != saved[0] or time.monotonic() >= saved[1]:
+                    return handler.json({"error":"expired"},409)
+                self.switch_ticket = None
+                _,_,target,candidate,limit,plan = saved
+                if target == "rollback":
+                    if not updates.can_rollback():
+                        return handler.json({"error":"unavailable"},409)
+                else:
+                    if not updates.enabled() or self.prepared != candidate or self.offer != candidate[0]:
+                        return handler.json({"error":"expired"},409)
+                    updates.check_prepared(target,candidate[2])
+                plan.check_space()
+                self.switch(target,BackupBudget(limit))
+                return handler.json({"closing":True})
             if action == "check":
+                self.switch_ticket = None
                 self.offer = None
                 self.offer = updates.check()
                 return handler.json({"version":self.offer, "installable":bool(self.offer and updates.enabled())})
             if ((action == "install" and self.offer and updates.enabled())
                     or (action == "rollback" and updates.can_rollback())):
+                if staged and action == "install" and version != self.offer:
+                    return handler.json({"error":"expired"},409)
+                self.switch_ticket = None
                 projects = getattr(self.server,"browser_projects",None)
                 offered,self.backup_offer = self.backup_offer,None
                 if "backup_bytes" in data and offered and offered[:3]==(action,self.offer,limit):
@@ -212,6 +244,11 @@ class Lifecycle:
                         target = updates.prepare(self.offer)
                         self.prepared = (self.offer,target,updates.prepared_pin(target))
                 plan.check_space()
+                if staged:
+                    import secrets
+                    ticket = secrets.token_hex(24)
+                    self.switch_ticket = (ticket,time.monotonic()+120,target,self.prepared,limit,plan)
+                    return handler.json({"closing":False,"ticket":ticket})
                 self.switch(target,BackupBudget(limit))
                 return handler.json({"closing":True})
             return handler.json({"error":"unavailable"}, 409)

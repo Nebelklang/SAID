@@ -1,6 +1,28 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
 const translations = new WeakMap();
 
+// Only a session-scoped busy signal crosses tabs. Draft contents stay in the editor.
+const pendingEditors=new Set();
+let draftLockName, releaseDraftLock;
+export function bindDraftSession(scope){
+  draftLockName=scope?"said-drafts-"+scope:null;
+}
+export function flagDraft(editor,pending){
+  if(pending)pendingEditors.add(editor);else pendingEditors.delete(editor);
+  if(!pendingEditors.size){
+    releaseDraftLock?.();
+    releaseDraftLock=null;
+  }else if(!releaseDraftLock&&draftLockName&&navigator.locks){
+    const held=new Promise(resolve=>{releaseDraftLock=resolve;});
+    navigator.locks.request(draftLockName,{mode:"shared"},()=>held).catch(()=>{releaseDraftLock=null;});
+  }
+}
+export async function draftsPending(){
+  if(pendingEditors.size)return true;
+  if(!draftLockName||!navigator.locks)return false;
+  return navigator.locks.request(draftLockName,{ifAvailable:true},lock=>!lock||pendingEditors.size>0);
+}
+
 // Only preferences live here. Never persist audio, names or project paths.
 const voicePrefs=new Map();
 export function voicePreference(key="auto"){

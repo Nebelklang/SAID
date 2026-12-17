@@ -205,7 +205,7 @@ def build_parser(*, include_private=True):
     child.add_argument("--work-dir", type=Path, metavar="DIR",
                        help="Existing folder outside the games where the interface writes chapter work packages and mod archives")
     browser_options(child)
-    child.set_defaults(port=8770, no_open=False, lang="auto")
+    child.set_defaults(port=None, no_open=False, lang="auto")
     child.add_argument("--read-only", action="store_true")
     child.add_argument("--discovery-port", type=int, help="Link to an already-running local Discovery service")
     child.add_argument("--assistant-config", type=Path, help="Bind a registered project to local chat providers")

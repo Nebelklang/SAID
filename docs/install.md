@@ -7,7 +7,15 @@ first. For offline use, transfer the signed x64 installer separately and
 wait for Python setup to finish before starting it. Double-click Start-SAID.cmd. Choose 1 for text, 2 for local
 transcription or 3 for image and audio editing plus transcription.
 Use only a release from a trusted source. The launcher installs packages
-into a per-user environment for this version. Setup does not install models.
+into a per-user environment for this version. For game dubbing choose **3 Studio**. This choice is saved for the installation.
+To change it, close SAID and run the following in PowerShell in the extracted folder.
+
+    .\Start-SAID.cmd --features studio
+
+Replace studio with choose to reopen the menu, or text or speech for a smaller toolset. Switching keeps your projects
+and previous environments. Studio may fetch LavaSR v2 and FFmpeg tools on startup.
+Large voice and recognition models are separate. Start with the game folder and
+check what SAID can read before downloading a voice model.
 
 For offline operation, on a connected Windows computer with the same Python
 version prepare wheels in the extracted folder before transferring it.
@@ -122,13 +130,23 @@ release. This changes the application only. Saved projects stay in place.
 An older release may reject a project saved with newer options, such as
 source lettering or ink coverage. Reopen it with the newer release. To work
 in the older release, restore a compatible snapshot as a separate copy.
+Large snapshot inventories can span multiple verified parts. Keep the
+whole `.said-history` folder. Use a release that understands multi-part
+snapshots to restore them after a rollback.
 Use `Start-SAID.cmd --original` for an emergency start of the first version.
+
+The launcher tries to reuse the last automatically chosen loopback port,
+starting with 8770. If Windows reserves it or another program has it open,
+SAID chooses a free port. Use the new start link. Browser preferences
+belong to the address and port, and unsaved drafts can be tab-specific.
+Save edits before restarting. An explicit CLI port stays fixed unless
+you request automatic allocation with `--port 0`.
 
 Before switching, SAID snapshots accessible browser projects with a
 start record. Identical blocks are reused. If new backup data exceeds
 128 MiB across libraries, the interface asks before copying it. The estimate
-includes compressed blocks and block lists. Filesystem overhead, manifests
-and the application download are separate. Manual snapshots have no such prompt. Keep separate backups of
+includes new file contents, compressed blocks, block lists and snapshot
+manifests. Filesystem overhead and the application download are separate. Manual snapshots have no such prompt. Keep separate backups of
 linked media, offline libraries and files outside these projects.
 If a library moves, select its new folder in project storage and restart.
 Keep the hidden library marker, index and history. A matching original

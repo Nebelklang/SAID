@@ -150,8 +150,8 @@ class DiscSession:
                 path = choose(data["pick"])
                 if not path:
                     return {"cancelled": True}
-                disc = self.open(path)
-                if disc.folder != (data["pick"] == "folder"):
+                disc = self.open(Path(path))
+                if data["pick"] != "game" and disc.folder != (data["pick"] == "folder"):
                     raise ValueError("disc_changed")
                 result = disc.describe()
                 self.play_ticket = None

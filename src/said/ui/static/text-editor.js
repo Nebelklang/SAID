@@ -1,7 +1,7 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
 import {openMix} from "./game-mix.js";
 import {scenePanel} from "./scene-search.js";
-import {button,downloadJSON,el,field,icon,pageTail,voicePreference} from "./dom.js";
+import {flagDraft,button,downloadJSON,el,field,icon,pageTail,voicePreference} from "./dom.js";
 import {modIssueLabel} from "./project-external.js";
 
 const drafts=new Map();
@@ -16,6 +16,7 @@ export function canEditText(ws){
 }
 
 function remember(state){
+  flagDraft(state,state.edits.size>0);
   try {
     sessionStorage.setItem(state.key,JSON.stringify({scope:state.scope,source:state.source,
       edits:[...state.edits],offset:state.offset,query:state.query,voiceFilter:state.voiceFilter}));
@@ -42,6 +43,7 @@ function stateFor(ws,scope){
       if(typeof cache.voiceFilter==="string")state.voiceFilter=cache.voiceFilter;
     }
   }catch{unstable.add(state.key);}
+  flagDraft(state,state.edits.size>0);
   return state;
 }
 

@@ -1,6 +1,6 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
 import {outline, adjustRegion, colorDialog, lineDialog} from "./print-region.js";
-import {el, button, downloadBlob, bindTranslation} from "./dom.js";
+import {flagDraft, el, button, downloadBlob, bindTranslation} from "./dom.js";
 
 // Bind UI copy only. Document text, file names and metadata always stay literal.
 const tr=(de,en)=>document.documentElement.lang==="de"?de:en;
@@ -153,6 +153,7 @@ export function printStudio(session,request,initial,kind,types) {
     editor.querySelector(".print-search")?.refreshCounts();
     dirty=true;
     drafts.set(doc.id,doc);
+    flagDraft(drafts,true);
     status.classList.remove("warning");
     controls?.querySelector(".print-edit-error")?.replaceChildren();
     message(status,()=>tr(saidGermanCopy["print-studio.unsaved"],"Unsaved"));
@@ -200,6 +201,7 @@ export function printStudio(session,request,initial,kind,types) {
     if(sent!==revision) return;
     dirty=false;
     drafts.delete(doc.id);
+    flagDraft(drafts,drafts.size>0);
     message(status,()=>tr(saidGermanCopy["print-studio.saved_version_"],"Saved · Version ")+doc.version);
   }
   async function output(action="export"){

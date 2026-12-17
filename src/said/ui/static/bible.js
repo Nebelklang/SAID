@@ -1,5 +1,5 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
-import {button, copyFor, downloadJSON, el, field, icon} from "./dom.js";
+import {flagDraft, button, copyFor, downloadJSON, el, field, icon} from "./dom.js";
 
 const demoBibles = new WeakMap();
 // Never persist private notes in shared storage. A server write still needs Submit.
@@ -109,6 +109,7 @@ export function bibleView(workspace, t, request, operator, promptDraft, refreshB
   function drawDrafts() {
     if (!demo && drafts.size) realDrafts.add(workspace.id);
     else realDrafts.delete(workspace.id);
+    flagDraft(realDrafts,realDrafts.size>0);
     document.getElementById("draft-backup")?.refresh();
     draftBar.hidden = !drafts.size || !(canWrite("decision") || canWrite("snapshot"));
     draftBar.replaceChildren(el("small", {}, say(saidGermanCopy["bible.drafts_until_page_reload"], "Drafts until page reload")));

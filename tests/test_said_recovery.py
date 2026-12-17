@@ -11,6 +11,17 @@ from said.ui.project_create import BrowserProjects
 from said.ui.project_locations import Locations
 
 
+def test_first_start_menu(monkeypatch):
+    import runpy
+    from pathlib import Path
+    choose = runpy.run_path(str(Path(__file__).resolve().parents[1] / "setup_said.py"))["choose_tools"]
+    for de in (True, False):
+        for answer, expected in (("1","text"),("2","speech"),("3","studio"),("","studio")):
+            answers = iter(("wrong",answer))
+            monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+            assert choose(de) == expected
+
+
 def package(files, payload):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
@@ -23,6 +34,24 @@ def package(files, payload):
 
 BASE = {"setup_said.py":b"", "src/said/__init__.py":b"",
         "pyproject.toml":b'[project]\nversion="1.2.3"',"old/test":b"original"}
+
+
+def test_automatic_port_reuses_origin_and_respects_explicit_bind(tmp_path, monkeypatch):
+    from said.ui import commands
+    monkeypatch.setenv("SAID_DATA_DIR", str(tmp_path))
+    with commands.session({}, None) as first:
+        preferred = first.server_port
+    with commands.session({}, None) as again:
+        assert again.server_port == preferred
+    with commands.make_server({}, preferred):
+        with pytest.raises(OSError):
+            with commands.session({}, preferred):
+                pytest.fail("Explicit port silently changed")
+        with commands.session({}, None) as alternate:
+            other = alternate.server_port
+            assert other != preferred
+    with commands.session({}, None) as restarted:
+        assert restarted.server_port == other
 
 
 def test_incremental_move_by_content(tmp_path):
@@ -126,13 +155,19 @@ def test_budget_deduplicates_before_copy_and_checks_again(tmp_path,monkeypatch):
     for folder in folders:
         (folder/"media").write_bytes(raw*3)
     needed = p.locations.backup_bytes()
-    assert needed == base + len(s._pack(raw)) + 96
+    assert needed > base + len(s._pack(raw)) + 96
+    vault = folders[0].parent / ".said-history"
+    def storage():
+        return sum(f.stat().st_size for f in vault.rglob("*") if f.is_file())
+    initial = storage()
     assert not list(p.root.rglob("*.part"))
     budget = s.BackupBudget(needed)
     p.locations.checkpoint(budget)
-    assert budget.total == needed and p.locations.backup_bytes()==0
+    assert storage() - initial == budget.total == needed and p.locations.backup_bytes()==0
     (folders[0]/"media").write_bytes(raw*2 + raw[::-1])
-    assert p.locations.backup_bytes()==len(s._pack(raw[::-1])) + 96
+    delta = p.locations.backup_bytes()
+    assert delta > len(s._pack(raw[::-1])) + 96
+    assert delta < needed
     with pytest.raises(ValueError,match="Backup size changed"):
         p.locations.checkpoint(s.BackupBudget(0))
     assert len(s.history(folders[0]))==1
@@ -159,6 +194,62 @@ def test_switch_requires_exact_large_backup_consent(monkeypatch):
     assert called==[("rollback",size)]
 
 
+def test_old_oversized_manifest_does_not_block_retry(tmp_path, monkeypatch):
+    from said.ui import project_snapshots as s, workspaces
+    import json
+    folder = tmp_path / "source"
+    folder.mkdir()
+    for name in ["start.json", *(f"line-{i}.txt" for i in range(4))]:
+        (folder / name).write_bytes(b"same")
+    record = dict(schema=s.SCHEMA, project=folder.name, files=s._files(folder))
+    old_pin = s.hash_json(record)
+    old = tmp_path / ".said-history" / folder.name / (old_pin + ".said")
+    old.parent.mkdir(parents=True)
+    raw = json.dumps(dict(record, written_at="2026-01-01T00:00:00+00:00"), indent=2).encode()
+    old.write_bytes(raw)
+    monkeypatch.setattr(workspaces, "DOCUMENT_LIMIT", 512)
+    assert len(raw) > 512
+    budget = s.BackupBudget()
+    budget.estimate(folder)
+    pin = s.snapshot(folder, s.BackupBudget(budget.total))["pin"]
+    assert pin != old_pin and old.read_bytes() == raw
+    assert s.read_snapshot(folder, pin) == record["files"]
+    assert s.snapshot(folder, s.BackupBudget(0))["pin"] == pin
+
+
+def test_large_manifest_recovery_and_damage(tmp_path, monkeypatch):
+    from said.ui import project_snapshots as s, workspaces
+    import json
+    monkeypatch.setattr(workspaces, "DOCUMENT_LIMIT", 512)
+    project = tmp_path / "source"
+    project.mkdir()
+    original = {f"line-{i}.txt": b"same" for i in range(10)}
+    original["start.json"] = b"{}"
+    for name, raw in original.items():
+        (project / name).write_bytes(raw)
+    plan = s.BackupBudget()
+    plan.estimate(project)
+    vault = tmp_path / ".said-history"
+    assert not vault.exists()
+    with pytest.raises(ValueError, match="Backup size changed"):
+        s.snapshot(project, s.BackupBudget(plan.total - 1))
+    assert not s.history(project)
+    pin = s.snapshot(project)["pin"]
+    assert sum(p.stat().st_size for p in vault.rglob("*") if p.is_file()) == plan.total
+    assert s.snapshot(project, s.BackupBudget(0))["pin"] == pin
+    record = json.loads(next(vault.rglob("*.said")).read_bytes())
+    assert record["schema"] == s.PAGED_SCHEMA and len(record["pages"]) > 1
+    (project / "line-0.txt").write_bytes(b"edited")
+    target = tmp_path / "recover"
+    target.mkdir()
+    s.recover(project, pin, target)
+    assert {p.name:p.read_bytes() for p in (target / project.name).iterdir()} == original
+    assert (project / "line-0.txt").read_bytes() == b"edited"
+    next((vault / "pages").glob("*/*")).write_bytes(b"{}")
+    with pytest.raises(ValueError, match="Damaged snapshot page"):
+        s.read_snapshot(project, pin)
+
+
 def test_preexisting_large_v1_object_is_free(tmp_path,monkeypatch):
     from said.ui import project_snapshots as s
     monkeypatch.setattr(s,"BLOCK",4096)
@@ -172,8 +263,40 @@ def test_preexisting_large_v1_object_is_free(tmp_path,monkeypatch):
     item.write_bytes(raw)
     plan = s.BackupBudget()
     plan.estimate(project)
-    assert plan.total==0
+    assert 0 < plan.total < 512
+    s.snapshot(project,s.BackupBudget(plan.total))
+    assert next(item.parents[2].rglob("*.said")).stat().st_size == plan.total
     s.snapshot(project,s.BackupBudget(0))
+
+
+def test_prepared_switch_requires_current_single_use_ticket(monkeypatch):
+    from types import SimpleNamespace
+    from said.ui import updates
+    from said.ui.lifecycle import Lifecycle
+
+    server = SimpleNamespace(device=False)
+    handler = SimpleNamespace(server=server,client_address=("127.0.0.1",1),json=lambda *a:a)
+    owner = Lifecycle(server,None)
+    owner.offer = "1.0.0"
+    calls = []
+    owner.switch = lambda target,budget:calls.append(target)
+    monkeypatch.setattr(updates, "enabled", lambda:True)
+    monkeypatch.setattr(updates, "prepare", lambda version:"release-test")
+    monkeypatch.setattr(updates, "prepared_pin", lambda name:"pin")
+    monkeypatch.setattr(updates, "check_prepared", lambda name,pin:None)
+    monkeypatch.setattr(updates, "check", lambda:"2.0.0")
+    def send(action, **kw):
+        return owner.handle(handler, dict(action=action, **kw))
+    first = send("prepare_install", version="1.0.0")[0]["ticket"]
+    assert not calls and not owner.closing
+    send("check")
+    assert send("confirm_switch", ticket=first)[1] == 409
+    assert send("prepare_install", version="1.0.0")[1] == 409
+    second = send("prepare_install", version="2.0.0")[0]["ticket"]
+    assert send("confirm_switch", ticket=first)[1] == 409 and not calls
+    assert send("confirm_switch", ticket=second) == ({"closing":True},)
+    assert send("confirm_switch", ticket=second)[1] == 409
+    assert calls == ["release-test"]
 
 
 def test_space_checked_after_setup_and_candidate_reused(tmp_path,monkeypatch):

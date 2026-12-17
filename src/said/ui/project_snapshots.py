@@ -1,5 +1,6 @@
 """Local immutable project snapshots. External media remains linked."""
 import hashlib
+import json
 import os
 import shutil
 import uuid
@@ -40,30 +41,37 @@ class BackupBudget:
     def estimate(self, folder):
         before = self.total
         vault = local_path(folder.parent, ".said-history")
+        stored = {}
         for path in _paths(folder):
+            name = path.relative_to(folder).as_posix()
             size = path.stat().st_size
             if size < BLOCK:
-                digest = hash_file(path)
+                digest = stored[name] = hash_file(path)
                 self.charge(local_path(vault,"objects/"+digest[:2]+"/"+digest),size)
                 continue
             check = hashlib.sha256()
             pending = {}
+            map_hash = hashlib.sha256()
             with path.open("rb") as stream:
                 for raw in iter(lambda: stream.read(BLOCK), b""):
                     check.update(raw)
                     key = hashlib.sha256(raw).hexdigest()
+                    map_hash.update(bytes.fromhex(key))
                     block = local_path(vault,"blocks/"+key[:2]+"/"+key)
                     if block not in self.seen and block not in pending and not block.exists():
                         pending[block] = len(_pack(raw))
             digest = check.hexdigest()
             if local_path(vault,"objects/"+digest[:2]+"/"+digest).exists():
+                stored[name] = digest
                 continue
+            stored[name] = {"sha256":digest,"map":map_hash.hexdigest(),"size":size}
             index = local_path(vault,"maps/"+digest[:2]+"/"+digest)
             if index.exists() and pending:
                 raise ValueError("Missing backup blocks")
             for block, length in pending.items():
                 self.charge(block,length)
             self.charge(index,32*((size+BLOCK-1)//BLOCK))
+        _manifest(vault, _owner(folder), stored, self, publish=False)
         device = folder.stat().st_dev
         _,used = self.volumes.get(device,(folder,0))
         self.volumes[device] = folder,used+self.total-before
@@ -221,18 +229,77 @@ def _owner(folder):
     return Locations.identity(folder) or folder.name
 
 
+PAGED_SCHEMA = "said.project.snapshot.v3"
+
+
+def _manifest(vault, owner, stored, budget, *, publish):
+    """Plan and publish the same bytes. Publish the root only after every page verifies."""
+    from .workspaces import DOCUMENT_LIMIT
+
+    def encode(record):
+        return json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+    def save(relative, raw):
+        if len(raw) > DOCUMENT_LIMIT:
+            raise ValueError("Snapshot index too large")
+        path = local_path(vault, relative)
+        if budget:
+            budget.charge(path, len(raw))
+        if not publish:
+            return
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            def write(tmp):
+                with tmp.open("xb") as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            try:
+                atomic_new(path, write)
+            except FileExistsError:
+                pass
+
+    schema = CHUNK_SCHEMA if any(isinstance(v,dict) for v in stored.values()) else SCHEMA
+    record = {"schema":schema,"project":owner,"files":stored}
+    if "start.json" not in stored:
+        raise ValueError("Missing start")
+    pin = hash_json(record)
+    previous = local_path(vault, owner+"/"+pin+".said")
+    # An older writer could publish indented JSON too large for its own reader.
+    # Preserve that file but use a different, paged root for this retry.
+    if len(encode(record)) > DOCUMENT_LIMIT or (
+            previous.exists() and previous.stat().st_size > DOCUMENT_LIMIT):
+        pages = []
+        def emit(files):
+            raw = encode(files)
+            if len(raw) > DOCUMENT_LIMIT:
+                if len(files) < 2:
+                    raise ValueError("Snapshot entry too large")
+                keys = list(files)
+                middle = len(keys)//2
+                emit({k:files[k] for k in keys[:middle]})
+                emit({k:files[k] for k in keys[middle:]})
+                return
+            digest = hashlib.sha256(raw).hexdigest()
+            relative = "pages/"+digest[:2]+"/"+digest
+            save(relative, raw)
+            if publish and hash_file(local_path(vault, relative)) != digest:
+                raise ValueError("Damaged snapshot page")
+            pages.append(digest)
+        emit(dict(sorted(stored.items())))
+        record = {"schema":PAGED_SCHEMA,"project":owner,"pages":pages}
+        pin = hash_json(record)
+    save(owner+"/"+pin+".said", encode(record))
+    return pin
+
+
 def snapshot(folder, budget=None):
     vault = local_path(folder.parent, ".said-history")
     entries = _files(folder)
     stored = {name:_save_file(vault,local_path(folder,name),digest,budget) for name,digest in entries.items()}
     if entries != _files(folder):
         raise ValueError("Changed project")
-    schema = CHUNK_SCHEMA if any(isinstance(v,dict) for v in stored.values()) else SCHEMA
-    record = {"schema":schema,"project":_owner(folder),"files":stored}
-    pin = hash_json(record)
-    manifest = local_path(vault, _owner(folder)+"/"+pin+".said")
-    if not manifest.exists():
-        write_receipt(manifest,record,create_only=True)
+    pin = _manifest(vault, _owner(folder), stored, budget, publish=True)
     if read_snapshot(folder,pin) != stored:
         raise ValueError("Invalid snapshot")
     return {"pin":pin,"count":len(entries)}
@@ -246,10 +313,31 @@ def read_snapshot(folder,pin):
     if not isinstance(record,dict):
         raise ValueError
     record.pop("written_at",None)
-    if (hash_json(record)!=pin or record.get("schema") not in (SCHEMA,CHUNK_SCHEMA) or record.get("project")!=_owner(folder)
-            or not isinstance(record.get("files"),dict) or "start.json" not in record["files"]):
+    if hash_json(record)!=pin or record.get("project")!=_owner(folder):
         raise ValueError
-    return record["files"]
+    if record.get("schema") == PAGED_SCHEMA:
+        from .workspaces import DOCUMENT_LIMIT
+        from ..review.files import read_stable_bytes
+        files = {}
+        if not isinstance(record.get("pages"), list):
+            raise ValueError("Invalid snapshot pages")
+        for digest in record["pages"]:
+            if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
+                raise ValueError("Invalid snapshot page")
+            raw = read_stable_bytes(local_path(vault,"pages/"+digest[:2]+"/"+digest), limit=DOCUMENT_LIMIT)
+            if hashlib.sha256(raw).hexdigest()!=digest:
+                raise ValueError("Damaged snapshot page")
+            page = json.loads(raw)
+            if not isinstance(page,dict) or not files.keys().isdisjoint(page):
+                raise ValueError("Invalid snapshot page")
+            files.update(page)
+    elif record.get("schema") in (SCHEMA,CHUNK_SCHEMA):
+        files = record.get("files")
+    else:
+        raise ValueError
+    if not isinstance(files,dict) or "start.json" not in files:
+        raise ValueError
+    return files
 
 
 def history(folder):

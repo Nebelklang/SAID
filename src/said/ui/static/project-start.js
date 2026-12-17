@@ -168,9 +168,10 @@ function discImport(request, session, {lock, goals, getPlan, identify, jump}) {
     el("h3", {}, icon("games"), l(saidGermanCopy["project-start.local_game_source"],"Local game source")),
     session.disc_picker && el("div",{className:"row disc-source"},
       pick("game","projects",l(saidGermanCopy["project-start.choose_game"],"Choose game"))),
-    session.disc_picker && el("small",{},l(saidGermanCopy["project-start.game_folder_or_disc_image_iso_cso_cue_"],"Game folder or disc image (ISO, CSO, CUE)")),
+    el("details",{},el("summary",{},l("Disc-Abbilder und Datenschutz","Disc images and privacy")),
+      session.disc_picker && el("small",{},l(saidGermanCopy["project-start.game_folder_or_disc_image_iso_cso_cue_"],"Game folder or disc image (ISO, CSO, CUE)")),
     el("small", {}, l(saidGermanCopy["project-start.choose_on_the_said_computer_no_upload_execution_or_c"],
-      "Choose on the SAID computer. No upload, execution or copy protection bypass.")), body, status);
+      "Choose on the SAID computer. No upload, execution or copy protection bypass."))), body, status);
   let started = false, pending = false, refresh, binding, linkChoice, restoreIdentity;
   const valid = n => Number.isSafeInteger(n) && n >= 0;
   const denied = l(saidGermanCopy["project-start.access_denied_check_session_and_permissions_"],"Access denied. Check session and permissions.");
@@ -938,7 +939,7 @@ function browserStart(t, session, {request, confirm}) {
     plan.setMedium(medium.value);
     if(narration && !previous && fromCatalog!==true && !plan.read().tasks?.length && !work.value)plan.choose("voice");
     if(session.media_picker)populateMedia();
-    goals.open=previous?.expanded??!!medium.value;
+    goals.open=previous?.expanded??(!!medium.value && medium.value!=="game");
     const isGame = medium.value === "game";
     library.hidden = !isGame || !session.games.length;
     portLink.hidden = !session.mod_port || !isGame;
@@ -1463,8 +1464,15 @@ function browserStart(t, session, {request, confirm}) {
     field(()=>de?saidGermanCopy["project-start.separate_languages_with_commas"]:"Separate languages with commas",extra),
     el("small",{},()=>de?saidGermanCopy["project-start.for_example_fr_it_es_each_language_keeps_its_own_pro"]:
       "For example fr, it, es. Each language keeps its own progress."));
+  const gameQuick=el("section",{className:"game-quick stack",hidden:true},
+    el("strong",{},()=>de?"Was möchtest du im Spiel ändern?":"What would you like to change in the game?"),
+    el("div",{className:"row"},...[
+      ["dub","Stimmen","Voices"],["sync","Stimmen und Untertitel","Voices and subtitles"],
+      ["captions","Nur Untertitel","Subtitles only"],["text","Texte und Bilder","Text and images"]
+    ].map(([key,title,en])=>button(()=>de?title:en,()=>plan.choose(key),{value:key}))),
+    el("small",{},()=>de?"Wähle deinen Spielordner. SAID prüft zuerst, welche Dateien es lesen kann. Du kannst den Speicherort so lassen.":"Choose your game folder. SAID checks which files it can read first. You can keep the default storage location."));
   const regular = el("fieldset", {className: "stack"},
-    audioBookHint,draftHint,folder?.panel,disc?.panel, gameLink, portLink, status,
+    audioBookHint,draftHint,gameQuick,folder?.panel,disc?.panel, gameLink, portLink, status,
     session.speech_missing?.length ? el("small",{},()=> (de?saidGermanCopy["project-start.speech_recognition_needs_"]:"Speech recognition needs: ")+session.speech_missing.join(", ")+
       (de?saidGermanCopy["project-start._see_docs_install_md_text_import_remains_available_"]:". See docs/install.md. Text import remains available.")):null,
     picker,proof,
@@ -1527,6 +1535,12 @@ function browserStart(t, session, {request, confirm}) {
     const goalCount=tasks+snapshot.goals.length;
     const goalNames=snapshot.goals.map(plan.goalLabel);
     if(tasks) goalNames.push(tasks+(de?saidGermanCopy["project-start._tasks"]:" tasks"));
+    gameQuick.hidden=medium.value!=="game" || !!game.value || !session.disc_picker || goals.open;
+    for(const choice of gameQuick.querySelectorAll("button")){
+      const preset=plan.node.querySelector('button[name="'+choice.value+'"]');
+      choice.hidden=!preset || preset.hidden;
+      choice.setAttribute("aria-pressed",preset?.getAttribute("aria-pressed")||"false");
+    }
     goalHint.textContent=goalNames.join(" · ");
     contextLabel.textContent=(de?saidGermanCopy["project-start.new_draft"]:"New draft")+(work.value.trim()?" · "+work.value.trim():"");
     if(evidence.value){
@@ -1551,6 +1565,7 @@ function browserStart(t, session, {request, confirm}) {
   inputs.addEventListener("input",()=>{inputs.querySelector(".source-problem")?.remove();updateSteps();});
   inputs.addEventListener("change",updateSteps);
   goals.addEventListener("goalchange",updateSteps);
+  goals.addEventListener("toggle",updateSteps);
   inputs.addEventListener("invalid",event=>{
     for(let node=event.target.parentElement;node && node!==inputs;node=node.parentElement)
       if(node.tagName==="DETAILS") node.open=true;

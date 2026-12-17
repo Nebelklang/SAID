@@ -1255,7 +1255,7 @@
   "model-setup.pause_updates": "Automatik pausieren",
   "model-setup.drama_3_variant": "Drama 3 Variante",
   "model-setup.q4_standard_preview": "Q4 · Standardvorschau",
-  "model-setup.recommended_by_default_local_preview_builds_the_runt": "Standardempfehlung. Die lokale Vorschau baut die Laufzeit bei Bedarf.",
+  "model-setup.recommended_by_default_local_preview_builds_the_runt": "Empfohlen. Der erste lokale Build braucht CMake und einen C++17-Compiler.",
   "model-setup.for_speech_cpp_with_integrated_codec_": "Für speech.cpp mit integriertem Codec. ",
   "model-setup.preview_checks_the_selected_file_an_incompatible_cod": "Die Vorschau prüft die gewählte Datei. Bei einem inkompatiblen Codec bleibt die Ausgabe gesperrt.",
   "model-setup.file_and_checksum": "Datei und Prüfsumme",

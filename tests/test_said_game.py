@@ -11,6 +11,25 @@ import pytest
 from said.game import profiles
 
 
+def test_game_picker_accepts_folder_string_and_preserves_previous_selection(tmp_path, monkeypatch):
+    from said.ui import disc_session
+    folder = tmp_path / "Game"
+    folder.mkdir()
+    source = folder / "dialogue.srt"
+    source.write_bytes(b"1\n00:00:00,000 --> 00:00:02,000\nHello\n")
+    session = disc_session.DiscSession(None, tmp_path / "output")
+    session.picker = True
+    monkeypatch.setattr(disc_session, "choose", lambda kind: str(folder))
+    result = session.action({"pick": "game"})
+    assert result["source_kind"] == "folder" and result["files"] == 1
+    with pytest.raises(ValueError, match="disc_changed"):
+        session.action({"pick": "image"})
+    monkeypatch.setattr(disc_session, "choose", lambda kind: "")
+    assert session.action({"pick": "game"}) == {"cancelled": True}
+    assert session.describe()["revision"] == result["revision"]
+    assert source.read_bytes().endswith(b"Hello\n")
+
+
 def bsa_fixture(version, audio):
     compress = zlib.compress if version != 105 else __import__("lz4.frame", fromlist=["compress"]).compress
     embedded = version >= 104

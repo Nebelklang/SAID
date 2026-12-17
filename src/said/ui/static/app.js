@@ -1,5 +1,5 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
-import {button, downloadJSON, copyFor, el, icon, localize, soundRibbon, pageTail} from "./dom.js";
+import {bindDraftSession, draftsPending, button, downloadJSON, copyFor, el, icon, localize, soundRibbon, pageTail} from "./dom.js";
 import {openMix} from "./game-mix.js";
 import {shareClip,deviceLink} from "./share-clip.js";
 import {audioPage,signal,soundOptions} from "./feedback.js";
@@ -3369,6 +3369,7 @@ async function boot() {
   const title=dom("startup")?.querySelector("h1");
   if(title)title.textContent=startupGerman()?saidGermanCopy["app.loading_local_session_"]:"Loading local session …";
   session = await request("/api/session");
+  bindDraftSession(session.draft_scope);
   document.documentElement.dataset.saidVersion = session.said_version;
   addEventListener("error",()=>recordUiProblem("unhandled"));
   addEventListener("unhandledrejection",()=>recordUiProblem("rejection"));
@@ -3436,17 +3437,29 @@ async function boot() {
     const install=button(bilingual(saidGermanCopy["app.install_and_restart"],"Install and restart"),()=>manage("install"),{hidden:true});
     const back=button(bilingual("Vorherige Version starten","Start previous version"),()=>manage("rollback"),{id:"rollback-said",hidden:!session.rollback});
     const quit=button(bilingual(saidGermanCopy["app.shut_down_said"],"Shut down SAID"),()=>manage("shutdown"),{id:"quit-said"});
+    let offeredVersion=null;
     async function manage(action){
+      const protect=async()=>{
+        if(!await draftsPending())return false;
+        status.textContent=bilingual(
+          "SAID bleibt geöffnet. Speichere oder verwirf offene Änderungen in deinen SAID-Tabs und versuche es erneut.",
+          "SAID is still running. Save or discard pending changes in your SAID tabs and try again.");
+        return true;
+      };
+      if(action!=="check" && await protect())return;
       if(action!=="check" && !confirm(bilingual(
         saidGermanCopy["app.save_changes_in_all_tabs_first_said_will_wait_for_ru"],
         "Save changes in all tabs first. SAID will wait for running work. ")+
-        (action==="rollback"?bilingual("Zur vorherigen Version wechseln? Deine Projekte bleiben gespeichert. Die ältere Version kann Projekte mit neuen Funktionen möglicherweise nicht öffnen.","Return to the previous version? Your projects stay saved. The older version may be unable to open projects that use newer features."):
+        (action==="rollback"?bilingual("Zur vorherigen Version wechseln? Deine Projekte bleiben gespeichert. Die ältere Version kann neuere Projekte oder mehrteilige Sicherungen möglicherweise nicht öffnen. Zum Wiederherstellen dann die neuere Version starten.","Return to the previous version? Your projects stay saved. The older version may not read newer projects or multi-part backups. Use the newer version to restore those backups."):
         action==="install"?bilingual(saidGermanCopy["app.download_the_update_and_dependencies_and_restart_"],"Download the update and dependencies and restart?"):
           bilingual(saidGermanCopy["app.shut_down_said_now_"],"Shut down SAID now?"))))return;
       check.disabled=back.disabled=install.disabled=quit.disabled=true;
       status.textContent=action==="install"?bilingual(saidGermanCopy["app.preparing_update_"],"Preparing update …"):bilingual(saidGermanCopy["app.please_wait_"],"Please wait …");
       try{
-        let result=await request("/api/lifecycle",{action});
+        if(action!=="check" && await protect())return;
+        const intent=action==="install"?{action:"prepare_install",version:offeredVersion}:
+          action==="rollback"?{action:"prepare_rollback"}:{action};
+        let result=await request("/api/lifecycle",intent);
         while(Number.isSafeInteger(result.backup_bytes) && result.backup_bytes>0){
           const mib=Math.ceil(result.backup_bytes/1048576);
           const size=mib>=1024?(mib/1024).toFixed(2)+" GiB":mib+" MiB";
@@ -3457,13 +3470,19 @@ async function boot() {
             check.disabled=back.disabled=install.disabled=quit.disabled=false;
             return;
           }
-          result=await request("/api/lifecycle",{action,backup_bytes:result.backup_bytes});
+          if(await protect())return;
+          result=await request("/api/lifecycle",{...intent,backup_bytes:result.backup_bytes});
+        }
+        if(result.ticket){
+          if(await protect())return;
+          result=await request("/api/lifecycle",{action:"confirm_switch",ticket:result.ticket});
         }
         if(result.closing){
           status.textContent=action!=="shutdown"?bilingual(saidGermanCopy["app.said_will_restart_after_current_work_finishes_you_ca"],"SAID will restart after current work finishes. You can close this tab."):
             bilingual(saidGermanCopy["app.said_will_close_after_current_work_finishes_you_can_"],"SAID will close after current work finishes. You can close this tab.");
           return;
         }
+        offeredVersion=result.version;
         install.hidden=!result.installable;
         status.textContent=result.version?bilingual(saidGermanCopy["app.new_version_available"],"New version available")+" · "+result.version+
           (result.installable?"":bilingual(saidGermanCopy["app._manual_installation_required"]," · Manual installation required")):
@@ -3474,8 +3493,9 @@ async function boot() {
           "Zu wenig Speicherplatz. Die aktuelle Version bleibt aktiv. Schaffe Platz und versuche es erneut.",
           "Not enough disk space. The current version stays active. Free up space and try again."):
           bilingual(saidGermanCopy["app.action_failed_check_your_connection_and_try_again_"],"Action failed. Check your connection and try again.");
+      }finally{
+        check.disabled=back.disabled=install.disabled=quit.disabled=false;
       }
-      check.disabled=back.disabled=install.disabled=quit.disabled=false;
     }
     dom("shortcuts").append(el("hr"),el("h3",{},"SAID "+session.said_version),check,install,back,quit,status);
   }

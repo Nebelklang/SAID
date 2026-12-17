@@ -5,6 +5,8 @@ from said._display_copy import messages as _said_display_copy
 import hmac
 import json
 import math
+import os
+import socket
 import re
 import secrets
 import uuid
@@ -34,6 +36,7 @@ from .sse import Events
 from .workspaces import Workspace, local_path
 
 LOOPBACK = "127.0.0.1"
+SESSION = "ui-session.json"
 MAX_BODY = 256 * 1024
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
        "media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; "
@@ -88,6 +91,13 @@ _BROWSER_BLOCKED = frozenset({
 
 
 class Server(ThreadingHTTPServer):
+    if os.name == "nt":
+        allow_reuse_address = False
+
+        def server_bind(self):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+
     daemon_threads = True
 
     def __init__(self, address, workspaces, language="de", *, process_controls=None, gpu_status_provider=None,
@@ -131,12 +141,36 @@ class Server(ThreadingHTTPServer):
         self._process_transition_lock = Lock()
         self._process_status_reads = Condition()
         self._active_process_status_reads = 0
+        automatic = address[1] is None
+        if automatic:
+            # Browser preferences belong to an origin. Reuse the last automatic
+            # port if possible, even after an application version switch.
+            from .workspaces import data_dir, document
+            try:
+                record = document(data_dir(), SESSION)
+            except (OSError, ValueError, RecursionError):
+                record = None
+            preferred = record.get("preferred_port") if isinstance(record, dict) else None
+            if (type(preferred) is not int or not 1024 <= preferred <= 65535
+                    or preferred in _BROWSER_BLOCKED or preferred == discovery_port):
+                preferred = 8770 if discovery_port != 8770 else 0
+            address = (address[0], preferred)
         if address[1] and address[1] in _BROWSER_BLOCKED:
             raise ValueError(f"Port {address[1]} is blocked by browsers. Use --port 0 for automatic selection.")
         for _ in range(16):
             super().__init__(address, Handler, bind_and_activate=False)
             try:
-                self.server_bind()
+                try:
+                    self.server_bind()
+                except OSError as exc:
+                    import errno
+                    if not automatic or not address[1] or (
+                            exc.errno not in (errno.EADDRINUSE, errno.EACCES)
+                            and getattr(exc, "winerror", None) not in (10013, 10048)):
+                        raise
+                    super().server_close()
+                    address = (address[0], 0)
+                    continue
                 if self.server_port not in _BROWSER_BLOCKED and self.server_port != discovery_port:
                     self.server_activate()
                     break
@@ -561,6 +595,9 @@ class Handler(BaseHTTPRequestHandler):
         fonts = "paired" if self.server.device else "unsupported" if not media else "online" if media.online else "offline"
         result = {"font_setup": fonts, "rollback":can_rollback() and not self.server.device, "paired_device": self.server.device, "said_version": __version__, "token": self.server.csrf, "draft_scope": self.server.draft_scope, "lang": self.server.language, "locales": interface_locales(),
                   "model_presets": _model_presets(self.server.model_status_provider)}
+        toolset = os.environ.get("SAID_TOOLSET")
+        if toolset in ("text", "speech", "studio"):
+            result["toolset"] = toolset
         if self.server.capabilities:
             result["capabilities"] = True
             if self.server.addon_manager:

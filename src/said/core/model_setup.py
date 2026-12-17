@@ -76,6 +76,10 @@ def _read_setup(path):
             or type(state.get("revision")) is not int or state["revision"] < 1
             or not isinstance(state.get("models"), dict) or set(state["models"]) not in (set(MODELS), set(SPEECH_MODELS))):
         raise ValueError("invalid_model_setup")
+    if state.get("drama_sha256") is not None:
+        digest = state["drama_sha256"]
+        if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ValueError("invalid_model_setup")
     extra = state.get("texture_paths", {})
     if not isinstance(extra, dict) or type(state.get("configured", True)) is not bool:
         raise ValueError("invalid_model_setup")
@@ -205,6 +209,8 @@ class ModelSetup:
         self.revision = 0
         self.provider = base_provider
         self.checked_files = {}
+        self.saved_digest = None
+        self.restore_check = None
         self.installing = None
         self.closing = False
         self.asr_install = {"state": "idle"}
@@ -223,6 +229,16 @@ class ModelSetup:
             self._apply(state)
 
     def _apply(self, state):
+        previous = self.settings["drama3"]["existing"]
+        selected = state["models"]["drama3"]["existing"]
+        digest = state.get("drama_sha256")
+        if digest != self.saved_digest or previous != selected:
+            active = self.drama_install
+            if (not selected or active.get("path") != selected or
+                    not digest or active.get("model_sha256") != digest):
+                self.drama_install = {"state":"idle"}
+                self.checked_files.pop("drama3", None)
+        self.saved_digest = digest
         self.settings = {**state["models"]}
         self.settings.setdefault("parakeet", _primary())
         self.texture_paths.update(state.get("texture_paths", {}))
@@ -278,6 +294,18 @@ class ModelSetup:
                         row["state"]="paused" if row.get("pausing") else "queued"
                 self._start_next()
             self.provider = self._provider_from_settings()
+            if (self.saved_digest and self.settings["drama3"]["existing"] and
+                    (self.provider is None or self.provider.artifact.sha256 != self.saved_digest)):
+                self.provider = None
+                if self.drama_install["state"] == "idle":
+                    job = {"state":"installing", "kind":"drama3", "variant":"local",
+                           "checking":True, "single":True, "done":0, "total":0}
+                    self.drama_install = job
+                    target = Path(self.settings["drama3"]["existing"])
+                    self.restore_check = Thread(target=self._check_files,
+                        args=(job, target, (), self.saved_digest), name="said-restore-model", daemon=True)
+                    self.restore_check.start()
+                return
             if self.provider is not None:
                 Thread(target=self.provider.prepare_standard, name="said-model-check", daemon=True).start()
 
@@ -353,6 +381,9 @@ class ModelSetup:
                               "current":current})
             return {"hardware": self.hardware, "models": model, "revision": self.revision,
                     "download_queue":queue, "queue_version":self.downloads.version,
+                    "drama_selection_saved": bool(self.saved_digest and
+                        self.drama_install.get("model_sha256") == self.saved_digest and
+                        self.drama_install.get("path") == self.settings["drama3"]["existing"]),
                     "model_check": not self.read_only,
                     "reverb_presets": [reverb_preset(p) for p in ("fp16", "fp32")],
                     "reverb_install": dict(self.reverb_install),
@@ -451,13 +482,17 @@ class ModelSetup:
             return texture_folder(pin), pin["files"]
         raise ValueError("invalid_model_setup")
 
-    def _check_files(self, job, target, files):
+    def _check_files(self, job, target, files, expected=None):
         """Check the selected catalogue version locally, without running a model."""
         result = {"state": "check_failed"}
         try:
             stamps = []
             if job["variant"] == "local" and job["kind"] == "drama3":
+                _local_path(str(target))
                 digest, stamp = PinnedDownload.fingerprint_gguf(target)
+                if expected and digest != expected:
+                    result = {"state":"check_mismatch"}
+                    return
                 stamps.append((target, stamp))
                 result = {"state": "identified", "model_sha256": digest, "path": str(target), "done": stamp[2]}
                 return
@@ -486,10 +521,12 @@ class ModelSetup:
             pass
         finally:
             with self.lock:
-                if result["state"] in {"checked", "identified"}:
-                    self.checked_files[job["kind"]] = job, stamps
-                job.update(result)
-                self.installing = None
+                if not expected or self.drama_install is job:
+                    if result["state"] in {"checked", "identified"}:
+                        self.checked_files[job["kind"]] = job, stamps
+                    job.update(result)
+                if not expected:
+                    self.installing = None
 
     def _inspect(self, payload):
         name, variant = payload["inspect"], payload["variant"]
@@ -781,6 +818,15 @@ class ModelSetup:
                         paths[texture[0]] = texture[1]
                     state = {"schema": SCHEMA, "models": models or self.settings, "revision": revision,
                              "texture_paths": paths, "configured": self.configured or models is not None}
+                    state["drama_sha256"] = None
+                    selected = state["models"]["drama3"]["existing"]
+                    self._refresh_checks()
+                    current = self.drama_install
+                    if (models and selected and current.get("path") == selected
+                            and current["state"] == "identified"):
+                        state["drama_sha256"] = current["model_sha256"]
+                    elif self.saved_digest and selected == self.settings["drama3"]["existing"]:
+                        state["drama_sha256"] = self.saved_digest
                     write_receipt(self.path, state)
                     self._apply(state)
             except JobLockedError as exc:

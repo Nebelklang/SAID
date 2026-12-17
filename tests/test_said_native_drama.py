@@ -11,6 +11,52 @@ from said.native import meaning_anchors, prosody_transfer, runtime, sources
 from said.core import model_readiness as ready
 
 
+def test_saved_local_gguf_rechecked_and_replaced(tmp_path, monkeypatch):
+    from said.core.model_setup import ModelSetup
+    path = tmp_path / "setup.json"
+    first, other = tmp_path / "a.gguf", tmp_path / "b.gguf"
+    first.write_bytes(b"GGUF0000")
+    other.write_bytes(b"GGUF1111")
+    monkeypatch.setattr(ModelSetup, "describe", lambda self: {})
+    monkeypatch.setattr(runtime, "render", lambda model, *args, **kw: model)
+    setup = ModelSetup(path)
+    setup.update(dict(revision=0, inspect="drama3", variant="local", existing=str(first),
+                      parent=None, verify=True))
+    worker = setup.installing
+    if worker:
+        worker.join(5)
+    assert runtime.render_selected(setup, "Hi") == first
+    def save(instance, file):
+        models = {k:dict(v) for k,v in instance.settings.items()}
+        models["drama3"]["existing"] = str(file)
+        instance.update(dict(revision=instance.revision, install=None, models=models))
+    save(setup, first)
+    for changed in (False, True):
+        if changed:
+            first.write_bytes(b"GGUF2222")
+        reopened = ModelSetup(path)
+        reopened.start()
+        reopened.restore_check.join(5)
+        if changed:
+            assert reopened.drama_install["state"] == "check_mismatch"
+            with pytest.raises(ValueError,match="model_not_ready"):
+                runtime.render_selected(reopened, "Hi")
+        else:
+            assert runtime.render_selected(reopened, "Hi") == first
+    save(reopened, other)
+    assert reopened.benchmark_target() is None
+    assert json.loads(path.read_text())["drama_sha256"] is None
+    separate = ModelSetup(tmp_path / "separate.json")
+    separate.update(dict(revision=0, inspect="drama3", variant="local", existing=str(first),
+                         parent=None, verify=True))
+    worker = separate.installing
+    if worker:
+        worker.join(5)
+    assert separate.benchmark_target()[0] == first
+    save(separate, other)
+    assert separate.benchmark_target() is None
+
+
 def test_single_line_preview_checks_saved_words_before_and_after(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from threading import Event

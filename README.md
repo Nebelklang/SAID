@@ -674,6 +674,11 @@ select **Check model files**, wait for identification and
 open **Render speech · Drama 3**. Enter only the approved words, select
 **Render speech** and listen through the last syllable. Check the reported
 variant. If the frame limit was reached, review the ending before reuse.
+For a local Drama 3 GGUF, check the file and then save the model paths.
+Checking alone selects it for this session. At the next start SAID verifies
+the saved file in the background. If the contents changed, verify that you
+intended the replacement before checking and saving it again.
+
 To hear a saved translation, open the text editor and expand **Render speech · Drama 3**
 on that line. Choose **Render speech** to hear just those words with the checked
 model. Save edits before trying again. Editing the line clears the old preview.

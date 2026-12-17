@@ -749,6 +749,9 @@ export function modelSetupView({t, request, session, demo}) {
     if(job.checking || job.state==="identified" || job.state==="check_stale") {
       input.progress.removeAttribute("value");
       input.outcome.textContent=checkMessage(job);
+      if(drama && job.state==="identified" && !input.selectionSaved)
+        input.outcome.append(el("p",{},l("Nur für diese Sitzung geprüft. Für den nächsten Start den Dateipfad eintragen und „Modellpfade speichern“ wählen.",
+          "Checked for this session. To use it after restarting, enter the file path and save model paths.")));
       return;
     }
     if(active) {
@@ -947,6 +950,7 @@ export function modelSetupView({t, request, session, demo}) {
       input.check.hidden=!canCheck || !(id==="drama3"?pins.length:asr);
       bindState(id,input,row);
       input.start.hidden=readOnly || !data.installation_supported.includes(id) || !(id==="drama3"?pins.length:asr);
+      input.selectionSaved=data.drama_selection_saved;
       showJob(id,id==="drama3"?data.drama_install:data.asr_install,populate);
     }
     extra.show(data,populate);

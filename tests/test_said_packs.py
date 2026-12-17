@@ -15,6 +15,24 @@ from said.core.provenance import hash_bytes
 from said.review.audio import read_audio
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("source", ["folder", "X:/Test"])
+def test_profile_cancel_keeps_draft(tmp_path, monkeypatch, source):
+    from types import SimpleNamespace
+    from threading import Event
+    from said.ui import profile_sync, disc_session
+    monkeypatch.setattr(profile_sync, "store_path", lambda: tmp_path / "store")
+    monkeypatch.setattr(profile_sync, "status", lambda: pytest.fail("stale settings"))
+    monkeypatch.setattr(disc_session, "choose", lambda _: "")
+    monkeypatch.setattr(disc_session, "confirm_folder", lambda _: None)
+    replies = []
+    server = SimpleNamespace(browser_projects=SimpleNamespace(read_only=False), retiring=Event())
+    handler = SimpleNamespace(server=server, json=replies.append)
+    profile_sync.handle(handler, dict(action="install", source=source, key="", pin="a"*64,
+                                      ids="example", auto=False))
+    assert replies == [{"cancelled": True}]
+    assert not (tmp_path / "profile-sync.json").exists()
 ENGINE = "engine:demo"
 TITLE = "title:demo"
 ENGINE_PATH = "games/engines/demo.json"

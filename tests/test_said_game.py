@@ -11,6 +11,67 @@ import pytest
 from said.game import profiles
 
 
+def test_game_folder_browser(tmp_path, monkeypatch):
+    """Run on Windows with Edge and Playwright. Only the OS chooser is replaced."""
+    import os
+    import threading
+    from pathlib import Path
+    if os.name != "nt":
+        pytest.skip("Windows game picker")
+    pw = pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key]) / "Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    from said.ui import disc_session
+    from said.ui.project_create import BrowserProjects
+    from said.ui.server import make_server
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("SAID_DATA_DIR", str(data))
+    game = tmp_path / "Game"
+    game.mkdir()
+    source = game / "dialogue.srt"
+    original = b"1\n00:00:00,000 --> 00:00:02,000\nHello\n"
+    source.write_bytes(original)
+    answers = iter((str(game), ""))
+    monkeypatch.setattr(disc_session, "_choose_game", lambda: next(answers))
+    with make_server({}, 0) as server, pw.sync_playwright() as driver:
+        server.browser_projects = BrowserProjects(data, {}, {})
+        server.disc = server.browser_projects.disc = disc_session.DiscSession(None, data / "imports")
+        browser = driver.chromium.launch(channel="msedge", headless=True)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            page = browser.new_page(viewport={"width":390, "height":844})
+            page.goto(server.url + "/?boot=" + server.boot)
+            page.evaluate("location.hash='#/projects'")
+            page.locator("button[value=game]").first.click(timeout=8000)
+            quick = page.locator(".game-quick")
+            for key in ("dub", "sync", "captions", "text"):
+                choice = quick.locator(f"button[value={key}]")
+                choice.click(timeout=4000)
+                pw.expect(choice).to_have_attribute("aria-pressed", "true")
+            page.locator("button[value=film]").first.click()
+            pw.expect(quick).to_be_hidden()
+            page.locator("button[value=game]").first.click()
+            pw.expect(quick.locator("button[value=text]")).to_have_attribute("aria-pressed", "true")
+            panel = page.locator(".disc-import")
+            pick = panel.locator(".disc-source button")
+            pick.click()
+            panel.get_by_role("button", name="Auswahl im Ordner nutzen").click(timeout=5000)
+            pw.expect(panel).to_contain_text("Ordner direkt genutzt")
+            page.set_viewport_size({"width":1280, "height":900})
+            with page.expect_response("**/api/disc") as response:
+                pick.click()
+            assert response.value.json()["cancelled"]
+            pw.expect(panel.get_by_role("checkbox", name="Mit neuem Projekt verknüpfen")).to_be_checked()
+            assert source.read_bytes() == original
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(timeout=5)
+
+
 def test_game_picker_accepts_folder_string_and_preserves_previous_selection(tmp_path, monkeypatch):
     from said.ui import disc_session
     folder = tmp_path / "Game"

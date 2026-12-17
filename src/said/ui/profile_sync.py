@@ -46,12 +46,12 @@ def sync(data):
                 from .disc_session import choose
                 source = choose("folder")
                 if not source:
-                    return
+                    return {"cancelled": True}
             elif re.match(r"^[A-Za-z]:[\\/]",source):
                 from .disc_session import confirm_folder
                 source = confirm_folder(source)
                 if not source:
-                    return
+                    return {"cancelled": True}
             elif not re.fullmatch(r"https://raw\.githubusercontent\.com/[\w-]+/said-profiles/[\w.-]+",source,re.I):
                 raise ValueError
             if not (key or pin) or data["auto"] and not key:
@@ -94,7 +94,9 @@ def handle(handler,data):
         if data.get("action")!="status":
             if data.get("action") not in ("install","rollback","off"):
                 raise ValueError
-            sync(data)
+            response = sync(data)
+            if response is not None:
+                return handler.json(response)
         handler.json(status())
     except (OSError,ValueError,KeyError,TypeError,AttributeError,RuntimeError,ImportError):
         handler.json({"error":"profile_sync_failed"},422)

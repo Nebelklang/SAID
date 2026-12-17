@@ -487,6 +487,10 @@ export function modelSetupView({t, request, session, demo}) {
       feedback.textContent=l(saidGermanCopy["model-setup.checking_profiles_"],"Checking profiles …");
       try{
         const result=await request("/api/profile-sync",{action,source:source.value,key:key.value,pin:pin.value,ids:ids.value,auto:auto.checked});
+        if(result.cancelled){
+          feedback.textContent=l("Abgebrochen. Deine Eingaben bleiben erhalten.","Cancelled. Your entries are unchanged.");
+          return;
+        }
         auto.checked=result.enabled;key.value=result.key||"";
         if(result.source?.startsWith("https://"))source.value=result.source;
         undo.disabled=!result.rollback;

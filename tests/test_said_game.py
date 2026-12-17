@@ -67,7 +67,7 @@ def test_game_folder_browser(tmp_path, monkeypatch):
     answers = iter((str(game), ""))
     monkeypatch.setattr(disc_session, "_choose_game", lambda: next(answers))
     with make_server({}, 0) as server, pw.sync_playwright() as driver:
-        server.browser_projects = BrowserProjects(data, {}, {})
+        server.browser_projects = BrowserProjects(data, server.workspaces, server.games)
         server.disc = server.browser_projects.disc = disc_session.DiscSession(None, data / "imports")
         browser = driver.chromium.launch(channel="msedge", headless=True)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -102,6 +102,42 @@ def test_game_folder_browser(tmp_path, monkeypatch):
             external.locator(".external-apply").click(timeout=5000)
             pw.expect(panel.get_by_role("checkbox", name="Mit neuem Projekt verknüpfen")).not_to_be_checked()
             pw.expect(external).to_contain_text("dialogue.srt")
+            from said.ui import print_workspace
+            from types import SimpleNamespace
+            entered, resume = threading.Event(), threading.Event()
+
+            def delayed_translation(projects, data, compute):
+                entered.set()
+                if not resume.wait(12):
+                    raise TimeoutError
+                return compute(SimpleNamespace(translate=lambda values, **kw: {v:"Hallo" for v in values}))
+
+            monkeypatch.setattr(print_workspace, "_translation_path", lambda: "fixture")
+            monkeypatch.setattr(print_workspace, "_local_translation", delayed_translation)
+            for name, value in (("source","en"), ("target","de"), ("work","Example")):
+                page.locator(f"[name={name}]").first.fill(value, timeout=5000)
+            page.locator("form:has([name=medium]) button[type=submit]").last.click(timeout=5000)
+            editor = page.locator(".text-editor")
+            editor.locator(":scope > summary").click(timeout=6000)
+            batch = editor.locator(".subtitle-drafts")
+            batch.locator("summary").click(timeout=5000)
+            line = editor.locator("article").first
+            try:
+                batch.get_by_text("Fehlende Untertitel übersetzen", exact=True).click(timeout=5000)
+                assert entered.wait(5)
+                line.locator("textarea").fill("Mein Text")
+                line.get_by_text("Entwurf zurücksetzen", exact=True).click()
+            finally:
+                resume.set()
+            proposal = line.get_by_text("Vorschlag einsetzen")
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            proposal.click(timeout=5000)
+            line.locator(".undo-draft").click(timeout=3000)
+            pw.expect(line.locator("textarea")).to_have_value("Mein Text")
+            line.get_by_text("Entwurf zurücksetzen", exact=True).click()
+            page.once("dialog", lambda dialog: dialog.accept())
+            proposal.click(timeout=5000)
+            pw.expect(line.locator("textarea")).to_have_value("Hallo")
             assert source.read_bytes() == original
         finally:
             browser.close()

@@ -1048,10 +1048,15 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       }
     });
     function insert(value){
-      if(busy || item.text || input.value.trim() || !value || changedSource)return;
+      if(busy || item.text || input.value.trim() || !value || changedSource ||
+        !input.isConnected || state.edits.has(item.id))return false;
+      if(state.undo.has(item.id) && !confirm(l(
+        "Du kannst deinen letzten Entwurf noch zurückholen. Entwurf verwerfen und den Vorschlag einsetzen?",
+        "You can still restore your last draft. Discard it and insert the suggestion?")))return false;
       input.value=value;
       input.oninput();
       input.focus();
+      return true;
     }
     const localResult=el("div",{role:"status"});
     const translate=button(l(saidGermanCopy["text-editor.translate_locally"],"Translate locally"),async()=>{
@@ -1069,8 +1074,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
             localResult.textContent=l(saidGermanCopy["text-editor.draft_changed_review_again_"],"Draft changed. Review again.");
             return;
           }
-          insert(result.draft);
-          localResult.replaceChildren();
+          if(insert(result.draft))localResult.replaceChildren();
         });
         localResult.replaceChildren(el("p",{dir:"auto"},result.draft));
         if(!input.value.trim() && !item.text && !changedSource)localResult.append(use);

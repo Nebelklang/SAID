@@ -249,6 +249,8 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self):
         self._retire()
+        if self.dialogue_batch.worker and self.dialogue_batch.worker.is_alive():
+            self.dialogue_batch.worker.join()
         if self.capabilities:
             with self.capabilities.lock:
                 for job in self.capabilities.jobs.values():

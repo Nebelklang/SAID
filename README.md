@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a2** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a3** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -775,7 +775,10 @@ within the file limit. A voice reference still needs 1 to 15 seconds.
 Check the words, then choose **Render all ready lines**. You can change
 views while the local server works. Stop after the current line before
 closing SAID. Completed text edits and saved takes survive a restart.
-A running batch does not resume automatically after server shutdown.
+With the default local library, SAID checkpoints game-folder batches after
+each line. Restart the same installation with the same folder and model
+available to continue. A manual stop stays stopped. An interrupted line
+may run again. Changes to the scanned inventory prevent automatic resume.
 Reopening a moved folder can recover edits saved by this version when
 relative names, recording bytes, sidecars and the output library match.
 Open and save older edits in their original location before moving it.

@@ -35,7 +35,69 @@ def fetch(url, limit):
         return data
 
 
+PUBLISHER = "9f13216cd986aed1010d4ed83e20c2300fd9869d2026125666e61ed471059a9a"
+CHANNEL = "https://raw.githubusercontent.com/Nebelklang/SAID/main/UPDATE.json"
+
+
+def signed_channel(raw):
+    record = json.loads(raw)
+    if not isinstance(record,dict) or set(record)!={"version","digest","signature"} or not all(
+            isinstance(v,str) for v in record.values()):
+        raise ValueError("update metadata")
+    version, digest = record["version"], record["digest"]
+    order(version)
+    if not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("update digest")
+    message = ("SAID-update-v1\n"+version+"\n"+digest+"\n").encode("ascii")
+    ed25519_verifier(PUBLISHER)(message,bytes.fromhex(record["signature"]))
+    return version,digest
+
+
+def source_archive(version):
+    """Authenticate all member names and bytes before creating any files."""
+    candidate,digest = signed_channel(fetch(CHANNEL,2048))
+    if candidate != version:
+        raise ValueError("channel changed")
+    raw=fetch("https://codeload.github.com/Nebelklang/SAID/zip/refs/heads/main",LIMIT)
+    output=io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive, zipfile.ZipFile(output,"w") as clean:
+        entries=archive.infolist()
+        if len(entries)>6000 or sum(f.file_size for f in entries)>4*LIMIT:
+            raise ValueError("archive")
+        files={}
+        for member in entries:
+            if member.is_dir():
+                continue
+            root,sep,name=member.filename.partition("/")
+            if (not sep or root.lower()!="said-main" or not name or name in files
+                    or stat.S_ISLNK(member.external_attr>>16)):
+                raise ValueError("member")
+            files[name]=archive.read(member)
+        record=files.pop("UPDATE.json",b"")
+        if signed_channel(record)!=(version,digest):
+            raise ValueError("channel changed")
+        manifest=files.pop("MANIFEST.sha256",b"")
+        canonical="".join(hashlib.sha256(files[n]).hexdigest()+"  "+n+"\n" for n in sorted(files))
+        if (any("\n" in n or "\r" in n for n in files) or
+                hashlib.sha256(canonical.encode()).hexdigest()!=digest):
+            raise ValueError("signed inventory mismatch")
+        if len(manifest)>2**20:
+            raise ValueError("manifest size")
+        # Carry the exact original manifest and signed record through normal verification.
+        files["UPDATE.json"]=record
+        expected="".join(hashlib.sha256(files[n]).hexdigest()+"  "+n+"\n" for n in sorted(files))
+        if manifest.replace(b"\r\n",b"\n")!=expected.encode():
+            raise ValueError("channel manifest mismatch")
+        files["MANIFEST.sha256"]=manifest
+        for name,data in files.items():
+            clean.writestr(name,data)
+    return output.getvalue()
+
+
 def check():
+    if os.environ.get("SAID_UPDATE_PUBLIC_KEY")==PUBLISHER:
+        version,_=signed_channel(fetch(CHANNEL,2048))
+        return version if order(version)>order(__version__) else None
     rows = json.loads(fetch("https://api.github.com/repos/nebelklang/SAID/releases?per_page=30", 2**20))
     if not isinstance(rows,list):
         raise ValueError("release list")
@@ -210,12 +272,15 @@ def prepare(version):
     from urllib.error import HTTPError
     previous = Path(os.environ["SAID_SETUP_SOURCE"])
     pin = hashlib.sha256((previous/"MANIFEST.sha256").read_bytes()).hexdigest()
-    try:
-        blob = signed(url[:-4]+"-from-"+pin+".zip")
-    except HTTPError as exc:
-        if exc.code != 404:
-            raise
-        blob,previous = signed(url),None
+    if os.environ.get("SAID_UPDATE_PUBLIC_KEY")==PUBLISHER:
+        blob,previous = source_archive(version),None
+    else:
+        try:
+            blob = signed(url[:-4]+"-from-"+pin+".zip")
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise
+            blob,previous = signed(url),None
     base = Path(os.environ["SAID_SETUP_HOME"])
     dest = Path(tempfile.mkdtemp(prefix="release-",dir=base))
     try:

@@ -197,6 +197,7 @@ def main(argv=None):
             env.setdefault("SSL_CERT_FILE",str(roots))
         signal=base/("next-"+secrets.token_hex(16))
         if not args.offline and not args.original and not wheels.is_dir():
+            env.setdefault("SAID_UPDATE_PUBLIC_KEY","9f13216cd986aed1010d4ed83e20c2300fd9869d2026125666e61ed471059a9a")
             env.update(SAID_SETUP_HOME=str(base),SAID_SETUP_SOURCE=str(root),SAID_SETUP_PYTHON=sys.executable,
                        SAID_SETUP_FEATURES=features,SAID_SETUP_SIGNAL=signal.name,SAID_SETUP_PINNED="1", SAID_SETUP_DEFERRED="1")
         run("said","ui","serve",*(["--no-open"] if args.no_open else []))

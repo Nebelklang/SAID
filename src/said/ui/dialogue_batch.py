@@ -1,6 +1,10 @@
 """One server-owned game dialogue batch. Commit each line independently."""
 import base64
 import io
+import hashlib
+import json
+from pathlib import Path
+from ..core.jobs import project_lock, write_receipt, JobLockedError
 import subprocess
 import threading
 import wave
@@ -44,7 +48,66 @@ class DialogueBatch:
         self.status = {"state":"idle"}
         self.stop = threading.Event()
 
-    def action(self, server, data):
+    worker = None
+    checkpoint = None
+
+    @staticmethod
+    def fingerprint(disc):
+        return hashlib.sha256(repr((str(disc.path), sorted(disc.groups.items()))).encode()).hexdigest()
+
+    @staticmethod
+    def model_id(setup):
+        with setup.lock:
+            selected = setup.benchmark_target()
+            if selected:
+                return selected[1]
+            provider = setup.provider
+            if setup.drama_install["state"]=="idle" and provider and provider.checked_model():
+                return provider.artifact.sha256
+            return None
+
+    def attach(self, server, root):
+        """Resume only in the default local library. A user stop always wins."""
+        from .workspaces import local_path
+        from ..core.model_setup import _local_path
+        if not server.disc or not server.disc.picker or server.model_setup.read_only:
+            return
+        self.checkpoint = local_path(root,"dialogue-resume.json")
+        if not self.checkpoint.exists():
+            return
+        try:
+            if self.checkpoint.stat().st_size > 131072:
+                raise ValueError("invalid checkpoint")
+            doc = json.loads(self.checkpoint.read_bytes())
+            if not isinstance(doc,dict) or doc.get("state")!="running":
+                return
+            if (doc.get("schema")!=1 or doc.get("operation") not in ("prepare","render")
+                    or type(doc.get("done")) is not int or doc["done"]<0
+                    or type(doc.get("total")) is not int or doc["done"]>doc["total"]
+                    or type(doc.get("review")) is not int or not 0<=doc["review"]<=doc["done"]
+                    or not isinstance(doc.get("issues"),list) or len(doc["issues"])>500):
+                raise ValueError("invalid checkpoint")
+            if not isinstance(doc.get("path"),str) or not Path(doc["path"]).is_absolute():
+                raise ValueError("invalid origin")
+            path = Path(_local_path(doc["path"]))
+            if not path.is_dir() or path.parent==path:
+                raise ValueError("folder unavailable")
+            disc = server.disc.open(path)
+            if self.fingerprint(disc)!=doc["inventory"]:
+                raise ValueError("source changed")
+            if doc["operation"]=="render" and not doc.get("model"):
+                raise ValueError("model missing")
+            server.disc.current=disc
+            self.action(server,dict(revision=disc.revision,dialogue_batch=doc["operation"],
+                                    locale=doc["locale"]),resume=doc)
+        except (ValueError,TypeError,KeyError,OSError,RuntimeError):
+            self.status={"state":"blocked"}
+
+    def save(self, state):
+        if self.checkpoint:
+            write_receipt(self.checkpoint,dict(self.status, state=state, **self.binding))
+
+    def action(self, server, data, *, resume=None):
         op = data["dialogue_batch"]
         revision = data.get("revision")
         disc = server.disc
@@ -60,13 +123,23 @@ class DialogueBatch:
                     return {"state":"idle"}
                 if busy and op == "stop":
                     self.stop.set()
+                    self.save("stopped")
             elif op in ("prepare","render") and not busy and not server.retiring.is_set():
                 self.stop.clear()
                 self.status = dict(state="running",revision=revision,operation=op,done=0,total=0,
                                    review=0,issues=[],locale=data["locale"])
+                if resume:
+                    for field in ("done","total","review","issues"):
+                        self.status[field]=resume[field]
+                if self.checkpoint:
+                    selected = (resume["model"] if resume else self.model_id(server.model_setup)) if op=="render" else None
+                    self.binding=dict(schema=1,path=str(disc.current.path),
+                                      inventory=self.fingerprint(disc.current),
+                                      model=selected)
                 worker = threading.Thread(target=self.run,args=(server,revision,op,data["locale"]),
                                           name="said-dialogue-batch",daemon=False)
                 try:
+                    self.worker=worker
                     worker.start()
                 except RuntimeError:
                     self.status["state"]="failed"
@@ -76,6 +149,27 @@ class DialogueBatch:
             return dict(self.status,issues=list(self.status["issues"]))
 
     def run(self, server, revision, op, locale):
+        from contextlib import nullcontext
+        guard = project_lock(self.checkpoint.parent/"dialogue-worker", "batch", write_status=False) if self.checkpoint else nullcontext()
+        try:
+            with guard:
+                with self.lock:
+                    self.save("stopped" if self.stop.is_set() else "running")
+                if self.checkpoint and op=="render":
+                    check = server.model_setup.restore_check
+                    while check and check.is_alive() and not self.stop.is_set() and not server.retiring.is_set():
+                        check.join(.25)
+                    if not server.retiring.is_set() and not self.stop.is_set() and (
+                            not self.binding["model"] or self.model_id(server.model_setup)!=self.binding["model"]):
+                        with self.lock:
+                            self.status.update(state="failed",error="model_not_ready")
+                        return
+                self.process(server,revision,op,locale)
+        except (JobLockedError,OSError,ValueError):
+            with self.lock:
+                self.status.update(state="failed",error="storage_error")
+
+    def process(self, server, revision, op, locale):
         from .text_editor import render_preview
         def call(**kw):
             return server.disc.action(dict(revision=revision, **kw))
@@ -83,7 +177,7 @@ class DialogueBatch:
             return self.stop.is_set() or server.retiring.is_set()
         state = "failed"
         try:
-            offset = 0
+            offset = self.status["done"]
             while not stopping():
                 page = call(voices=offset)
                 with self.lock:
@@ -104,6 +198,8 @@ class DialogueBatch:
                         elif not source or not target:
                             reason="translation"
                         else:
+                            if self.checkpoint and self.model_id(server.model_setup)!=self.binding["model"]:
+                                raise ValueError("model_not_ready")
                             audio = base64.b64decode(call(voice=key)["wav"],validate=True)
                             def current():
                                 fresh = call(voices=offset)["rows"]
@@ -129,6 +225,7 @@ class DialogueBatch:
                             self.status["review"] += 1
                             if len(self.status["issues"]) < 500:
                                 self.status["issues"].append([key,offset,reason])
+                        self.save("stopped" if self.stop.is_set() else "running")
                 offset += len(page["rows"])
                 if offset >= page["total"] or not page["rows"]:
                     break
@@ -146,3 +243,4 @@ class DialogueBatch:
                     pass
             with self.lock:
                 self.status["state"] = state
+                self.save("running" if state=="stopped" and not self.stop.is_set() else state)

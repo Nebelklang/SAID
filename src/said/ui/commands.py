@@ -169,6 +169,8 @@ def serve(args, *, initialized=None, model_status_provider=None):
             server.sound_studio.media_setup = server.lifecycle.media
             server.lifecycle.media.start()
         setup.start()
+        if disc and not getattr(args,"disc",None) and not getattr(args,"disc_output",None):
+            server.dialogue_batch.attach(server,data_dir())
         startup = {"url": server.url + "/?boot=" + server.boot}
         if texture:
             startup["url"] += "#/texture"

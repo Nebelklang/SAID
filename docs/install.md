@@ -131,7 +131,14 @@ model downloads can resume on the next launch. Reopen saved projects
 from the library. Browser drafts and arbitrary inference jobs cannot
 be restored automatically. Closing a tab only disconnects that tab.
 
-**Check for updates** contacts the public release list on demand.
+**Check for updates** checks signed release metadata on demand. Starting
+with 0.2.0a3, the Windows launcher includes the public verification key.
+For an earlier installation, download this version manually once.
+The default channel downloads a source ZIP and checks every filename and
+file against the signed inventory before running setup. An incomplete
+download, changed snapshot or invalid signature stops the update.
+Installations with a separate administrator-configured key use the
+detached release signatures described below.
 With a trusted signing key and a compatible Windows launcher, enable
 **Automatic SAID updates** to check when the interface opens. When you
 shut down SAID from Help, available signed updates are prepared and

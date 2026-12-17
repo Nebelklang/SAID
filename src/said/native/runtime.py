@@ -289,7 +289,17 @@ def ending_distance(path):
     active = np.flatnonzero(measured["active"])[-50:]
     if len(active)<25:
         return 1.
-    return float(np.mean(np.isfinite(measured["st"][active])))
+    return whisper_penalty(measured, active)
+
+
+def whisper_penalty(measured, active):
+    """Distinguish a sustained unvoiced ending from a short breath followed by silence."""
+    import numpy as np
+    voicing = float(np.mean(np.isfinite(measured["st"][active])))
+    # Original detection requires >80% activity. Allow a 100 ms natural release.
+    tail = measured["active"][-60:]
+    lost = max(0., .80 - float(np.mean(tail)))
+    return min(1., voicing + lost)
 
 
 def _fit_quiet(row, reference):

@@ -104,6 +104,9 @@ class Lifecycle:
             self.closing = True
             self.lock.wait_for(lambda: self.pending <= 1)
         try:
+            batch = getattr(self.server,"dialogue_batch",None)
+            if batch and batch.worker and batch.worker.is_alive():
+                raise CheckpointFailed("Dialogue batch is still running")
             projects = getattr(self.server,"browser_projects",None)
             if projects:
                 try:

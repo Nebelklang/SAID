@@ -296,6 +296,60 @@ def test_print_snapshots_share_objects_and_restore_a_copy(tmp_path, external):
         assert db.execute("SELECT COUNT(*) FROM shelf_media").fetchone()[0]==3
 
 
+@pytest.mark.parametrize("damage", ["slot", "medium"])
+def test_switch_rejects_unrestorable_book(tmp_path,damage):
+    import sqlite3
+    from said.ui import print_workspace as ui
+    projects = BrowserProjects(tmp_path, {}, None)
+    doc = ui.action(projects,dict(action="import",name="Scene.txt",medium="book"),raw_input=b"Hello")
+    doc.update(ui.action(projects,dict(doc,action="save",edits={"0":"Hallo"})))
+    with sqlite3.connect(tmp_path/"print.sqlite3") as db:
+        query = ("UPDATE print_history SET slot=12 WHERE id=?" if damage=="slot" else
+                 "UPDATE shelf_media SET medium='invalid' WHERE id=?")
+        assert db.execute(query,(doc["id"],)).rowcount
+    with pytest.raises(ValueError):
+        projects.locations.backup_plan()
+    with pytest.raises(ValueError):
+        projects.locations.checkpoint()
+    assert not ui.action(projects,dict(doc,action="backup_list"))["items"]
+
+
+def test_switch_rechecks_book_history(tmp_path):
+    import sqlite3
+    from said.ui import print_workspace as ui
+    projects = BrowserProjects(tmp_path, {}, None)
+    doc = ui.action(projects,dict(action="import",name="Scene.txt",medium="book"),raw_input=b"Hello")
+    doc.update(ui.action(projects,dict(doc,action="save",edits={"0":"Hallo"})))
+    plan = projects.locations.backup_plan()
+    with sqlite3.connect(tmp_path/"print.sqlite3") as db:
+        assert db.execute("DELETE FROM print_history WHERE id=?",(doc["id"],)).rowcount
+    with pytest.raises(ValueError,match="Book changed"):
+        projects.locations.checkpoint(project_snapshots.BackupBudget.for_switch(plan.total, plan))
+    assert not ui.action(projects,dict(doc,action="backup_list"))["items"]
+    fresh = projects.locations.backup_plan()
+    projects.locations.checkpoint(project_snapshots.BackupBudget.for_switch(fresh.total, fresh))
+    pin, = ui.action(projects,dict(doc,action="backup_list"))["items"]
+    copy = ui.action(projects,dict(doc,action="backup_copy",pin=pin["pin"]))
+    assert copy["edits"]=={"0":"Hallo"}
+
+
+def test_switch_legacy_numbered_jobs(tmp_path):
+    import json
+    projects = BrowserProjects(tmp_path, {}, None)
+    selection = dict(medium="film",game="",work="Test",edition="",season="",episode="",evidence="")
+    projects.create(dict(selection=selection,source="en",target="de",additional_targets=["fr"],text='{"line":"Try again"}'))
+    folder = next(projects.locations._available_projects())
+    start = folder/"start.json"
+    record = json.loads(start.read_bytes())
+    del record["layout"]
+    start.write_text(json.dumps(record),encoding="utf-8")
+    (folder/"job-de").rename(folder/"job")
+    (folder/"job-fr").rename(folder/"job-2")
+    plan = projects.locations.backup_plan()
+    projects.locations.checkpoint(project_snapshots.BackupBudget.for_switch(plan.total,plan))
+    assert len(BrowserProjects(tmp_path,{},None).workspaces)==2
+
+
 def test_rescue_from_corrupt_print_database(tmp_path, monkeypatch):
     from said.ui import print_workspace as ui
     projects = BrowserProjects(tmp_path, {}, None)

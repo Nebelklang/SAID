@@ -465,6 +465,16 @@ def _check_print_pages(doc, files):
         require(-1-int(i),digest)
 
 
+def _check_medium(medium):
+    if medium is not None and medium not in ("comic","manga","picturebook","book"):
+        raise ValueError("Invalid book medium")
+
+
+def _check_history_slot(slot):
+    if type(slot) is not int or not 0 <= slot < 12:
+        raise ValueError("Invalid book history slot")
+
+
 def checkpoint_print(root, budget=None, *, publish=True):
     """One SQLite read transaction per library. Each page is an independent immutable object."""
     import sqlite3
@@ -497,6 +507,7 @@ def checkpoint_print(root, budget=None, *, publish=True):
             if budget is not None:
                 budget.members.add(("print",root,key))
             medium = db.execute("SELECT medium FROM shelf_media WHERE id=?",(key,)).fetchone() if "shelf_media" in tables else None
+            _check_medium(medium[0] if medium else None)
             meta = {"schema":"said.print.backup.v1","id":key,"medium":medium[0] if medium else None,"documents":[]}
             files = {}
             def collect(item, resource=None):
@@ -528,11 +539,18 @@ def checkpoint_print(root, budget=None, *, publish=True):
                 _check_print_pages(doc, files)
                 if "print_history" in tables:
                     for history in db.execute("SELECT slot,version,cursor,plates,state FROM print_history WHERE id=?",(item,)):
+                        _check_history_slot(history[0])
                         files[item+"/history/"+str(history[0])] = put(json.dumps(history,ensure_ascii=False).encode())
                 for name, child in doc.get("children",{}).items():
                     collect(child,name)
             collect(key)
             files["start.json"] = put(json.dumps(meta,ensure_ascii=False).encode())
+            if budget is not None:
+                project = ("print",root,key)
+                if not publish:
+                    budget.fingerprints[project] = hash_json(files)
+                elif project in budget.fingerprints and hash_json(files) != budget.fingerprints[project]:
+                    raise ValueError("Book changed since backup estimate")
             pin = _manifest(vault,owner,files,budget,publish=publish)
             if publish and _read_manifest(vault,owner,pin)!=files:
                 raise ValueError("Invalid print manifest")
@@ -619,8 +637,8 @@ def restore_print(db, root, key, pin):
             doc["parent"] = mapped[key]
         studio.validate(doc)
         db.execute("INSERT INTO drafts VALUES(?,?,?,?)",(new,doc["name"],doc["version"],json.dumps(doc)))
+    _check_medium(meta["medium"])
     if meta["medium"]:
-        studio.check(meta["medium"] in ("comic","manga","picturebook","book"))
         db.execute("INSERT INTO shelf_media VALUES(?,?)",(mapped[key],meta["medium"]))
     for label, digest in files.items():
         old, kind, number = label.split("/")
@@ -628,7 +646,8 @@ def restore_print(db, root, key, pin):
         if kind=="page":
             db.execute("INSERT INTO pages VALUES(?,?,?)",(mapped[old],index,_print_read(vault,digest)))
         else:
-            studio.check(kind=="history" and 0<=index<12)
+            studio.check(kind=="history")
+            _check_history_slot(index)
             history = json.loads(_print_read(vault,digest))
             studio.check(len(history)==5 and history[0]==index)
             db.execute("INSERT INTO print_history VALUES(?,?,?,?,?,?)",(mapped[old],*history))

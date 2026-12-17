@@ -11,6 +11,22 @@ import pytest
 from said.game import profiles
 
 
+def test_local_translation_download_uses_renderer_pins(tmp_path, monkeypatch):
+    from said.core.texture_models import texture_presets
+    from said.core.model_readiness import texture_folder
+    from said.text.print_translation import MODEL_KEY, REVISION, WEIGHTS
+    from said.ui import print_workspace
+    pin, = (item for item in texture_presets() if item["id"] == MODEL_KEY)
+    assert texture_folder(pin).endswith(REVISION[:12])
+    assert len(pin["files"]) == len(WEIGHTS)
+    assert {f["filename"]:(f["size"],f["sha256"]) for f in pin["files"]} == WEIGHTS
+    for f in pin["files"]:
+        assert f["url"] == f"https://huggingface.co/{pin['repository']}/resolve/{REVISION}/{f['filename']}"
+    monkeypatch.setenv("SAID_PRINT_NLLB",str(tmp_path))
+    (tmp_path/"model.bin").write_bytes(b"partial")
+    assert print_workspace._translation_path() is None
+
+
 def test_game_caption_import_is_bound_to_verified_text(tmp_path, monkeypatch):
     from said.ui import disc_session, project_external
     game = tmp_path / "Game"
@@ -151,6 +167,15 @@ def test_game_folder_browser(tmp_path, monkeypatch, menus):
                 resume.set()
             proposal = line.get_by_text("Vorschlag einsetzen")
             proposal.wait_for(timeout=5000)
+            if menus:
+                monkeypatch.setattr(print_workspace, "_translation_path", lambda: None)
+                editor.locator("input[type=search]").first.press("Enter")
+                pw.expect(editor.locator(".translation-setup")).to_be_visible()
+                pw.expect(batch).to_be_hidden()
+                pw.expect(proposal).to_be_visible()
+                monkeypatch.setattr(print_workspace, "_translation_path", lambda: "fixture")
+                editor.locator(".translation-setup button").click()
+                pw.expect(batch).to_be_visible()
             pw.expect(line.locator(".draft-warning")).to_have_count(int(menus))
             page.once("dialog", lambda dialog: dialog.dismiss())
             proposal.click(timeout=5000)

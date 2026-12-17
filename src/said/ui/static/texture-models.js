@@ -1,6 +1,16 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
 import {button,el,field,icon} from "./dom.js";
 
+export function translationSetup(session,l) {
+  if(session?.toolset==="text")return el("small",{},l(
+    "Für lokale Vorschläge zuerst speichern, SAID schließen und mit Choose-SAID.cmd Sprache oder Studio wählen.",
+    "For local suggestions, save your work, close SAID and choose Speech or Studio in Choose-SAID.cmd."));
+  if(!session?.model_setup || session.model_setup.read_only || session.paired_device)
+    return el("small",{},l("NLLB am SAID-PC einrichten.","Set up NLLB on the SAID computer."));
+  return el("a",{href:"/#/models/translation",target:"_blank",rel:"noopener noreferrer"},
+    l("NLLB einrichten (neuer Tab)","Set up NLLB (new tab)"));
+}
+
 export function taskName(key,l) {
   return ({
     svg:l(saidGermanCopy["texture-models.convert_to_vector_art_svg"],"Convert to vector art · SVG"),
@@ -107,11 +117,13 @@ export function textureTools({l,t,size,inputs,send,demo,inspect,checkMessage}) {
     const card=el("details",{className:"texture-card"},
       el("summary",{},icon(({ocr:"text",layers:"layers"})[pin.task]||"texture"),
         el("span",{},taskName(pin.task,l),el("small",{},pin.name)),state),
-      el("div",{className:"stack"},pin.note && el("p",{},pin.note),
+      el("div",{className:"stack"},pin.task==="print-translation"?el("p",{},l(
+        "Für deutsche Übersetzungsvorschläge auf der CPU. Nur nichtkommerziell (CC BY-NC 4.0). Vorhandenen Ordner speichern oder herunterladen und danach den geprüften Pfad übernehmen und speichern. Im Editor erneut prüfen.",
+        "German translation suggestions on CPU. Noncommercial only (CC BY-NC 4.0). Save an existing folder or download, copy the verified path and save it. Check again in the editor.")):pin.note && el("p",{},pin.note),
         pin.markers?.length && el("details",{},el("summary",{},l(saidGermanCopy["texture-models.expected_files"],"Expected files")),
           pin.markers.map(name=>el("code",{},name))) || null,
         field(t("modelSetup.existing"),existing),
-        pin.task!=="print-translation"&&field(t("modelSetup.destination"),dir),
+        field(t("modelSetup.destination"),dir),
         download ? [files(pin),el("div",{className:"row"},
           data.suggested_folder && button(l(saidGermanCopy["texture-models.use_said_folder"],"Use SAID folder"),()=>{
             dir.value=data.suggested_folder;dir.dispatchEvent(new Event("input"));dir.focus();
@@ -177,6 +189,18 @@ export function textureTools({l,t,size,inputs,send,demo,inspect,checkMessage}) {
       list.replaceChildren();
       cards.clear();
       for(const pin of presets) add(pin,data);
+      if(location.hash==="#/models/translation"){
+        const pin=presets.find(p=>p.task==="print-translation");
+        const row=pin && cards.get(pin.id);
+        if(row){
+          catalog.open=row.card.open=true;
+          requestAnimationFrame(()=>{
+            if(!row.card.isConnected || location.hash!=="#/models/translation")return;
+            row.card.querySelector("summary").focus({preventScroll:true});
+            row.card.scrollIntoView({block:"start"});
+          });
+        }
+      }
     }
     showScan(data.model_scan,init);
     for(const [id,row] of cards) {

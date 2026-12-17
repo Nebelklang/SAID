@@ -1,4 +1,5 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
+import {translationSetup} from "./texture-models.js";
 import {openMix} from "./game-mix.js";
 import {scenePanel} from "./scene-search.js";
 import {flagDraft,button,downloadJSON,el,field,icon,pageTail,voicePreference} from "./dom.js";
@@ -142,7 +143,7 @@ async function recordingExcerpt(blob, clock){
   return new Blob([takeWav(buffer,first,stop).bytes],{type:"audio/wav"});
 }
 
-export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portTake=null){
+export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portTake=null,setupSession=null){
   const state=stateFor(ws,scope);
   const title=l(saidGermanCopy["text-editor.edit_dialogue"],"Edit dialogue");
   const status=el("small",{role:"status"});
@@ -848,9 +849,14 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       "NLLB-200 · Noncommercial only. Drafts German suggestions locally across all pages, including filtered rows. Existing text is preserved. Review each line before saving.")),
     batchStart,batchStop,batchStatus,exceptions,issueNav,
     retrySkipped);
+  const setup=el("div",{className:"translation-setup",hidden:true},
+    el("small",{},l("Du kannst direkt selbst übersetzen. Für neue deutsche Vorschläge ist die lokale Übersetzung noch nicht bereit.",
+      "You can translate manually. Local translation is not ready for new German suggestions.")),
+    el("div",{className:"row"},translationSetup(setupSession,l),
+      button(l("Erneut prüfen","Check again"),()=>load(state.offset))));
   const panel=el("details",{className:"stack text-editor"},
     el("summary",{},icon("text"),el("span",{},title),el("small",{},ws.source_locale+" → "+ws.target_locale),badge),
-    sourcePanel,banner,batch,tools,local,status,list);
+    sourcePanel,banner,setup,batch,tools,local,status,list);
   panel.addEventListener("toggle",()=>{if(!panel.open){drafting=false;stop();}});
   const observer=new MutationObserver(()=>{
     if(!panel.isConnected){stop();observer.disconnect();}
@@ -916,6 +922,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         ...(voiceFilter?{voice_filter:voiceFilter}:{})});
       if(!panel.isConnected)return;
       state.offset=page.offset;
+      setup.hidden=!page.translation_setup;
       batch.hidden=!(page.subtitle_language||page.game_text_language);
       if(page.game_text_language){
         batch.querySelector("summary").textContent=l("Spieltexte übersetzen","Translate game text");

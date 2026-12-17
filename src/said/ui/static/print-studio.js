@@ -1,4 +1,5 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
+import {translationSetup} from "./texture-models.js";
 import {outline, adjustRegion, colorDialog, lineDialog} from "./print-region.js";
 import {flagDraft, el, button, downloadBlob, bindTranslation} from "./dom.js";
 
@@ -929,7 +930,14 @@ export function printStudio(session,request,initial,kind,types) {
         backCheck(index,language,()=>doc.epub?(doc.edits[doc.cursor]?translated(doc.cursor,doc.lines[2*doc.cursor]):""):showTarget().value),
         bar(button(copy(saidGermanCopy["print-studio.generate_local_draft"],"Generate local draft"),()=>ask(true)),
           button(copy(saidGermanCopy["print-studio.unload_model"],"Unload model"),()=>run(async()=>{await api("unload");message(status,()=>tr(saidGermanCopy["print-studio.model_unloaded"],"Model unloaded"));})))) :
-        el("p",{},copy(saidGermanCopy["print-studio.set_the_local_nllb_folder_under_models_texture_ai_fo"],"Set the local NLLB folder under Models › Texture AI for short sentences. Manual editing is available.")),results);
+        el("div",{className:"row"},translationSetup(session,copy),
+          button(copy("Erneut prüfen","Check again"),()=>run(async()=>{
+            await save();
+            localMT=(await api("list")).local_mt;
+            if(!localMT)throw Error(tr("Kein NLLB-Ordner eingerichtet. Du kannst von Hand übersetzen.",
+              "No NLLB folder configured. You can translate manually."));
+            if(doc.pages.length)fields();else book();
+          }))),results);
     return panel;
   }
   function referenceLabel(row){

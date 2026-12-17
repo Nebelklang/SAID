@@ -676,6 +676,12 @@ def _sources():
     yield (key, name, "layers", layered[3], layered[4], note, "model/", (), shared)
 
 
+    yield (MODEL_KEY, "NLLB-200 · 1.3B CT2 int8", "print-translation",
+           "OpenNMT/nllb-200-distilled-1.3B-ct2-int8", REVISION,
+           _said_display_copy['core.texture_models.message_13'], "", (),
+           tuple((name, size, digest) for name, (size, digest) in WEIGHTS.items()))
+
+
 def texture_presets():
     """Return fresh JSON-ready data. Empty files indicate local selection only."""
     presets = {}
@@ -707,14 +713,4 @@ def texture_presets():
             "files": files,
             "markers": list(markers) or [item["filename"] for item in files],
         }
-    presets[MODEL_KEY] = {
-        "id": MODEL_KEY,
-        "name": "NLLB-200 · 1.3B CT2 int8",
-        "task": "print-translation",
-        "repository": "OpenNMT/nllb-200-distilled-1.3B-ct2-int8",
-        "revision": REVISION,
-        "files": [],
-        "markers": list(WEIGHTS),
-        "note": _said_display_copy['core.texture_models.message_13'],
-    }
     return list(presets.values())

@@ -501,7 +501,7 @@ function readRoute() {
   if (session.browser_projects && print) return {view:"print",draft:print[1],medium:print[2]};
   if (session.texture && location.hash === "#/texture") return {view:"texture"};
   if (location.hash === "#/inventory") return {view:"inventory"};
-  if ((session.model_setup || session.demo_models) && location.hash === "#/models") return {view: "models"};
+  if ((session.model_setup || session.demo_models) && ["#/models","#/models/translation"].includes(location.hash)) return {view: "models"};
   const match = /^#\/p\/([a-f0-9]{20})\/(inbox|progress|bible)(?:\/([A-Za-z0-9][A-Za-z0-9._:-]{0,119}))?$/.exec(location.hash);
   if (match && session.workspaces.some(ws => ws.id === match[1])) {
     const sandbox=session.workspaces.find(ws=>ws.id===match[1]).sandbox;
@@ -2511,7 +2511,8 @@ function progressShell() {
         project && !route.card && canEditText(ws) &&
           textEditor(request,base(ws.id)+"/text-editor",ws,bilingual,openAgent,()=>refreshProgress(),session.draft_scope,
             session.sound_studio && ws.import_format==="fcproj" ? recordingDesk(ws,request,t):null,
-            session.mod_port && ws.import_format==="fcproj" ? preparePortTake:null),
+            session.mod_port && ws.import_format==="fcproj" ? preparePortTake:null,
+            ws.sandbox?null:session),
         project && !route.card && (ws.start?.medium==="game" || (ws.sandbox && !ws.sandbox.screen)) &&
           gameAddons({session,request,workspace:ws,id:ws.id,
             showVideo:name=>openVideoFilter(ws,"all","",name),alive:()=>route.project===ws.id && !route.card && route.view==="progress"}),

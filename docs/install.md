@@ -111,6 +111,14 @@ extra installs libraries only. Under **Models > Texture AI**, choose
 If the files are missing, use manual regions. A separate download
 requires the user's decision and the applicable model terms.
 
+For German text suggestions, start with **Speech** or **Studio**. From the
+editor, **Set up NLLB (new tab)** opens the NLLB-200 card. Save an existing
+OpenNMT 1.3B CT2 int8 folder or choose a destination and review the 1.40 GB
+download before confirming. After verification, copy the path to the form,
+save it and select **Check again** in the editor. The model runs locally on
+CPU for noncommercial use (CC BY-NC 4.0). Review every suggestion. Manual
+translation and previously saved suggestions remain available without a model.
+
 For layered PSD, EPUB preview or local translation, review the separate
 `print-psd`, `print-reader` and `print-translation` extras in `pyproject.toml`.
 None conveys rights to third-party weights, pictures or voices.

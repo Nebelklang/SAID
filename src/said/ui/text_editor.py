@@ -196,21 +196,25 @@ def handle(handler, ws, data):
                 if language:
                     from .print_workspace import _translation_path
                     from ..text.print_translation import MAX_PARAGRAPH
-                    if _translation_path():
-                        from .project_external import CUES, GAME_TEXT
-                        fmt = getattr(projects, "import_formats", {}).get(ws.id)
-                        medium = (getattr(ws, "start", None) or {}).get("medium")
-                        if medium in ("film", "episode") or (medium == "game" and (
-                                getattr(ws, "media", None) or fmt in CUES or fmt in GAME_TEXT)):
+                    available = bool(_translation_path())
+                    if not available:
+                        page["translation_setup"] = True
+                    from .project_external import CUES, GAME_TEXT
+                    fmt = getattr(projects, "import_formats", {}).get(ws.id)
+                    medium = (getattr(ws, "start", None) or {}).get("medium")
+                    if medium in ("film", "episode") or (medium == "game" and (
+                            getattr(ws, "media", None) or fmt in CUES or fmt in GAME_TEXT)):
+                        if available:
                             page["game_text_language" if medium == "game" and fmt in GAME_TEXT
-                                 else "subtitle_language"] = language
-                            issues = {}
-                            proposals = _suggestions(root, items, issues=issues)
-                            for item in items:
-                                if not item["text"] and not item.get("reference") and item["id"] in proposals:
-                                    item["suggestion"] = proposals[item["id"]]
-                                elif item["id"] in issues:
-                                    item["draft_issue"] = issues[item["id"]]
+                             else "subtitle_language"] = language
+                        issues = {}
+                        proposals = _suggestions(root, items, issues=issues)
+                        for item in items:
+                            if not item["text"] and not item.get("reference") and item["id"] in proposals:
+                                item["suggestion"] = proposals[item["id"]]
+                            elif item["id"] in issues:
+                                item["draft_issue"] = issues[item["id"]]
+                    if available:
                         for item, row in zip(items, rows[offset:offset+20]):
                             if (not row.get("tokens") and row["source"].strip()
                                     and len(row["source"]) <= MAX_PARAGRAPH and not item.get("preserve_target")):

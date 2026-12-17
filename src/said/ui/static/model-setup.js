@@ -415,9 +415,8 @@ export function modelSetupView({t, request, session, demo}) {
       el("summary",{},l("Installierte Werkzeuge","Installed tools")+" · "+({text:"1 Text",speech:l("2 Spracherkennung","2 Speech"),studio:"3 Studio"})[session.toolset]),
       el("p",{},l("Spiel vertonen? Studio enthält die Werkzeuge. Für Text brauchst du kein Sprachmodell. Für Aufnahmen wähle eine Spracherkennung und für neue KI-Stimmen ein Sprachmodell. Vorhandene Modelle kannst du direkt auswählen.",
         "Dubbing a game? Studio includes the tools. Text editing needs no voice model. Choose one recognizer for recordings and one voice model for generated speech. You can select existing models.")),
-      el("p",{},l("Zum Wechseln SAID schließen und im entpackten Ordner im Terminal ausführen. Projekte bleiben erhalten.",
-        "To switch, close SAID and run this in the extracted folder. Projects are kept.")),
-      el("code",{},".\\Start-SAID.cmd --features choose")),
+      el("p",{},l("Für lokale Übersetzungsvorschläge wähle Sprache oder Studio. Zum Wechseln SAID schließen und Choose-SAID.cmd im entpackten Ordner öffnen. Projekte bleiben erhalten.",
+        "For local translation suggestions choose Speech or Studio. To switch, close SAID and open Choose-SAID.cmd in the extracted folder. Projects are kept."))),
     message,restored,queue,pause,hardware,advice,benchmark.panel,extra.panel,form,reverb,status,retry);
   if(!demo && !session?.model_setup?.read_only){
     const text=el("textarea",{rows:2,maxLength:400,placeholder:l(saidGermanCopy["model-setup.enter_spoken_words_only"],"Enter spoken words only")});

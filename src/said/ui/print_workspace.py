@@ -47,11 +47,18 @@ class TranslationUnavailable(Exception):
 
 
 def _translation_path():
-    from said.core.model_setup import configured_texture_model
-    from said.text.print_translation import MODEL_KEY
+    from said.core.model_setup import _local_path, configured_texture_model
+    from said.text.print_translation import MODEL_KEY, WEIGHTS
+    from pathlib import Path
+    from importlib.util import find_spec
 
     try:
-        return os.environ.get("SAID_PRINT_NLLB") or configured_texture_model(MODEL_KEY)
+        path = _local_path(os.environ.get("SAID_PRINT_NLLB") or None) or configured_texture_model(MODEL_KEY)
+        if not path or not all(find_spec(name) for name in ("ctranslate2", "tokenizers")):
+            return None
+        if any((Path(path)/name).stat().st_size != size for name,(size,_) in WEIGHTS.items()):
+            return None
+        return path
     except (OSError, ValueError):
         return None
 

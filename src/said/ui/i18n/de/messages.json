@@ -13,7 +13,7 @@
   "core.texture_models.message_10": "ONNX-Konvertierung für Comic-Textregionen. Ausgabe und Maskengenauigkeit im SDK ungeprüft.",
   "core.texture_models.message_11": "Nur Pfadwahl für den vorhandenen PyTorch-Checkpoint. Kein automatisches Laden und keine SDK-Integration.",
   "core.texture_models.message_12": "Maskengestützte Reparatur mit Diffusers. SDK nutzt aktuell OpenCV. Lizenz und Bildtreue vor Einsatz prüfen.",
-  "core.texture_models.message_13": "Comics und Bücher · CPU · CC BY-NC 4.0 · nur nichtkommerzielle Entwürfe. Vor dem ersten Vorschlag prüft SAID die lokalen Dateien per SHA-256.",
+  "core.texture_models.message_13": "Spieltexte, Untertitel, Comics und Bücher · CPU · CC BY-NC 4.0 · nur nichtkommerzielle Entwürfe. Vor dem ersten Vorschlag prüft SAID die lokalen Dateien per SHA-256.",
   "epub_reader.message_1": "Buchstile fehlen. Für die Formatvorschau die SDK-Option print-reader installieren.",
   "epub_reader.message_2": "Ein Stylesheet wurde ausgelassen.",
   "epub_reader.message_3": "Abweichende Sprachangaben. Vorschau verwendet xml:lang.",

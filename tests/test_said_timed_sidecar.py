@@ -5,6 +5,45 @@ from said.dialogue.subtitles import parse_cues
 from said.ui import audiobook
 
 
+def test_translator_cache_rechecks_replaced_model(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from said.ui import print_workspace as ui
+    from said.text import print_translation as mt
+
+    root = tmp_path.resolve()
+    name = "config.json"
+    config = root / name
+    config.write_bytes(b"ok")
+    calls = []
+    def load(path):
+        calls.append(path)
+        if config.read_bytes() != b"ok":
+            raise mt.ModelFileError(name)
+        return len(calls)
+
+    monkeypatch.delenv("SAID_PRINT_NLLB", raising=False)
+    monkeypatch.setattr(ui, "_translation_path", lambda: str(root))
+    monkeypatch.setattr(mt, "WEIGHTS", {name:(2,"")})
+    monkeypatch.setattr(mt, "CpuTranslator", load)
+    projects = SimpleNamespace()
+    def translate():
+        return ui._local_translation(projects, {"noncommercial":True}, lambda model: model)
+    assert translate() == translate() == 1
+    replacement = root / "new"
+    replacement.write_bytes(b"no")
+    replacement.replace(config)
+    with pytest.raises(ui.TranslationUnavailable) as failure:
+        translate()
+    assert failure.value.details == {"reason":"translation_file", "file":name}
+    assert projects._print_translator == (None,None)
+    config.write_bytes(b"ok")
+    assert translate() == 3
+    with pytest.raises(ui.TranslationUnavailable) as invalid:
+        ui._local_translation(projects, {"noncommercial":True}, lambda _: int("invalid"))
+    assert invalid.value.reason == "translation_unavailable"
+
+
 def test_subtitle_issue_survives_reload_and_success_wins(tmp_path, monkeypatch):
     from said.ui import text_editor as editor
     from said.text import print_translation as mt

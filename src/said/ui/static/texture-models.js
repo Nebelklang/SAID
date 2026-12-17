@@ -11,6 +11,23 @@ export function translationSetup(session,l) {
     l("NLLB einrichten (neuer Tab)","Set up NLLB (new tab)"));
 }
 
+export function translationRepair(node,error,session,l){
+  const info=error.body;
+  if(!["translation_file","translation_changed","translation_setup"].includes(info?.reason))return false;
+  const cause=info.reason==="translation_file"?
+    l("Die Prüfung dieser NLLB-Datei ist fehlgeschlagen: ","This NLLB file failed verification: "):
+    info.reason==="translation_changed"?
+      l("NLLB wurde beim Laden geändert. Bitte erneut versuchen.","NLLB changed while loading. Try again."):
+      l("NLLB konnte nicht geladen werden.","NLLB could not load.");
+  node.replaceChildren(el("span",{className:"translation-repair"},cause,info.file&&el("code",{},info.file),el("br"),
+    info.override?l("SAID_PRINT_NLLB hat Vorrang. Prüfe diesen Ordner oder entferne die Vorgabe und starte SAID neu.",
+      "SAID_PRINT_NLLB takes priority. Check that folder or remove the override and restart SAID."):
+    [l("Prüfe die Modelldateien. Bei Abweichungen in einen leeren Ordner herunterladen, den neuen Pfad speichern und hier erneut versuchen. ",
+      "Check the model files. If they differ, download into an empty folder, save the new path and retry here. "),
+      translationSetup(session,l)]));
+  return true;
+}
+
 export function taskName(key,l) {
   return ({
     svg:l(saidGermanCopy["texture-models.convert_to_vector_art_svg"],"Convert to vector art · SVG"),

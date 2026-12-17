@@ -1,5 +1,5 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
-import {translationSetup} from "./texture-models.js";
+import {translationSetup,translationRepair} from "./texture-models.js";
 import {outline, adjustRegion, colorDialog, lineDialog} from "./print-region.js";
 import {flagDraft, el, button, downloadBlob, bindTranslation} from "./dom.js";
 
@@ -183,7 +183,7 @@ export function printStudio(session,request,initial,kind,types) {
     root.setAttribute("aria-busy","true");
     root.inert=true;
     try{message(status,()=>tr(saidGermanCopy["print-studio.working_"],"Working …")); if(saving) await saving; await fn(); if(status.textContent===tr(saidGermanCopy["print-studio.working_"],"Working …")) message(status,()=>tr(saidGermanCopy["print-studio.ready"],"Ready"));}
-    catch(error){showError(status,error); status.classList.add("warning");}
+    catch(error){if(!translationRepair(status,error,session,copy))showError(status,error); status.classList.add("warning");}
     finally{
       root.inert=false; busy=false;
       root.removeAttribute("aria-busy");

@@ -94,8 +94,8 @@ def _local_draft(handler, root, data):
             value = mt._local_translation(getattr(handler.server, "browser_projects", None) or handler.server,
                 data, lambda model: model.translate(sources, source_language=SOURCES[language],
                                                     target_language="deu_Latn", **({"rejected": rejected} if batch else {})))
-    except mt.TranslationUnavailable:
-        return handler.json({"error":"translation_unavailable"},422)
+    except mt.TranslationUnavailable as exc:
+        return handler.json({"error":"translation_unavailable", **exc.details},422)
     finally:
         mt._gate.release()
     with project_lock(root,"web-text-draft",write_status=False,thread_wait=_EDITOR_WAIT):

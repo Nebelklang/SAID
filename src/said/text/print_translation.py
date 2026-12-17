@@ -44,6 +44,10 @@ def source_key(locale):
     return code if code in SOURCES else None
 
 
+class ModelFileError(ValueError):
+    """Only expose the public catalogue filename to clients."""
+
+
 class CpuTranslator:
     """Expose the SDK translator contract for a pinned, CPU-only CTranslate2 model."""
 
@@ -53,9 +57,12 @@ class CpuTranslator:
 
         files = {}
         for name, (size, digest) in WEIGHTS.items():
-            raw = read_stable_bytes(Path(root) / name, limit=size)
+            try:
+                raw = read_stable_bytes(Path(root) / name, limit=size)
+            except (OSError, ValueError) as exc:
+                raise ModelFileError(name) from exc
             if hash_bytes(raw) != digest:
-                raise ValueError("Model identity mismatch")
+                raise ModelFileError(name)
             files[name] = raw
         self.tokenizer = Tokenizer.from_str(files.pop("tokenizer.json").decode())
         self.model = Translator(

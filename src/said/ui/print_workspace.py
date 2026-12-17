@@ -43,7 +43,14 @@ def _reader():
 
 
 class TranslationUnavailable(Exception):
-    pass
+    def __init__(self, reason="translation_unavailable", filename=None):
+        super().__init__(reason)
+        self.reason = reason
+        self.details = {"reason":reason}
+        if filename:
+            self.details["file"] = filename
+        if os.environ.get("SAID_PRINT_NLLB"):
+            self.details["override"] = True
 
 
 def _translation_path():
@@ -66,17 +73,35 @@ def _translation_path():
 def _local_translation(projects, data, compute):
     """Shared by the print and dialogue editors while holding the model gate."""
     from ..core.model_setup import _local_path
-    from ..text.print_translation import CpuTranslator
+    from ..text.print_translation import CpuTranslator, ModelFileError, WEIGHTS
+    from ..core.model_readiness import PinnedDownload
+    from pathlib import Path
 
-    path = _translation_path()
-    if not path or data.get("noncommercial") is not True:
+    if data.get("noncommercial") is not True:
         raise TranslationUnavailable
+    path = _translation_path()
+    if not path:
+        projects._print_translator = (None, None)
+        raise TranslationUnavailable("translation_setup")
+    def signature():
+        return path, tuple(PinnedDownload.stamp(Path(path)/name) for name in WEIGHTS)
     try:
         path = _local_path(str(path))
         key, model = getattr(projects, "_print_translator", (None, None))
-        if key != path:
+        current = signature()
+        if key != current:
+            projects._print_translator = (None, None)
+            model = None
             model = CpuTranslator(path)
-            projects._print_translator = (path, model)
+            if current != signature():
+                raise TranslationUnavailable("translation_changed")
+            projects._print_translator = (current, model)
+    except ModelFileError as exc:
+        raise TranslationUnavailable("translation_file", str(exc)) from exc
+    except (ValueError, RuntimeError, ImportError, OSError) as exc:
+        projects._print_translator = (None, None)
+        raise TranslationUnavailable("translation_setup") from exc
+    try:
         return compute(model)
     except (ValueError, RuntimeError, ImportError, OSError) as exc:
         raise TranslationUnavailable from exc
@@ -1162,9 +1187,10 @@ def handle(handler, data, *, length=None):
             )
         except (RegionOutsidePage, studio.BookMarkupError) as exc:
             handler.json({"error": str(exc), "error_en": exc.english}, 422)
-        except TranslationUnavailable:
+        except TranslationUnavailable as exc:
             handler.json(
                 {
+                    **exc.details,
                     "error": _said_display_copy['ui.print_workspace.message_9'], "error_en": "Local translation unavailable. Check the model folder, checksums, language pair and text length."
                 },
                 422,

@@ -1,5 +1,5 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
-import {translationSetup} from "./texture-models.js";
+import {translationSetup,translationRepair} from "./texture-models.js";
 import {openMix} from "./game-mix.js";
 import {scenePanel} from "./scene-search.js";
 import {flagDraft,button,downloadJSON,el,field,icon,pageTail,voicePreference} from "./dom.js";
@@ -831,7 +831,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       }
       batchStatus.textContent=(drafting?l("Fertig","Done"):l("Pausiert","Paused"))+" · "+count+l(" neu · "," new · ")+skipped+l(" übersprungen"," skipped");
     }catch(e){
-      batchStatus.textContent=l("Angehalten. Gespeicherte Vorschläge bleiben erhalten. ","Stopped. Saved suggestions are kept. ")+message(e);
+      if(!translationRepair(batchStatus,e,setupSession,l))batchStatus.textContent=l("Angehalten. Gespeicherte Vorschläge bleiben erhalten. ","Stopped. Saved suggestions are kept. ")+message(e);
     }finally{
       drafting=false;batchStop.hidden=true;
       try{
@@ -1101,6 +1101,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         localResult.replaceChildren(previewDraft(result.draft));
         if(!input.value.trim() && !item.text && !changedSource)localResult.append(use);
       }catch(e){
+        if(translationRepair(localResult,e,setupSession,l))return;
         localResult.textContent=e.message==="busy"?l(saidGermanCopy["text-editor.model_busy_try_again_later_"],"Model busy. Try again later."):
           e.message==="translation_unavailable"?l(saidGermanCopy["text-editor.check_nllb_setup_or_use_a_shorter_sentence_"],"Check NLLB setup or use a shorter sentence."):message(e);
       }finally{translate.disabled=false;}

@@ -43,6 +43,7 @@ function letteringChange(row,target){
   return drop;
 }
 const drafts=new Map();
+const timers=new WeakMap();
 const trials=new Set();
 addEventListener("beforeunload",event=>{
   if(!trials.size&&!drafts.size)return;
@@ -112,13 +113,14 @@ export function printStudio(session,request,initial,kind,types) {
       else if(dirty && !confirm(tr(saidGermanCopy["print-studio.replace_unsaved_changes_with_the_saved_version_"],"Replace unsaved changes with the saved version?"))) return;
       const next=await api("open",{id});
       if(doc?.id===id){
-        clearTimeout(timer);
+        clearTimeout(timers.get(doc));
         drafts.delete(id);
         flagDraft(drafts,drafts.size>0);
       }
       await open(drafts.get(id)||next);
     }))),status,el("div",{className:"pending-trials",hidden:true}),editor);
-  let doc,dirty=false,busy=false,timer,selected=0,image,canvas,controls,proof,refs;
+  let currentHash=location.hash;
+  let doc,dirty=false,busy=false,selected=0,image,canvas,controls,proof,refs;
   const pending=root.querySelector(".pending-trials");
   let jumpTrial;
   const trialKey=r=>JSON.stringify([r.source,r.target,r.x,r.y,r.w,r.h]);
@@ -225,16 +227,22 @@ export function printStudio(session,request,initial,kind,types) {
     status.classList.remove("warning");
     controls?.querySelector(".print-edit-error")?.replaceChildren();
     message(status,()=>tr(saidGermanCopy["print-studio.unsaved"],"Unsaved"));
-    clearTimeout(timer);
-    timer=setTimeout(()=>{
-      if(!busy) save().catch(error=>{
+    clearTimeout(timers.get(doc));
+    scheduleSave();
+    if(proof){proof.hidden=true;proof.release?.();proof.replaceChildren();}
+  }
+  function scheduleSave(){
+    const current=doc;
+    timers.set(current,setTimeout(()=>{
+      if(current!==doc || drafts.get(current.id)!==current)return;
+      if(busy){scheduleSave();return;}
+      save().catch(error=>{
         if(busy)return;
         showError(status,error);
         const hint=controls?.querySelector(".print-edit-error");
         if(hint)showError(hint,error);
       });
-    },1300);
-    if(proof){proof.hidden=true;proof.release?.();proof.replaceChildren();}
+    },1300));
   }
   function persist(edits){
     return api("save",{...identity(),edits,cursor:doc.cursor,direction:doc.direction,bible:doc.bible,resume:doc.resume});
@@ -260,7 +268,7 @@ export function printStudio(session,request,initial,kind,types) {
     if(doc.pages.length)fields();else book();
   }
   async function save(){
-    clearTimeout(timer);
+    clearTimeout(timers.get(doc));
     if(saving) await saving;
     if(!dirty) return;
     if(doc.pages.length)for(const rows of Object.values(doc.edits))for(const row of rows){
@@ -277,8 +285,9 @@ export function printStudio(session,request,initial,kind,types) {
     );
     try{await saving;}
     finally{saving=null;}
-    if(sent!==revision) return;
+    if(sent!==revision || drafts.get(doc.id)!==doc) return;
     dirty=false;
+    rememberPosition();
     drafts.delete(doc.id);
     flagDraft(drafts,drafts.size>0);
     message(status,()=>tr(saidGermanCopy["print-studio.saved_version_"],"Saved · Version ")+doc.version);
@@ -421,14 +430,36 @@ export function printStudio(session,request,initial,kind,types) {
     for(const key of Object.keys(fontOptions))if(!missing.has(key)&&!extraFonts[key])offer(key);
     return panel.children.length>2?panel:null;
   }
+  function rememberPosition(opened=false){
+    if(!root.isConnected || location.hash!==currentHash || !/^#\/print(?:\/|$)/.test(currentHash))return;
+    const destination="#/print/"+doc.id;
+    if(!opened && (currentHash!==destination || dirty))return;
+    const position=doc.pages.length?[doc.id,doc.version,doc.cursor,selected].join("/"):null;
+    if(currentHash===destination && history.state?.printPosition===position)return;
+    try{
+      history.replaceState({...history.state,printPosition:position},"",destination);
+      currentHash=destination;
+    }catch{
+      // History throttling must never turn a successful save into a failed one.
+    }
+  }
   async function open(next){
     proof?.release?.();
     image?.close();
     image=null;
     doc=next;
-    dirty=drafts.has(doc.id);
+    dirty=drafts.get(doc.id)===doc;
+    if(dirty){
+      clearTimeout(timers.get(doc));
+      scheduleSave();
+    }
     selected=0;
     const pages=doc.pages.length>0;
+    if(pages && typeof history.state?.printPosition==="string"){
+      const [id,version,cursor,index]=history.state.printPosition.split("/");
+      if(id===doc.id && version===String(doc.version) && cursor===String(doc.cursor) &&
+         Number.isInteger(Number(index)) && rows()[Number(index)]) selected=Number(index);
+    }
     const pictorial=doc.epub&&!Object.keys(doc.epub).length;
     // EPUB keys retain paragraph gaps for exact round trips. Only editable
     // positions participate in navigation and in suggestion labels.
@@ -547,6 +578,7 @@ export function printStudio(session,request,initial,kind,types) {
       el("details",{},el("summary",{},copy(saidGermanCopy["print-studio.source"],"Source")),"SHA-256 · "+doc.sha256)].filter(Boolean));
     await show();
     editor.hidden=false;
+    rememberPosition(true);
     message(status,()=>dirty?tr(saidGermanCopy["print-studio.local_draft_with_unsaved_changes"],"Local draft with unsaved changes"):tr(saidGermanCopy["print-studio.ready_version_"],"Ready · Version ")+doc.version);
   }
   const baseLanguage=code=>code?.toLowerCase().split(/[-_]/)[0];
@@ -1831,6 +1863,7 @@ export function printStudio(session,request,initial,kind,types) {
   }
   function fields(openEffects=false,readingProof=null){
     showTrials();
+    rememberPosition();
     const list=rows(), row=list[selected];
     const polygon=bar();
     function drawPoints(){
@@ -3017,8 +3050,13 @@ export function printStudio(session,request,initial,kind,types) {
   message(status,copy(saidGermanCopy["print-studio.loading_drafts_you_can_already_choose_a_file_"],"Loading drafts. You can already choose a file."));
   list(initial).then(async()=>{
     if(initial && root.isConnected && !busy && !doc){
-      if(library.value!==initial)throw Error(tr(saidGermanCopy["print-studio.draft_not_found_"],"Draft not found."));
-      await run(async()=>open(drafts.get(initial)||await api("open",{id:initial})));
+      await run(async()=>{
+        const next=drafts.get(initial)||await api("open",{id:initial});
+        if(next.parent)library.value=next.parent;
+        if(!library.value || library.value!==(next.parent||initial))
+          throw Error(tr(saidGermanCopy["print-studio.draft_not_found_"],"Draft not found."));
+        await open(next);
+      });
       return;
     }
     if(!busy&&!doc)message(status,library.value?copy(saidGermanCopy["print-studio.drafts_loaded_"],"Drafts loaded."):

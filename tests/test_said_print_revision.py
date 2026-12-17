@@ -53,7 +53,8 @@ def test_preview_only_replaces_one_region(tmp_path,monkeypatch):
     assert action("open",id=key)["edits"]["0"] == regions
 
 
-def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch):
+@pytest.mark.parametrize("scenario", ["trial", "reload"])
+def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch, scenario):
     import os
     import threading
     from pathlib import Path
@@ -88,6 +89,39 @@ def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch)
             page.goto(server.url + "/?boot=" + server.boot)
             page.evaluate("id=>location.hash='#/print/'+id",key)
             studio = page.locator(".print-studio")
+            if scenario == "reload":
+                editor = studio.get_by_label("Zieltext", exact=True)
+                studio.get_by_role("heading",name="demo.png",exact=True).wait_for()
+                studio.get_by_label("Lokale Datei").set_input_files(
+                    {"name":"story.txt","mimeType":"text/plain","buffer":b"Hello"})
+                studio.get_by_role("button",name="Importieren",exact=True).click()
+                studio.get_by_role("heading",name="story.txt",exact=True).wait_for()
+                editor.fill("Erster Entwurf")
+                address = page.url.split("#")[-1]
+                assert address.startswith("/print/") and address != "/print/" + key
+                studio.get_by_role("link",name="Zur Bibliothek").click()
+                pw.expect(studio).to_have_count(0)
+                page.go_back()
+                pw.expect(editor).to_have_value("Erster Entwurf")
+                editor.fill("Neuere Fassung")
+                pw.expect(studio.locator(".print-status")).to_contain_text("Gespeichert")
+                page.reload()
+                pw.expect(editor).to_have_value("Neuere Fassung")
+                studio.get_by_label("Entwurf", exact=True).select_option(key)
+                studio.get_by_role("button",name="Öffnen",exact=True).click()
+                studio.get_by_role("heading",name="demo.png",exact=True).wait_for()
+                assert page.url.endswith("#/print/" + key)
+                region = studio.get_by_role("combobox",name="Bereich",exact=True)
+                region.select_option("1")
+                page.reload()
+                studio.get_by_role("heading",name="demo.png",exact=True).wait_for()
+                pw.expect(region).to_have_value("1")
+                latest = ui.action(projects, dict(action="open",id=key))
+                ui.action(projects, dict(action="save",id=key,version=latest["version"],cursor=0,
+                                         bible="",direction="rtl",edits={"0":regions[::-1]}))
+                page.reload()
+                pw.expect(region).to_have_value("0")
+                return
             pick = studio.get_by_role("combobox",name="Bereich",exact=True)
             trial = studio.locator(".print-revise")
             trial.locator("summary").click()

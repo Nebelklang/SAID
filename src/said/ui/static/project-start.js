@@ -1134,11 +1134,38 @@ function browserStart(t, session, {request, confirm}) {
     disc.panel.scrollIntoView({block:"start"});
     disc.panel.querySelector("button,input,.disc-title")?.focus({preventScroll:true});
   },{className:"back-to-disc"}));
+  const mismatch=el("div",{className:"source-mismatch stack",role:"alert",tabIndex:-1,hidden:true});
+  function wrongGameSource(binding){
+    if(medium.value!=="game" || !binding?.gameAction)return false;
+    const {goals:chosen,tasks}=plan.read();
+    if(tasks?.length || chosen.length!==1)return false;
+    const menus=binding.gameAction==="game_text";
+    if(chosen[0]!== (menus?"subtitles":"text"))return false;
+    const match=disc?.matchingImport();
+    mismatch.replaceChildren(el("span",{},menus?
+      (de?"Du hast Spieltexte geöffnet, aber Untertitel gewählt.":"You opened game text but selected subtitles."):
+      (de?"Du hast Untertitel geöffnet, aber Spieltexte gewählt.":"You opened subtitles but selected game text.")),
+      button(menus?(de?"Nur Spieltexte":"Game text only"):(de?"Nur Untertitel":"Subtitles only"),()=>{
+        plan.choose(menus?"menus":"captions");
+        folder.panel.open=true;
+        folder.panel.querySelector("summary").focus();
+      }),
+      button(de?"Andere Vorlage wählen":"Choose another source",()=>{
+        mismatch.hidden=true;
+        if(match)match.node.click();
+        else {folder.panel.open=true;folder.clear.focus();}
+      }));
+    mismatch.hidden=false;
+    mismatch.focus();
+    return true;
+  }
   const folder=session.external_import ? externalImport(request,{
     projectTarget:target,
     busy:()=>busy, lock:value=>{inputs.disabled=busy=value;},
     accept(binding,item,selection){
-      if (track.value || typed.checked || line.value || file.files.length || (disc?.read() && disc.read()!==selection)){
+      if(wrongGameSource(binding))return;
+      mismatch.hidden=true;
+      if (track.value || typed.checked || file.files.length || (disc?.read() && disc.read()!==selection)){
         error.textContent=de?saidGermanCopy["project-start.another_source_is_active_clear_that_selection_first_"]:
           "Another source is active. Clear that selection first.";
         error.focus();
@@ -1192,6 +1219,7 @@ function browserStart(t, session, {request, confirm}) {
   async function create(event) {
     event.preventDefault();
     if (busy || printTypes[medium.value] || (audioSelected() && !dialogue.checked)) return;
+    if(wrongGameSource(folderSources.get(file)))return;
     if(pendingGameText()){pendingGameText().click();return;}
     if(!verifyCodes()){
       confirmCustom.reportValidity();
@@ -1565,7 +1593,7 @@ function browserStart(t, session, {request, confirm}) {
     ].map(([key,title,en])=>button(()=>de?title:en,()=>plan.choose(key),{value:key}))),
     el("small",{className:"game-source-hint"}));
   const regular = el("fieldset", {className: "stack"},
-    audioBookHint,draftHint,gameQuick,folder?.panel,disc?.panel, gameLink, portLink, status,
+    audioBookHint,draftHint,gameQuick,mismatch,folder?.panel,disc?.panel, gameLink, portLink, status,
     session.speech_missing?.length ? el("small",{className:"missing-asr"},()=> (de?saidGermanCopy["project-start.speech_recognition_needs_"]:"Speech recognition needs: ")+session.speech_missing.join(", ")+
       (de?saidGermanCopy["project-start._see_docs_install_md_text_import_remains_available_"]:". See docs/install.md. Text import remains available.")):null,
     picker,proof,
@@ -1622,6 +1650,7 @@ function browserStart(t, session, {request, confirm}) {
   const stepsBar=el("div",{className:"start-steps",role:"group","aria-label":()=>de?saidGermanCopy["project-start.jump_to_setup_section"]:"Jump to setup section"},
     contextLabel,links.map(item=>item.link));
   function updateSteps(){
+    mismatch.hidden=true;
     showOtherTakes();
     const snapshot=plan.read();
     const tasks=snapshot.tasks?.length||0;

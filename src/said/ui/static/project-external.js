@@ -442,7 +442,7 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
       const work=group.length>1 && nameStem && group.every(p=>p.item.work.startsWith(nameStem)) ? nameStem:first.item.work;
       const name=[first.item.name,group.length>1&&"+"+(group.length-1),file(first.media)?.name,
         localeHints.length&&tr(saidGermanCopy["project-external.reference_"],"Reference ")+target.value.trim()].filter(Boolean).join(" · ");
-      accept({ticket,name},{...first.item,work,language:sourceCode},gameSelection);
+      accept({ticket,name,gameAction},{...first.item,work,language:sourceCode},gameSelection);
     },{className:"external-apply"});
     function check(){
       const rows=group.filter(p=>p.item.kind==="ocr").map(p=>p.rows.filter(r=>r.use));

@@ -1133,6 +1133,13 @@ Edit the draft and select **Check**. Read the preview and resolve any
 Bible questions. After approval, choose **Save translation** or **Save changes**. For repeated source lines with different approved readings,
 use **Save for this occurrence only** on each line. Verify the message **Saved in project.** for each ID. Never apply one reading to every speaker.
 
+If another tab saved a change, select **Compare current version**.
+Compare your draft with **Saved now** and expand **Previous wording** for
+the starting point. **Use saved version** resets this line to the saved
+text. **Keep editing my draft** lets you revise your text and run **Check**
+again. Neither choice writes to the project. Save the reviewed wording
+explicitly. Edits to other lines stay in the current tab.
+
 ### When two speakers share the same line
 
 A repeated source line can mean different things. For example, two people

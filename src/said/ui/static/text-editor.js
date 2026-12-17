@@ -954,7 +954,8 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
     finally{busy=false;tools.inert=list.inert=footer.inert=false;if(focusTarget)queueMicrotask(panel.jump);}
     if(panel.isConnected && focus!==null && page){
       const index=page.items.findIndex(item=>item.id===focus);
-      const area=list.children[index]?.querySelector("textarea");
+      const area=list.children[index]?.querySelector(".draft-conflict:not([hidden])") ||
+        list.children[index]?.querySelector("textarea");
       area?.focus({preventScroll:true});area?.scrollIntoView({block:"center"});
     }
   }
@@ -1110,6 +1111,26 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
     const caption=item.voice?.change?.suggested?button(l(saidGermanCopy["text-editor.use_subtitle_as_draft"],"Use subtitle as draft"),
       ()=>insert(item.voice.change.caption),{className:"cue-copy"}):null;
     let checked=null,context=null;
+    const savedText=el("div",{className:"cue-words",dir:"auto"},item.text);
+    const originalBase=el("div",{className:"cue-words",dir:"auto"});
+    function conflict(){
+      const entry=state.edits.get(item.id);
+      return entry && entry.source===item.source && entry.base!==item.text;
+    }
+    const compare=el("section",{className:"draft-conflict stack",hidden:true,tabIndex:-1},
+      el("strong",{role:"alert"},l("Die gespeicherte Übersetzung hat sich geändert.",
+        "The saved translation has changed.")),
+      el("small",{},l("Jetzt gespeichert","Saved now")),savedText,
+      el("details",{},el("summary",{},l("Vorherige Fassung","Previous wording")),originalBase),
+      el("small",{},l("Vergleiche sie mit deinem Entwurf. Deine Auswahl speichert noch nichts.",
+        "Compare it with your draft. Choosing a version does not save it.")),
+      el("div",{className:"row"},button(l("Mit meinem Entwurf weiterarbeiten","Keep editing my draft"),()=>{
+        if(busy || !conflict() || !input.isConnected)return;
+        state.edits.set(item.id,{...state.edits.get(item.id),base:item.text});
+        update();resetPreview();input.focus();
+      }),button(l("Gespeicherte Fassung verwenden","Use saved version"),()=>{
+        if(!busy && conflict())reset.click();
+      })));
     function resetPreview(){
       checked=context=null;
       note.textContent="";
@@ -1124,20 +1145,26 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       const current=state.edits.get(item.id);
       reset.hidden=current?.source!==item.source;
       undo.hidden=!!current || state.undo.get(item.id)?.source!==item.source;
-      if(current && current.source===item.source && current.base!==item.text)
-        note.textContent=l(saidGermanCopy["text-editor.saved_version_changed_"],"Saved version changed · ")+item.text;
+      compare.hidden=!conflict();
+      if(!compare.hidden){
+        save.disabled=true;
+        const empty=l("Noch keine Übersetzung","No translation yet");
+        savedText.textContent=item.text||empty;
+        originalBase.textContent=current.base||empty;
+      }
     }
     input.oninput=()=>{
       state.undo.delete(item.id);
       if(input.value===item.text)state.edits.delete(item.id);
-      else state.edits.set(item.id,{text:input.value,base:item.text,source:item.source});
+      else state.edits.set(item.id,{text:input.value,
+        base:conflict()?state.edits.get(item.id).base:item.text,source:item.source});
       update();
       resetPreview();
     };
     resetPreview();
     if(changedSource)note.textContent=l(saidGermanCopy["text-editor.source_changed_previous_draft_available_via_backup_"],"Source changed. Previous draft available via backup.");
     async function submit(){
-      if(busy)return;
+      if(busy || conflict())return;
       if(context?.current){resetPreview();return;}
       busy=true;
       list.inert=tools.inert=footer.inert=true;
@@ -1190,7 +1217,13 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
               "Saving confirms this line for the context shown.")));
           }
         }
-      }catch(e){if(current()){resetPreview();note.textContent=message(e);}}
+      }catch(e){
+        if(current()){
+          resetPreview();
+          note.textContent=message(e);
+          if(e.message==="stale")note.append(" ",button(l("Aktuelle Fassung vergleichen","Compare current version"),()=>visitText(ws,item.id)));
+        }
+      }
       finally{busy=false;list.inert=tools.inert=footer.inert=false;if(save.isConnected && !save.disabled)save.focus({preventScroll:true});if(focusTarget)queueMicrotask(panel.jump);}
     }
     return el("article",{className:"stack"},el("small",{},item.id),el("strong",{},item.source),personal(item),
@@ -1217,7 +1250,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         el("small",{},"NLLB-200 · "+item.local_draft+" → de · CC BY-NC 4.0 · "+
           l(saidGermanCopy["text-editor.noncommercial_only_check_names_register_and_meaning_"],"Noncommercial only. Check names, register and meaning.")),
         translate,localResult),
-      field(l(saidGermanCopy["text-editor.translation"],"Translation"),input),note,
+      field(l(saidGermanCopy["text-editor.translation"],"Translation"),input),compare,note,
       el("div",{className:"row"},save,reset,undo,!item.preserve_target && button([icon("assistant"),l(saidGermanCopy["text-editor.ai_suggestion"],"AI suggestion")],()=>agent({input,source:item.source}))));
   }
   panel.workspace=ws.id;

@@ -3460,18 +3460,24 @@ async function boot() {
         const intent=action==="install"?{action:"prepare_install",version:offeredVersion}:
           action==="rollback"?{action:"prepare_rollback"}:{action};
         let result=await request("/api/lifecycle",intent);
-        while(Number.isSafeInteger(result.backup_bytes) && result.backup_bytes>0){
+        while(Number.isSafeInteger(result.backup_bytes) && (result.backup_bytes>0 || result.offline_ticket)){
           const mib=Math.ceil(result.backup_bytes/1048576);
           const size=mib>=1024?(mib/1024).toFixed(2)+" GiB":mib+" MiB";
-          if(!confirm(bilingual(
-            "Die Projektsicherung braucht zusätzlich etwa "+size+" auf deinen Projektlaufwerken. Sichern und fortfahren?",
-            "Project backups need about "+size+" more on your project drives. Back up and continue?"))){
+          const offline=result.offline_count;
+          const missing=offline?bilingual(
+            "Nicht erreichbare Bibliotheken: "+offline+". Für diese Projekte wird keine Sicherung erstellt. Zum Sichern abbrechen, Laufwerke verbinden und erneut versuchen.",
+            "Offline libraries: "+offline+". Their projects will have no new backup. To include them, cancel, reconnect the drives and try again.")+"\n\n":"";
+          const cost=mib?bilingual("Zusätzlicher Speicherbedarf für Sicherungen: "+size+". ",
+            "Additional backup space: "+size+". "):"";
+          if(!confirm(missing+cost+(offline?bilingual("Ohne die fehlenden Bibliotheken fortfahren?",
+            "Continue without the missing libraries?"):bilingual("Sichern und fortfahren?","Back up and continue?")))){
             status.textContent=bilingual("Abgebrochen. Die aktuelle Version bleibt aktiv.","Cancelled. The current version stays active.");
             check.disabled=back.disabled=install.disabled=quit.disabled=false;
             return;
           }
           if(await protect())return;
-          result=await request("/api/lifecycle",{...intent,backup_bytes:result.backup_bytes});
+          result=await request("/api/lifecycle",{...intent,backup_bytes:result.backup_bytes,
+            ...(result.offline_ticket?{offline_ticket:result.offline_ticket}:{})});
         }
         if(result.ticket){
           if(await protect())return;
@@ -3489,7 +3495,10 @@ async function boot() {
           bilingual(saidGermanCopy["app.no_newer_version_found_"],"No newer version found.");
       }catch(error){
         install.hidden=true;
-        status.textContent=error.body?.error==="backup_changed"?bilingual(
+        status.textContent=error.body?.error==="backup_library"?bilingual(
+          "SAID bleibt geöffnet. Prüfe unter Arbeitsbereiche die Speicherorte, verbinde fehlende Laufwerke und starte SAID neu. Bei beschädigter Speicherortliste die Sicherung der Liste wiederherstellen.",
+          "SAID stays open. Check storage locations in Workspaces, reconnect missing drives and restart SAID. If the location list is damaged, restore its backup."):
+          error.body?.error==="backup_changed"?bilingual(
           "Die Sicherung konnte nicht bestätigt werden. SAID bleibt geöffnet. Beende andere Schreibvorgänge und prüfe die Projektablage vor dem nächsten Versuch.",
           "The backup could not be verified. SAID stays open. Finish other writes and check project storage before retrying."):
           error.body?.error==="backup_space"?bilingual(

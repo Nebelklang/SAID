@@ -9,6 +9,10 @@ _SCHEMA = "said.locations.v1"
 _MARK = ".said-library.json"
 
 
+class LibraryChanged(ValueError):
+    """The registered library set cannot be trusted for a version switch."""
+
+
 class Locations:
     def __init__(self, base):
         self.base = base
@@ -19,8 +23,9 @@ class Locations:
         self.unindexed = 0
         self.failed = False
         try:
-            record = document(base.parent, self.path.name)
-            if record is not None:
+            missing = object()
+            record = document(base.parent, self.path.name, missing)
+            if record is not missing:
                 if record["schema"] != _SCHEMA or not isinstance(record["roots"],dict):
                     raise ValueError
                 for key, path in record["roots"].items():
@@ -104,9 +109,54 @@ class Locations:
             raise ValueError("Invalid identity")
         return row["id"] if row["start"]==key else workspace.id
 
-    def _available_projects(self):
+    def _backup_scope(self):
+        try:
+            if self.failed:
+                raise LibraryChanged
+            missing = object()
+            current = document(self.base.parent, self.path.name, missing)
+            if current is missing:
+                if len(self.roots) != 1:
+                    raise LibraryChanged
+            elif (not isinstance(current,dict) or current.get("schema") != _SCHEMA or
+                  current.get("roots") != self.paths(self.roots) or current.get("default") != self.default):
+                raise LibraryChanged
+            missing_ids = set()
+            for key, path in self.roots.items():
+                if key == "home":
+                    continue
+                try:
+                    path.stat()
+                except FileNotFoundError:
+                    if key not in self.offline:
+                        raise LibraryChanged
+                    missing_ids.add(key)
+                    continue
+                self.checked(key)
+            return frozenset(missing_ids)
+        except (ValueError, OSError) as exc:
+            raise LibraryChanged from exc
+
+    def _registry_snapshot(self, budget, publish):
+        from .project_snapshots import _copy
+        from said.core.provenance import hash_file
+        if not self.path.exists():
+            return
+        pin = hash_file(self.path)
+        budget.members.add(("registry", pin))
+        target = local_path(self.base.parent, ".said-history/locations/" + pin)
+        before = budget.total
+        budget.charge(target, self.path.stat().st_size)
+        if publish:
+            _copy(self.path, target, pin)
+        else:
+            device = self.path.stat().st_dev
+            _, used = budget.volumes.get(device, (None, 0))
+            budget.volumes[device] = self.base.parent, used + budget.total - before
+
+    def _available_projects(self, excluded=None):
         for key in self.roots:
-            if key in self.offline:
+            if key in (self.offline if excluded is None else excluded):
                 continue
             root = self.checked(key)
             if key == "home" and not root.exists():
@@ -115,17 +165,20 @@ class Locations:
                 if folder.is_dir() and self.identity(folder):
                     yield folder
 
-    def _print_roots(self):
+    def _print_roots(self, excluded):
         for key in self.roots:
-            if key not in self.offline:
+            if key not in excluded:
                 yield self.base.parent if key=="home" else self.checked(key)
 
     def backup_plan(self):
         from .project_snapshots import BackupBudget, checkpoint_print
         plan = BackupBudget()
-        for root in self._print_roots():
+        plan.excluded = self._backup_scope()
+        self._registry_snapshot(plan, False)
+        for root in self._print_roots(plan.excluded):
             checkpoint_print(root, plan, publish=False)
-        for folder in self._available_projects():
+        for folder in self._available_projects(plan.excluded):
+            plan.members.add(("project",folder))
             plan.estimate(folder)
         plan.check_space()
         plan.seen.clear()
@@ -135,16 +188,26 @@ class Locations:
         return self.backup_plan().total
 
     def checkpoint(self, budget=None):
-        from .project_snapshots import snapshot, _generation, checkpoint_print, print_generation
-        books = {root: checkpoint_print(root,budget) for root in self._print_roots()}
-        folders = tuple(self._available_projects())
+        from .project_snapshots import BackupBudget, snapshot, _generation, checkpoint_print, print_generation
+        excluded = self._backup_scope()
+        budget = budget if budget is not None else BackupBudget()
+        if excluded != budget.excluded:
+            raise LibraryChanged
+        self._registry_snapshot(budget, True)
+        books = {root: checkpoint_print(root,budget) for root in self._print_roots(excluded)}
+        folders = tuple(self._available_projects(excluded))
+        budget.members.update(("project",folder) for folder in folders)
+        if budget.expected is not None and budget.expected != budget.members:
+            raise LibraryChanged
         generations = {}
         for folder in folders:
             snapshot(folder, budget, generations=generations)
         # Another process can edit an earlier project during a long backup.
         # Avoid a third complete read of large recordings.
-        if (books != {root: print_generation(root) for root in self._print_roots()} or
-                set(folders) != set(self._available_projects()) or
+        if self._backup_scope() != excluded:
+            raise LibraryChanged
+        if (books != {root: print_generation(root) for root in self._print_roots(excluded)} or
+                set(folders) != set(self._available_projects(excluded)) or
                 any(_generation(folder) != generations[folder] for folder in folders)):
             raise ValueError("Changed project during backup")
 

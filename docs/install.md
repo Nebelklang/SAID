@@ -155,6 +155,16 @@ backup drive before retrying. Do not remove the history folder. If new backup da
 includes new file contents, compressed blocks, block lists and snapshot
 manifests. Filesystem overhead and the application download are separate. Manual snapshots have no such prompt. Keep separate backups of
 linked media, offline libraries and files outside these projects.
+
+If a library was offline at startup, cancel the warning and reconnect it to
+include it in the backup. Continuing without it skips that library for this
+switch only. If a drive disappears during use, reconnect it before trying
+again. A damaged or changed location list stops the switch. Close SAID
+before restoring a verified copy of `project-locations.json`. SAID keeps
+copies under `.said-history/locations/` in its data directory, named by
+SHA-256. Preserve the damaged file separately and check the library entries
+before choosing a copy. A second drive is still needed for disk failure.
+
 The update also protects saved books, comics and manga in connected print
 libraries. A separate snapshot for each work includes its pages, translation
 history, embedded images and editable illustration drafts. Identical images

@@ -228,10 +228,13 @@ def test_print_snapshots_share_objects_and_restore_a_copy(tmp_path, external):
     doc.update(call("save",doc,edits={"0":"Hallo"}))
     estimate = projects.locations.backup_bytes()
     assert estimate > 0
-    before = sum(p.stat().st_size for p in (root/".said-history").rglob("*") if p.is_file())
+    def storage():
+        return sum(p.stat().st_size for base in {root, tmp_path}
+                   for p in (base/".said-history").rglob("*") if p.is_file())
+    before = storage()
     budget = project_snapshots.BackupBudget(estimate)
     projects.locations.checkpoint(budget)
-    actual = sum(p.stat().st_size for p in (root/".said-history").rglob("*") if p.is_file())
+    actual = storage()
     assert actual-before == budget.total == estimate
     projects.locations.checkpoint(project_snapshots.BackupBudget(0))
     assert projects.locations.backup_bytes()==0
@@ -274,6 +277,67 @@ def test_rescue_from_corrupt_print_database(tmp_path, monkeypatch):
     assert ui.action(projects,dict(action="open",id=result["id"]))==result
     assert ui.action(projects,dict(action="list"))["unavailable"]==1
     assert path.read_bytes()==damaged
+
+
+def test_library_scope_and_offline_consent(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from said.ui.lifecycle import Lifecycle
+    from said.ui.project_locations import LibraryChanged
+    from said.ui.project_snapshots import BackupBudget
+    parent = tmp_path / "drive"
+    parent.mkdir()
+    projects = BrowserProjects(tmp_path, {}, None)
+    key = projects.locations.pick(str(parent))["selected"]
+    root = projects.locations.checked(key)
+    registry = projects.locations.path
+    raw = registry.read_bytes()
+    projects.locations.checkpoint()
+    copy = tmp_path / ".said-history" / "locations" / hashlib.sha256(raw).hexdigest()
+    assert copy.read_bytes() == raw
+    assert projects.locations.backup_bytes() == 0
+    for damaged in (b"null", b"{", b'{"schema":"bad"}'):
+        registry.write_bytes(damaged)
+        with pytest.raises(LibraryChanged):
+            projects.locations.backup_plan()
+        with pytest.raises(LibraryChanged):
+            BrowserProjects(tmp_path, {}, None).locations.checkpoint()
+    registry.write_bytes(raw)
+    away = root.rename(parent / "away")
+    with pytest.raises(LibraryChanged):
+        projects.locations.backup_plan()
+    cold = BrowserProjects(tmp_path, {}, None)
+    server = SimpleNamespace(device=False,browser_projects=cold)
+    owner = Lifecycle(server, None)
+    handler = SimpleNamespace(server=server,client_address=("127.0.0.1",1),json=lambda *a:a)
+    monkeypatch.setattr(updates, "can_rollback", lambda:True)
+    request = dict(action="prepare_rollback")
+    offer, = owner.handle(handler,request)
+    assert offer["offline_count"] == 1 and offer["backup_bytes"] == 0
+    assert owner.handle(handler,dict(request,backup_bytes=0))[1] == 409
+    offer, = owner.handle(handler,request)
+    ready, = owner.handle(handler,dict(request,backup_bytes=0,offline_ticket=offer["offline_ticket"]))
+    away.rename(root)
+    assert owner.handle(handler,dict(action="confirm_switch", ticket=ready["ticket"])) == (
+        {"error":"backup_library"},409)
+    assert not owner.closing
+    plan = cold.locations.backup_plan()
+    assert not plan.excluded
+    cold.locations.checkpoint(BackupBudget.for_switch(0,plan))
+    registry.write_bytes(b"null")
+    assert owner.handle(handler,request) == ({"error":"backup_library"},409)
+
+
+def test_update_rejects_missing_planned_project(tmp_path):
+    from said.ui.project_locations import LibraryChanged
+    from said.ui.project_snapshots import BackupBudget
+    projects = BrowserProjects(tmp_path, {}, None)
+    selection = dict(medium="film",game="",work="Test",edition="",season="",episode="",evidence="")
+    projects.create(dict(selection=selection,source="en",target="de",text='{"line":"Try again"}'))
+    plan = projects.locations.backup_plan()
+    folder = next(projects.locations._available_projects())
+    folder.rename(tmp_path / "elsewhere")
+    with pytest.raises(LibraryChanged):
+        projects.locations.checkpoint(BackupBudget.for_switch(plan.total, plan))
 
 
 def test_full_disk_does_not_close_ui():

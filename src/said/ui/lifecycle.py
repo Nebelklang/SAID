@@ -6,6 +6,8 @@ import sys
 import threading
 import time
 
+from .project_locations import LibraryChanged
+
 
 def supervise():
     # Keep console-close deadlines away from the process writing project data.
@@ -195,6 +197,11 @@ class Lifecycle:
             version = data.get("version")
             data = dict(data, action=data["action"].removeprefix("prepare_"))
             data.pop("version",None)
+        consent = data.get("offline_ticket")
+        if "offline_ticket" in data:
+            if not isinstance(consent,str) or not consent or "backup_bytes" not in data:
+                return handler.json({"error":"invalid_action"},400)
+            data = {k:v for k,v in data.items() if k != "offline_ticket"}
         limit = data.get("backup_bytes", AUTO_BYTES)
         if (type(limit) is not int or limit < 0 or limit > 2**53-1 or
                 set(data) != {"action"} and (set(data)!={"action","backup_bytes"}
@@ -228,7 +235,7 @@ class Lifecycle:
                         return handler.json({"error":"expired"},409)
                     updates.check_prepared(target,candidate[2])
                 plan.check_space()
-                self.switch(target,BackupBudget(limit))
+                self.switch(target,BackupBudget.for_switch(limit,plan))
                 return handler.json({"closing":True})
             if action == "check":
                 self.switch_ticket = None
@@ -243,15 +250,25 @@ class Lifecycle:
                 projects = getattr(self.server,"browser_projects",None)
                 offered,self.backup_offer = self.backup_offer,None
                 if "backup_bytes" in data and offered and offered[:3]==(action,self.offer,limit):
-                    plan = offered[3]
+                    plan, ticket, expires = offered[3:]
+                    if consent != ticket or time.monotonic() >= expires:
+                        return handler.json({"error":"expired"},409)
+                elif consent is not None:
+                    return handler.json({"error":"expired"},409)
                 else:
                     try:
                         plan = projects.locations.backup_plan() if projects else BackupBudget()
                     except (ValueError, sqlite3.Error) as exc:
                         raise CheckpointFailed from exc
-                    if plan.total > AUTO_BYTES:
-                        self.backup_offer = (action,self.offer,plan.total,plan)
-                        return handler.json({"closing":False,"backup_bytes":plan.total})
+                    offline = len(getattr(plan,"excluded",()))
+                    if plan.total > AUTO_BYTES or offline:
+                        import secrets
+                        ticket = secrets.token_hex(24) if offline else None
+                        self.backup_offer = (action,self.offer,plan.total,plan,ticket,time.monotonic()+300)
+                        answer = {"closing":False,"backup_bytes":plan.total}
+                        if offline:
+                            answer.update(offline_count=offline,offline_ticket=ticket)
+                        return handler.json(answer)
                     limit = AUTO_BYTES
                 target = "rollback"
                 if action=="install":
@@ -271,10 +288,12 @@ class Lifecycle:
                     ticket = secrets.token_hex(24)
                     self.switch_ticket = (ticket,time.monotonic()+120,target,self.prepared,limit,plan)
                     return handler.json({"closing":False,"ticket":ticket})
-                self.switch(target,BackupBudget(limit))
+                self.switch(target,BackupBudget.for_switch(limit,plan))
                 return handler.json({"closing":True})
             return handler.json({"error":"unavailable"}, 409)
-        except CheckpointFailed:
+        except CheckpointFailed as exc:
+            if isinstance(exc.__cause__, LibraryChanged):
+                return handler.json({"error":"backup_library"},409)
             return handler.json({"error":"backup_changed"}, 409)
         except OSError as exc:
             import errno

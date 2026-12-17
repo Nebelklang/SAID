@@ -23,6 +23,16 @@ class BackupBudget:
         self.total = 0
         self.seen = set()
         self.volumes = {}
+        self.members = set()
+        self.expected = None
+        self.excluded = frozenset()
+
+    @classmethod
+    def for_switch(cls, limit, plan):
+        budget = cls(limit)
+        budget.expected = getattr(plan, "members", None)
+        budget.excluded = getattr(plan, "excluded", frozenset())
+        return budget
 
     def check_space(self):
         for root, size in self.volumes.values():
@@ -392,6 +402,8 @@ def checkpoint_print(root, budget=None, *, publish=True):
         seen = set()
         for key, in db.execute("SELECT id FROM drafts WHERE json_extract(body,'$.parent') IS NULL"):
             owner = _print_owner(key)
+            if budget is not None:
+                budget.members.add(("print",root,key))
             medium = db.execute("SELECT medium FROM shelf_media WHERE id=?",(key,)).fetchone() if "shelf_media" in tables else None
             meta = {"schema":"said.print.backup.v1","id":key,"medium":medium[0] if medium else None,"documents":[]}
             files = {}

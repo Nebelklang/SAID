@@ -23,7 +23,7 @@ def available(module):
 
 
 def extensions():
-    return ({".pck", ".pak", ".vpk", ".ba2", ".bsa"} | SAMPLES | COOKED | (UNITY if available("UnityPy") else set())
+    return ({".pck", ".pak", ".vpk", ".ba2", ".bsa", ".ttarch", ".ttarch2"} | SAMPLES | COOKED | (UNITY if available("UnityPy") else set())
             | ({".utoc"} if available("blake3") else set()))
 
 
@@ -310,13 +310,22 @@ def _unity_bytes(path, ref, size):
     return data
 
 
+def _telltale(path):
+    from said.game import telltale_audio
+    for i,entry in enumerate(telltale_audio.archive_index(path)):
+        name,size=entry["name"],entry["size"]
+        if 0<size<=LIMIT:
+            yield i,name,size,("Telltale",entry)
+
+
 def tracks(path, supported):
     ext = path.suffix.lower()
     if ext == ".pak":
         with path.open("rb") as f:
             if zip_assets.claims(path.name, f.read(4)):
                 return None
-    readers = {".bsa": _bsa, ".ba2": _ba2, ".pak": _unreal, ".utoc": _iostore, ".pck": _pck}
+    readers = {".bsa": _bsa, ".ba2": _ba2, ".pak": _unreal, ".utoc": _iostore, ".pck": _pck,
+               ".ttarch": _telltale, ".ttarch2": _telltale}
     if ext == ".vpk":
         from said.game import valve_vpk
         entries = valve_vpk.sounds(path, supported, LIMIT)
@@ -518,6 +527,12 @@ def read(path, row):
             return valve_vpk.read(path, ref)
         if ref[0] == "Unity":
             return _unity_bytes(path, ref, size)
+        if ref[0] == "Telltale":
+            from said.game import telltale_audio
+            data=telltale_audio.read_entry(path,ref[1])
+            if len(data)!=size:
+                raise ValueError("Changed Telltale entry")
+            return data
         if ref[0] == "IoStore":
             from said.game.iostore_chunks import Container
             return Container(path).read(ref[1])

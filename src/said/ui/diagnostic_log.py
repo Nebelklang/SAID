@@ -72,6 +72,11 @@ def track(handler, data):
         return "portable", "export" if action=="download" else "validate" if action=="preview" else "import"
     if path in ("/api/chat","/api/texture"):
         return ("chat","infer") if path=="/api/chat" else ("texture","render")
+    if path == "/api/disc":
+        if data.get("edition") in ("pick","languages","animations"):
+            return "game_scan","analyze"
+        if data.get("edition") in ("export","build_archives"):
+            return "game_package","export"
     if path == "/api/project-plan":
         return "project_plan","save"
     if path == "/api/project-recording" and action=="connect":

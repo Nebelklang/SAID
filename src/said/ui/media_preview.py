@@ -28,7 +28,8 @@ FORMATS = {
     ".msf":"msf", ".mca":"mca", ".adx":"adx", ".genh":"genh", ".aax":"aax",
 }
 BANKS = set(zip_assets.ARCHIVES) | {".afs"}
-DIRECT = {".dsp", ".fuz", ".xwm"}
+TELLTALE_AUDIO = {".vox", ".aud"}
+DIRECT = {".dsp", ".fuz", ".xwm"} | TELLTALE_AUDIO
 MAX_MEMBER = engine_preview.LIMIT
 AUDIO_MEMBERS = DIRECT | {ext for ext, fmt in FORMATS.items() if fmt not in
                           {"mov","avi","matroska","bink","smk","thp","moflex","asf"}}
@@ -121,6 +122,12 @@ def _bank(path):
                     yield row["index"], row["name"] or "AFS", offset, row["size"], count
     elif path.suffix.lower() in DIRECT:
         if path.stat().st_size <= MAX_MEMBER:
+            if path.suffix.lower() in TELLTALE_AUDIO:
+                from said.game import telltale_audio
+                from said.review.files import read_stable_bytes
+                info=telltale_audio.probe(read_stable_bytes(path,limit=MAX_MEMBER))
+                if not info or info.get("issue"):
+                    raise ValueError("Unsupported Telltale audio")
             yield 0, path.name, 0, path.stat().st_size, None
     else:
         with zipfile.ZipFile(path) as z:
@@ -205,6 +212,10 @@ def _member_preview(path, row, start):
     data = engine_preview.read(path, row) if "_ref" in row else b"".join(_stream_entry(path, row))
     suffix = Path(row["title"]).suffix.lower()
     fmt = FORMATS.get(suffix)
+    if suffix in TELLTALE_AUDIO:
+        from said.game import telltale_audio
+        data=telltale_audio.decode(data)
+        fmt="wav"
     if suffix in (".fuz", ".xwm"):
         data, fmt = _voice_payload(data, suffix)
     if "_ref" in row and row["_ref"][0].startswith("Unreal") and Path(row["title"]).suffix.lower() in engine_preview.COOKED:

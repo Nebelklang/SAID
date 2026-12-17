@@ -361,6 +361,39 @@ for each provider in the project chat. Under **Sounds and music**, notification
 sounds start enabled and background music starts off. Both stay quiet during
 previews. Navigation keeps an active background track playing.
 
+### Restore dubbing from an earlier edition
+
+Choose **Game**, select the destination game folder and open **Restore existing
+dubbing**. Select the folder of the earlier edition containing the desired
+language. If several language folders are present, choose the ones to compare.
+SAID proposes matches using unique speech paths or a matching dialogue resource
+ID with matching text evidence. It shows changed reference text and lets you
+search for a different recording and listen to both versions. Review the
+mappings before exporting. This works with extracted speech WAVs and verified
+legacy Telltale VOX containers up to 4 MB per take without a speech model.
+
+The result contains a separate overlay of compatible recordings, a review
+folder for recordings requiring editorial or timing work, and a receipt
+with relative paths, hashes and a list of unmatched cues. For editing, open
+the exported recording in the take editor or use it in a new dubbing project.
+Missing or ambiguous cues remain open for translation and dubbing. The game
+files remain intact.
+
+For compatible Telltale projects, SAID reads legacy language databases and
+animations, previews the original voices, and generates a mouth-opening
+timeline from the decoded audio. The numbered resource associations are
+candidates. Choose the animation languages explicitly. When matching original
+voice and animation IDs and the animation layout agree, a separate native
+animation candidate is exported. A proven uniform tempo change can retime
+that same performance; silence padding leaves its existing animation intact.
+Newly synthesized speech needs a separate phoneme-to-animation workflow.
+
+**Build archive copies** is available for verified archive members after
+the export. It only creates copies on request and rechecks every unchanged
+member. Review the scene in the game before delivery. See
+[Telltale format support](docs/telltale-formats.md) for precise variants,
+requirements and tested boundaries.
+
 ## Start a book, comic, manga or audiobook
 
 Choose **Workspaces > New project** and select the type of work.

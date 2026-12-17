@@ -136,10 +136,166 @@ def _steam_install(manifest):
     return target
 
 
+def voice_inventory(disc):
+    """Recognize speech candidates with the existing path and format evidence."""
+    cached=getattr(disc,"_voice_inventory_cache",None)
+    if cached is not None:
+        return dict(cached[0]),*cached[1:]
+    from types import SimpleNamespace
+    from ..game.evidence import voice_clip_inventory
+    from ..game import telltale_audio, telltale_dialogue, telltale_lipsync, tables
+    from collections import defaultdict
+    from .project_external import game_candidate
+    audio = list(disc.groups.get("audio", ()))
+    archive_unread = 0
+    references=defaultdict(lambda:defaultdict(set))
+    animations=defaultdict(lambda:defaultdict(list))
+    metadata_budget=64<<20
+    for archive in disc.groups.get("archives", ()):
+        if Path(archive[0]).suffix.casefold() not in (".ttarch", ".ttarch2"):
+            continue
+        try:
+            path = _disc_entry_path(disc, archive)
+            entries = telltale_audio.archive_index(path)
+            _disc_entry_path(disc, archive)
+        except (ValueError, RuntimeError, ImportError, OSError):
+            archive_unread += 1
+            continue
+        from ..game.zip_assets import _safe
+        archive_locale=tables.TOKENS.get(Path(archive[0]).stem.casefold().rsplit("_",1)[-1])
+        if archive_locale:
+            for voice_id,member in telltale_lipsync.animation_index(entries).items():
+                name=member["name"]
+                if _safe(name) and member["size"]<=16<<20:
+                    entry=(archive[0]+"!/"+name,archive[1],member["size"],(archive,member))
+                    animations[int(voice_id)][archive_locale].append(entry)
+        for member in entries:
+            name, size = member["name"], member["size"]
+            if not _safe(name) or not 0<size<=4000000:
+                continue
+            suffix=Path(name).suffix.casefold()
+            if suffix in (".vox",".wav"):
+                audio.append((archive[0]+"!/"+name, archive[1], size, (archive,member)))
+            elif suffix==".langdb" and size<=metadata_budget:
+                locale=tables.TOKENS.get(Path(name).stem.casefold())
+                if not locale:
+                    continue
+                metadata_budget-=size
+                try:
+                    document=telltale_dialogue.probe(telltale_audio.read_entry(path,member))
+                    _disc_entry_path(disc,archive)
+                except (ValueError,RuntimeError,ImportError,OSError):
+                    continue
+                if document:
+                    for resource in document["rows"]:
+                        text=resource["text"].strip()
+                        if 0<len(text)<=400 and text.isprintable():
+                            references[resource["id"]][locale].add(text)
+    vox=set()
+    for i,entry in enumerate(audio):
+        if entry[2]>4000000 or Path(entry[0]).suffix.casefold()!=".vox":
+            continue
+        if len(entry)==4 or telltale_audio.is_voice_header(read_disc_head(disc,entry,64)):
+            vox.add(i)
+    assets = [dict(id=i,kind="audio",member=entry[0],container="loose")
+              for i,entry in enumerate(audio)
+              if entry[2]<=4000000 and (i in vox or game_candidate(entry[0],{"wav"}))]
+    context = SimpleNamespace(assets=assets,root_name=disc.path.name,memo={"branches":{}})
+    rows = {}
+    for claim in voice_clip_inventory(context):
+        i=claim["asset"]
+        if claim["kind"]=="line":
+            rows[i]=dict(id=i,name=Path(audio[i][0]).name)
+        elif claim["kind"]=="speaker" and i in rows:
+            rows[i]["speaker"]=claim["value"].get("speaker")
+    for i,entry in enumerate(audio):
+        name=Path(entry[0])
+        numbered=len(name.stem)==8 and name.stem.isascii() and name.stem.isdecimal()
+        voice_id=int(name.stem) if numbered else None
+        # Numbered legacy VOX assets are candidates. A numbered WAV only gains
+        # speech evidence through the actual language-resource table.
+        if numbered and (i in vox or (name.suffix.casefold()==".wav" and voice_id in references)):
+            rows.setdefault(i,dict(id=i,name=name.name))
+        if i not in rows:
+            continue
+        if i in vox:
+            rows[i]["codec"]="telltale_vox"
+        if numbered and (i in vox or voice_id in references):
+            rows[i]["resource_id"]=voice_id
+            rows[i]["references"]={lang:next(iter(values)) for lang,values in references.get(voice_id,{}).items()
+                                   if len(values)==1}
+            rows[i]["reference_conflicts"]=[lang for lang,values in references.get(voice_id,{}).items()
+                                            if len(values)>1]
+            rows[i]["animation_languages"]=[lang for lang,entries in animations.get(voice_id,{}).items()
+                                           if len(entries)==1]
+    disc._voice_animations={number:{lang:entries[0] for lang,entries in languages.items() if len(entries)==1}
+                            for number,languages in animations.items()}
+    texts={name.casefold():(name,identity) for name,identity,size in disc.groups.get("text",())
+           if size<=4096 and game_candidate(name,{"txt"})}
+    disc._voice_inventory_cache=(dict(sorted(rows.items())),texts,audio,archive_unread)
+    return dict(disc._voice_inventory_cache[0]),*disc._voice_inventory_cache[1:]
+
+
+def _disc_entry_path(disc,entry):
+    from ..game.disc import stamp
+    from .project_external import _hidden
+    name,identity=entry[:2]
+    path=Path(_local_path(str(disc.path/name)))
+    meta=path.lstat()
+    if _hidden(meta) or stamp(meta)!=identity:
+        raise ValueError("disc_changed")
+    return path
+
+
+def read_disc_head(disc,entry,limit):
+    from ..game.disc import stamp
+    path = _disc_entry_path(disc,entry)
+    with path.open("rb") as stream:
+        before=stamp(os.fstat(stream.fileno()))
+        if before[:4]!=entry[1][:4]:
+            raise ValueError("disc_changed")
+        raw=stream.read(limit)
+        if stamp(os.fstat(stream.fileno()))!=before:
+            raise ValueError("disc_changed")
+    _disc_entry_path(disc,entry)
+    return raw
+
+
+def read_disc_entry(disc,entry,limit):
+    from ..review.files import read_stable_bytes
+    if len(entry)==4:
+        from ..game import telltale_audio
+        archive, member=entry[3]
+        if entry[2]>limit:
+            raise ValueError("voice_length")
+        path=_disc_entry_path(disc,archive)
+        raw=telltale_audio.read_entry(path,member)
+        _disc_entry_path(disc,archive)
+        if len(raw)!=entry[2]:
+            raise ValueError("disc_changed")
+        return raw
+    path=_disc_entry_path(disc,entry)
+    raw=read_stable_bytes(path,limit=limit)
+    _disc_entry_path(disc,entry)
+    return raw
+
+
+def voice_wav(raw, name):
+    """Decode only verified native voice containers. Keep all existing WAV bytes."""
+    if Path(name).suffix.casefold()==".vox":
+        from ..game import telltale_audio
+        wav=telltale_audio.decode(raw)
+        if len(wav)>16<<20:
+            raise ValueError("voice_length")
+        return wav
+    return raw
+
+
 class DiscSession:
     def __init__(self, path, output):
         self.lock = threading.Lock()
         self.output = output
+        self.edition = None
         self.play_ticket = None
         self.play_process = None
         self.xa_saved = None
@@ -213,6 +369,8 @@ class DiscSession:
                     raise ValueError("no_speech")
             except (wave.Error, EOFError, ZeroDivisionError, ImportError) as error:
                 raise ValueError("speech_setup") from error
+        if not target and locale=="de":
+            target=source
         if not target:
             try:
                 target = _local_translation(self, {"noncommercial": True}, lambda model:
@@ -226,52 +384,34 @@ class DiscSession:
 
     def _voices(self, disc, data):
         import base64
-        from types import SimpleNamespace
-        from ..game.disc import stamp
-        from ..game.evidence import voice_clip_inventory
-        from ..review.files import read_stable_bytes
-        from .project_external import game_candidate, _hidden
         if not disc.folder or not self.picker or data.get("revision") != disc.revision:
             raise ValueError("disc_changed")
         if set(data)=={"revision","voices"} and data["voices"]=="release":
             self._asr = self._asr_path = None
             self._print_translator = (None, None)
             return {"released": True}
-        audio = disc.groups.get("audio", ())
         if getattr(self,"_voice_revision",None) != disc.revision:
-            assets = [dict(id=i,kind="audio",member=name,container="loose")
-                      for i,(name,_,size) in enumerate(audio)
-                      if size<=4000000 and game_candidate(name,{"wav"})]
-            context = SimpleNamespace(assets=assets,root_name=disc.path.name,memo={"branches":{}})
-            rows = {}
-            for claim in voice_clip_inventory(context):
-                i = claim["asset"]
-                if claim["kind"]=="line":
-                    rows[i] = dict(id=i,name=Path(audio[i][0]).name)
-                elif claim["kind"]=="speaker" and i in rows:
-                    rows[i]["speaker"] = claim["value"].get("speaker")
-            self._voice_texts = {name.casefold():(name,identity) for name,identity,size in disc.groups.get("text",())
-                                 if size<=4096 and game_candidate(name,{"txt"})}
-            self._voice_rows = rows
-            self._voice_ids = list(rows)
+            self._voice_rows,self._voice_texts,self._voice_audio,self._voice_archive_unread = voice_inventory(disc)
+            self._voice_ids = list(self._voice_rows)
             self._voice_revision = disc.revision
+        audio = self._voice_audio
 
         def read(entry,limit):
-            name,identity = entry[:2]
-            path = Path(_local_path(str(disc.path/name)))
-            meta = path.lstat()
-            if _hidden(meta) or stamp(meta)!=identity:
-                raise ValueError("disc_changed")
-            raw = read_stable_bytes(path,limit=limit)
-            if stamp(path.lstat())!=identity:
-                raise ValueError("disc_changed")
-            return raw
+            return read_disc_entry(disc,entry,limit)
 
         if set(data)=={"revision","voice"}:
             i=data["voice"]
             if type(i) is not int or i not in self._voice_rows:
                 raise ValueError("invalid_disc_groups")
-            return {"wav":base64.b64encode(read(audio[i],4000000)).decode("ascii")}
+            wav=voice_wav(read(audio[i],4000000),audio[i][0])
+            result={"wav":base64.b64encode(wav).decode("ascii")}
+            if self._voice_rows[i].get("codec")=="telltale_vox":
+                from ..game.telltale_lipsync import voice_curve
+                try:
+                    result["lip_curve"]=voice_curve(wav)
+                except ValueError:
+                    pass
+            return result
         import hashlib
         import sqlite3
         from contextlib import closing
@@ -299,7 +439,7 @@ class DiscSession:
             version = data.get("version")
             if (set(data) != {"revision","line","version","source","target","prepare"}
                     or type(i) is not int or i not in self._voice_rows or type(version) is not int
-                    or not 0 <= version < 2**62 or data["prepare"] not in ("","en","fr","ja","ko","zh")):
+                    or not 0 <= version < 2**62 or data["prepare"] not in ("","en","de","fr","it","ja","ko","zh")):
                 raise ValueError("invalid_disc_groups")
             def clean(value):
                 if not isinstance(value, str) or len(value)>400 or not value.isprintable():
@@ -308,7 +448,7 @@ class DiscSession:
             source, target = clean(data["source"]), clean(data["target"])
             raw = read(audio[i],4000000)
             if data["prepare"]:
-                source, target = self._prepare_line(raw, source, target, data["prepare"])
+                source, target = self._prepare_line(voice_wav(raw,audio[i][0]), source, target, data["prepare"])
                 if read(audio[i],4000000) != raw:
                     raise ValueError("disc_changed")
             source, target = clean(source), clean(target)
@@ -344,7 +484,7 @@ class DiscSession:
                     stored = db.execute("SELECT source,target,version FROM lines WHERE id=?", (key(row["id"]),)).fetchone()
                     if stored:
                         row.update(zip(("source","target","version"), stored))
-        return {"rows":rows,"total":len(self._voice_ids)}
+        return {"rows":rows,"total":len(self._voice_ids),"archives_unread":self._voice_archive_unread}
 
     def describe(self):
         disc = self.current
@@ -371,8 +511,14 @@ class DiscSession:
                 self.xa_files.clear()
                 self.xa_preview = None
                 self.current = disc
+                self.edition = None
                 return result
             disc = self.current
+            if disc and not project and "edition" in data:
+                if not self.picker or not disc.folder or data.get("revision")!=disc.revision:
+                    raise ValueError("disc_changed")
+                from .edition_restore import handle_edition
+                return handle_edition(self,disc,data)
             if disc and not project and ("line" in data or set(data) in ({"revision","voices"},{"revision","voice"})):
                 import sqlite3
                 try:

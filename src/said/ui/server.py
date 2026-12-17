@@ -1370,14 +1370,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.deny()
                     return
                 try:
-                    if isinstance(data,dict) and ("voice" in data or "voices" in data or "line" in data) and (
-                            self.server.device or ("line" in data and (not self.server.model_setup or self.server.model_setup.read_only))):
+                    if isinstance(data,dict) and ("voice" in data or "voices" in data or "line" in data or "edition" in data) and (
+                            self.server.device or ("line" in data and (not self.server.model_setup or self.server.model_setup.read_only)) or
+                            ("edition" in data and self.server.model_setup and self.server.model_setup.read_only)):
                         self.deny()
                         return
                     self.json(self.server.disc.action(data))
                 except (OSError, ValueError, RuntimeError) as error:
                     code = str(error)
-                    known = {"voice_language", "line_conflict", "storage_error", "voice_length", "speech_setup", "no_speech", "steam_manifest", "steam_library", "disc_changed", "disc_busy", "insufficient_space", "invalid_disc_groups",
+                    known = {"edition_unavailable", "edition_changed", "edition_mapping", "voice_language", "line_conflict", "storage_error", "voice_length", "speech_setup", "no_speech", "steam_manifest", "steam_library", "disc_changed", "disc_busy", "insufficient_space", "invalid_disc_groups",
                              "disc_already_imported"}
                     self.json({"error": code if code in known else "disc_import_failed"}, 409)
                 return

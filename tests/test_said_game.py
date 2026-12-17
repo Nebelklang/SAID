@@ -651,3 +651,151 @@ def test_steam_manifest(tmp_path, folder):
         manifest.write_text(invalid, encoding="utf8")
         with pytest.raises(ValueError, match="steam_manifest"):
             session.open(manifest)
+
+
+def _restore_fixture(root):
+    import struct
+    target=root/"Remaster"
+    donor=root/"Classic"
+    def clip(base,name,frames,frequency):
+        import math
+        path=base/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        with wave.open(str(path),"wb") as stream:
+            stream.setparams((1,2,16000,0,"NONE","NONE"))
+            stream.writeframes(b"".join(struct.pack("<h",round(10000*math.sin(2*math.pi*frequency*i/16000))) for i in range(frames)))
+        return path
+    for name in ("line","long","changed","missing"):
+        clip(target,"Voices/English/Pilot/"+name+".wav",16000,300)
+    clip(donor,"Pack/Voices/German/Pilot/line.wav",12000,550)
+    clip(donor,"Pack/Voices/German/Pilot/long.wav",24000,600)
+    clip(donor,"Pack/Voices/German/Pilot/changed.wav",13000,650)
+    clip(donor,"Pack/Voices/German/Pilot/renamed.wav",13000,680)
+    (target/"Voices/English/Pilot/changed.fr.txt").write_text("New line")
+    (donor/"Pack/Voices/German/Pilot/changed.fr.txt").write_text("Old line")
+    return target,donor
+
+
+def test_restore_edition_does_not_cut_long_or_overwrite_sources(tmp_path,monkeypatch):
+    from said.ui import disc_session
+    import json
+    from hashlib import sha256
+    from pathlib import Path
+    target,donor=_restore_fixture(tmp_path)
+    output=tmp_path/"result"
+    session=disc_session.DiscSession(target,output)
+    session.picker=True
+    monkeypatch.setattr(disc_session,"choose",lambda kind:str(donor))
+    # The helper imports the chooser; bind its native dialog substitute too.
+    from said.ui import edition_restore
+    monkeypatch.setattr(edition_restore,"choose",lambda kind:str(donor))
+    originals={p:sha256(p.read_bytes()).hexdigest() for root in (target,donor) for p in root.rglob("*") if p.is_file()}
+    rev=session.current.revision
+    result=session.action(dict(revision=rev,edition="pick"))
+    assert result["total"]==4 and result["matched"]==2
+    rows={Path(row["target"]).stem:row for row in result["rows"]}
+    assert rows["changed"]["basis"]=="changed_text"
+    assert rows["missing"]["basis"]=="missing"
+    token=result["token"]
+    def act(action,**data):
+        return session.action(dict(revision=rev,edition=action,token=token,**data))
+    assert act("listen",target=rows["line"]["id"])["wav"]
+    result=act("find",query="renamed")
+    assert len(result["rows"])==1
+    old_token=token
+    result=act("match",target=rows["missing"]["id"],donor=result["rows"][0]["id"],offset=0)
+    with pytest.raises(ValueError,match="edition_changed"):
+        act("export",targets="all",confirmed=True)
+    token=result["token"]
+    with pytest.raises(ValueError,match="edition_mapping"):
+        act("export",targets="all",confirmed=False)
+    result=act("export",targets="all",confirmed=True)
+    assert (result["prepared"],result["review"],result["identical"])==(2,1,0)
+    folder=output/"Edition-restorations"/result["folder"]
+    with wave.open(str(folder/"Overlay/Voices/English/Pilot/line.wav"),"rb") as stream:
+        raw=stream.readframes(stream.getnframes())
+    with wave.open(str(donor/"Pack/Voices/German/Pilot/line.wav"),"rb") as stream:
+        assert raw==stream.readframes(stream.getnframes())+bytes(8000)
+    assert (folder/"Review/Voices/English/Pilot/long.wav").read_bytes()==(donor/"Pack/Voices/German/Pilot/long.wav").read_bytes()
+    receipt=json.loads((folder/"edition.json").read_bytes())
+    assert len(receipt["rows"])==3
+    assert receipt["pending"]==[{"target":"Voices/English/Pilot/changed.wav","reason":"changed_text"}]
+    assert (receipt["target_language"],receipt["donor_language"])==("en","de")
+    assert {p:sha256(p.read_bytes()).hexdigest() for p in originals}==originals
+    (donor/"Pack/Voices/German/Pilot/line.wav").write_bytes(b"changed")
+    with pytest.raises(ValueError,match="disc_changed"):
+        act("export",targets="all",confirmed=True)
+    assert len(list((output/"Edition-restorations").iterdir()))==1
+
+
+def test_restore_edition_browser(tmp_path, monkeypatch):
+    """The normal game picker and HTTP workflow, without speech models."""
+    import os
+    import threading
+    from hashlib import sha256
+    from pathlib import Path
+    if os.name != "nt":
+        pytest.skip("Windows game picker")
+    pw = pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key]) / "Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    from said.ui import disc_session, edition_restore
+    from said.ui.project_create import BrowserProjects
+    from said.ui.server import make_server
+    target, donor = _restore_fixture(tmp_path)
+    import shutil
+    english = donor / "Voices/English/Pilot"
+    english.mkdir(parents=True)
+    shutil.copyfile(target / "Voices/English/Pilot/line.wav", english / "line.wav")
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("SAID_DATA_DIR", str(data))
+    monkeypatch.setattr(disc_session, "_choose_game", lambda: str(target))
+    monkeypatch.setattr(edition_restore, "choose", lambda kind: str(donor))
+    originals = {p: sha256(p.read_bytes()).hexdigest() for root in (target, donor)
+                 for p in root.rglob("*") if p.is_file()}
+    with make_server({}, 0) as server, pw.sync_playwright() as driver:
+        server.browser_projects = BrowserProjects(data, server.workspaces, server.games)
+        server.disc = server.browser_projects.disc = disc_session.DiscSession(None, data / "imports")
+        browser = driver.chromium.launch(channel="msedge", headless=True)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            page = browser.new_page(viewport={"width":390, "height":844})
+            page.goto(server.url + "/?boot=" + server.boot)
+            page.evaluate("location.hash='#/projects'")
+            page.locator("button[value=game]").first.click(timeout=10000)
+            page.locator(".disc-import .disc-source button").click()
+            panel = page.locator(".edition-restore")
+            panel.locator("summary").first.click(timeout=10000)
+            panel.get_by_role("button", name="Ältere Spielfassung auswählen").click()
+            pw.expect(panel).to_contain_text("Wähle die Sprachordner für den Vergleich")
+            panel.get_by_label("Sprache der alten Aufnahmen").select_option(value='"de"')
+            pw.expect(panel).to_contain_text("2 / 4 Zuordnungen", timeout=10000)
+            rows = panel.get_by_label("Dialog in der Zielfassung")
+            rows.select_option(label="Voices/English/Pilot/line.wav")
+            panel.get_by_role("button", name="Alte Stimme hören").click()
+            player = panel.locator("audio")
+            pw.expect(player).to_be_visible()
+            page.wait_for_function("() => document.querySelector('.edition-restore audio').currentTime > 0")
+            panel.get_by_role("button", name="Zielfassung hören").click()
+            page.wait_for_function("() => document.querySelector('.edition-restore audio').duration === 1")
+            rows.select_option(label="Voices/English/Pilot/missing.wav")
+            panel.get_by_text("Aufnahme anders zuordnen", exact=True).click()
+            panel.get_by_placeholder("Alte Aufnahme suchen").fill("renamed")
+            panel.get_by_role("button", name="Suchen", exact=True).click()
+            pw.expect(panel.get_by_label("Vorhandene Aufnahme")).to_contain_text("renamed.wav")
+            panel.get_by_role("button", name="Aufnahme zuordnen").click()
+            pw.expect(panel).to_contain_text("3 / 4 Zuordnungen")
+            page.set_viewport_size({"width":1280, "height":900})
+            page.on("dialog", lambda dialog: dialog.accept())
+            panel.get_by_role("button", name="Alle zugeordneten Stimmen übernehmen").click()
+            pw.expect(panel).to_contain_text("2 vorbereitet · 1 prüfen · 0 bereits identisch")
+            pw.expect(panel.get_by_role("button", name="Ergebnisordner öffnen")).to_be_visible()
+            assert len(list((data/"imports/Edition-restorations").glob("*/edition.json"))) == 1
+            assert {p: sha256(p.read_bytes()).hexdigest() for p in originals} == originals
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(timeout=10)

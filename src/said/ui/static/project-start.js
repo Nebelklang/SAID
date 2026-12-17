@@ -242,7 +242,7 @@ function discImport(request, session, {lock, goals, getPlan, identify, jump, cap
       if(!audio && disc.groups.some(g=>g.id==="archives")) heading.append(el("small",{},l(
         "Archive gefunden. Keine einzelnen Audiodateien erkannt. Prüfe unter „Dateiauswahl anpassen“, welche Archive verfügbar sind. Der Inhalt wurde noch nicht entpackt.",
         "Archives found, but no loose audio files. Check Adjust files for available archives. Nothing has been unpacked.")));
-      if(audio && session.disc_picker && session.model_setup)body.append(gameDialogues(request,disc.revision,(a,b)=>document.documentElement.lang==="de"?a:b));
+      if((audio||disc.telltale_archives) && session.disc_picker && !session.model_setup?.read_only)body.append(gameDialogues(request,disc.revision,(a,b)=>document.documentElement.lang==="de"?a:b,!!session.model_setup));
       if(audio) heading.append(el("small",{},l(
         "Ordner erkannt. Audiodateien gefunden: "+count(audio.files)+". Darunter können auch Musik und Geräusche sein.",
         "Folder recognized. Audio files found: "+count(audio.files)+". These may include music and sound effects.")));

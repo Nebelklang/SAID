@@ -2232,8 +2232,14 @@ body:has(#startup) .shell {display:block}
 .game-dialogues {padding:.75rem;border-inline-start:3px solid #38aa91}
 .game-dialogues select {min-width:0;flex:1}
 .game-dialogues audio {width:100%}
-.voice-focus:has(> .disc-import:not([hidden]) .game-dialogues:not(.expanded) fieldset) > :not(.disc-import),
-.voice-focus .disc-import :has(> .game-dialogues:not(.expanded) fieldset) > :not(.game-dialogues) {display:none!important}
+.edition-restore {display:grid;gap:.45rem}
+.edition-restore > :not(summary) {margin-block-start:.45rem}
+.edition-restore :is(input,select) {min-width:0;max-width:100%;width:100%}
+.edition-restore .row > select {width:auto;flex:1}
+.edition-restore .row > input {width:auto;flex:1}
+.mouth-meter {width:100%;height:.65rem;accent-color:var(--mint)}
+.voice-focus:has(> .disc-import:not([hidden]) .game-dialogues:not(.expanded) > fieldset) > :not(.disc-import),
+.voice-focus .disc-import :has(> .game-dialogues:not(.expanded) > fieldset) > :not(.game-dialogues) {display:none!important}
 .voice-focus .game-dialogues {min-width:0;border:0;padding:0}
 .game-dialogues fieldset {min-inline-size:0;border:0;padding:0;margin:0}
 .game-dialogues .voice-more {background:transparent;color:var(--mint);justify-self:start}

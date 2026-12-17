@@ -24,7 +24,7 @@ XML_ID = ("id", "key", "name", "tag", "label")
 XML_TEXT = ("text", "value", "string")
 XML_LANG = ("lang", "language", "{http://www.w3.org/XML/1998/namespace}lang")
 EXTENSIONS = (".csv", ".tsv", ".txt", ".json", ".xml", ".po", ".lang", ".strings", ".ini", ".loc", ".properties",
-              ".srt", ".vtt", ".gxt", ".locres", ".xnb", ".std")
+              ".srt", ".vtt", ".gxt", ".locres", ".xnb", ".std", ".langdb")
 KEY_VALUE = (".lang", ".strings", ".ini", ".loc", ".properties")
 BOM = "﻿"
 
@@ -499,7 +499,7 @@ def parse(name, text):
     try:
         if ext in (".csv", ".tsv"):
             return _csv(name, text, "\t" if ext == ".tsv" else None)
-        if ext == ".json":
+        if ext in (".json",".langdb"):
             return _json(name, text)
         if ext == ".xml":
             if "<doc>" in text[:300] and "<assembly>" in text[:600]:

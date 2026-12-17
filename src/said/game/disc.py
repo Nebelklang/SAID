@@ -15,11 +15,12 @@ from ..core.pack_catalog import DEVICE_NAME, plain_path
 from .disc_iso import MAX_ENTRIES, iter_files, read_at
 
 GROUPS = {
-    "audio": (_said_display_copy['game.disc.message_1'], "wav wave vag at3 aa3 atrac oma adx ahx hca xma xwma xwb xsb fsb fev bnk wem awb acb at9 ogg opus mp3 aac flac vpk ss2 int str dsp sad xwb2"),
+    "audio": (_said_display_copy['game.disc.message_1'], "wav wave vag at3 aa3 atrac oma adx ahx hca xma xwma xwb xsb fsb fev bnk wem awb acb at9 ogg opus mp3 aac flac vpk ss2 int str dsp sad xwb2 vox aud"),
     "video": (_said_display_copy['game.disc.message_2'], "bik bk2 pmf pss mpg mpeg m2v m2ts mp4 sfd pam psmf usm wmv mve"),
-    "text": (_said_display_copy['game.disc.message_3'], "txt srt vtt ass xml csv tsv po xlf xliff resx json gxt gxt2 loc locres lng lang sub"),
-    "textures": (_said_display_copy['game.disc.message_4'], "dds tm2 gim gtf png jpg jpeg bmp tga pvr txd xtx"),
-    "archives": (_said_display_copy['game.disc.message_5'], "pak arc archive cpk afs big dat idx bin img rpf pck pac psarc vfs wad zip cab"),
+    "text": (_said_display_copy['game.disc.message_3'], "txt srt vtt ass xml csv tsv po xlf xliff resx json gxt gxt2 loc locres lng lang sub landb langdb dlog dlg"),
+    "textures": (_said_display_copy['game.disc.message_4'], "dds tm2 gim gtf png jpg jpeg bmp tga pvr txd xtx d3dtx"),
+    "archives": (_said_display_copy['game.disc.message_5'], "pak arc archive cpk afs big dat idx bin img rpf pck pac psarc vfs wad zip cab ttarch ttarch2"),
+    "animation": ("Animation / Lip-Sync", "anm chore ptable"),
 }
 EXT = {ext: group for group, (_, names) in GROUPS.items() for ext in names.split()}
 
@@ -60,7 +61,7 @@ def source(path, expected):
 
 GOALS = {"audio": ["dub", "voice", "sync"], "video": ["dub", "sync", "subtitles"],
          "text": ["text", "translate", "subtitles", "dub"], "textures": ["texture"],
-         "archives": []}
+         "archives": [], "animation": []}
 
 
 def walk(root):
@@ -202,7 +203,10 @@ class Disc:
         return shutil.disk_usage(target).free
 
     def describe(self):
+        telltale_archives=sum(Path(name).suffix.casefold() in (".ttarch",".ttarch2")
+                              for name,_,_ in self.groups.get("archives",()))
         return {**self.details, "format": self.kind, "files": self.count,
+                **({"telltale_archives":telltale_archives} if telltale_archives else {}),
                 "free_bytes": self.free(), "groups": [
                     {"id": k, "goals": GOALS[k], "label": GROUPS[k][0], "files": len(v), "bytes": sum(x[2] for x in v)}
                     for k,v in sorted(self.groups.items())]}

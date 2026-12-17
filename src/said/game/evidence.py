@@ -182,6 +182,11 @@ def voice_clip_inventory(context):
         member = row.get("member")
         if row["kind"] != "audio" or not member:
             continue
+        if row.get("adapter")=="telltale" and type(row.get("resource_id")) is int:
+            resource=str(row["resource_id"])
+            yield {"asset":row["id"],"kind":"line","evidence":{"source":member,"detail":"Telltale numeric voice resource candidate"},
+                   "value":{"table":"Telltale resources","reference":resource,"key":"telltale:"+resource,"clip":True}}
+            continue
         wwise = row.get("wwise_language")
         if isinstance(wwise, str) and wwise:
             if wwise.lower() != "sfx":

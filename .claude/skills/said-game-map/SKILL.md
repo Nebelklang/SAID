@@ -22,6 +22,27 @@ skill to learn what the folder contains and to prepare a dub package. For protec
 - Adapters install themselves when needed. Set `SAID_NO_AUTO_INSTALL=1` to stop that
   and report the missing adapter to the person instead.
 
+## Recover existing voices from an older edition
+
+Use the local WebUI to select the destination game folder. Open **Restore existing
+dubbing**, select the extracted earlier edition and choose the intended source
+and destination language folders if prompted. This needs no speech model. Review
+each match by listening and by checking the scene and text; a path match alone
+does not establish that the wording or performance is correct.
+
+The output has an Overlay, Review and edition.json. Review records stay
+open for editing or fitting. Unmatched lines may enter the normal translation
+and dubbing workflow. Extracted speech WAVs and supported legacy Telltale VOX
+up to 4 MB per take enter this comparison. A numeric resource ID is a candidate;
+check both voices and available reference wording.
+
+For Telltale, choose the original and destination animation languages when
+offered. Native animation candidates go to Review. The audio-derived mouth
+curve is separate from the native animation. Use Build archive copies only
+after reviewing the member mappings and available disk space. Confirm the
+new archive and animation in the target game. See docs/telltale-formats.md
+for the exact tested layouts and dependencies.
+
 ## Several games?
 
 Start with the library overview (read-only, one row per sub-folder). `verdict`: `text_and_voice` means a dub is feasible, then `text_only`, `voice_only`, `unclassified_audio` (sound files that nothing marks as speech), `nothing_found`, `unread_formats` (see `unread`), `reader_missing` (an optional reader is not installed; `said game adapters` names the install command), `failed` (`error`). Sub-folders that are links appear under `skipped` with reason `link`; add `--follow-links` to scan them (links inside a game are never followed); a link whose target is gone is `unavailable`.

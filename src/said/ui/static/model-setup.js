@@ -327,10 +327,195 @@ async function voiceReference(file,transcript,scene,anchor){
     return {reference:{pcm:btoa(bytes),words:transcript,scene,...(anchor?{anchor}:{})}};
 }
 
-export function gameDialogues(request,revision,l){
+function mouthPreview(audio,l){
+  const meter=el("progress",{max:1,value:0,className:"mouth-meter"});
+  const panel=el("label",{className:"stack",hidden:true},l("Mundöffnung · Vorschau (Animation noch prüfen)","Mouth opening · preview (animation needs review)"),meter);
+  let curve=null,cursor=0;
+  function refresh(){
+    if(!curve)return;
+    const frame=Math.floor(audio.currentTime*curve.sample_rate);
+    if(cursor>=curve.windows.length||frame<curve.windows[cursor].start)cursor=0;
+    while(cursor+1<curve.windows.length&&frame>=curve.windows[cursor].end)cursor++;
+    const window=curve.windows[cursor];
+    meter.value=window&&frame<window.end?window.open:0;
+  }
+  let frame=0;
+  function tick(){
+    refresh();
+    if(audio.isConnected&&!audio.paused&&curve)frame=requestAnimationFrame(tick);
+  }
+  audio.addEventListener("play",()=>{cancelAnimationFrame(frame);tick();});
+  audio.addEventListener("pause",()=>cancelAnimationFrame(frame));
+  audio.addEventListener("timeupdate",refresh);
+  audio.addEventListener("ended",()=>{cancelAnimationFrame(frame);meter.value=0;});
+  return {panel,show(value){curve=value?.windows?.length?value:null;cursor=0;meter.value=0;panel.hidden=!curve;
+    cancelAnimationFrame(frame);if(curve&&!audio.paused)tick();}};
+}
+
+function editionRestore(request,revision,l){
+  let token=null,offset=0,rows=[],busy=false;
+  const status=el("small",{role:"status"});
+  const list=el("select",{"aria-label":l("Dialog in der Zielfassung","Dialogue in destination")});
+  const targetLanguage=el("select",{"aria-label":l("Sprachordner der Zielfassung","Destination language folder")});
+  const donorLanguage=el("select",{"aria-label":l("Sprache der alten Aufnahmen","Language of older recordings")});
+  const languageRow=el("div",{className:"row",hidden:true},targetLanguage,donorLanguage);
+  const targetAnimation=el("select",{"aria-label":l("Animationssprache der Zielfassung","Destination animation language")});
+  const donorAnimation=el("select",{"aria-label":l("Sprache der Originalanimation","Original animation language")});
+  const animationRow=el("div",{className:"stack",hidden:true},el("small",{},l("Originalanimation zuordnen (optional)","Match original animation (optional)")),
+    el("div",{className:"row"},field(l("Zielfassung","Destination"),targetAnimation),field(l("Alte Fassung","Earlier edition"),donorAnimation)));
+  const referenceStatus=el("small",{className:"muted",hidden:true});
+  const languagePick=l("Sprache wählen","Choose language");
+  const languageLabel=code=>code?languageName(code):l("Nicht angegeben","Unspecified");
+  function languageOptions(select,options,chosen){
+    select.hidden=options.length<2;
+    select.replaceChildren(el("option",{value:"null",disabled:true},languagePick),
+      ...options.map(code=>el("option",{value:JSON.stringify(code)},languageLabel(code))));
+    select.value=JSON.stringify(chosen);
+  }
+  function animationOptions(select,options,chosen){
+    select.replaceChildren(el("option",{value:"null"},l("Offen","Pending")),
+      ...options.map(code=>el("option",{value:JSON.stringify(code)},languageLabel(code))));
+    select.value=JSON.stringify(chosen);
+    select.disabled=!options.length;
+  }
+  const match=el("p",{className:"muted"});
+  const audio=el("audio",{controls:true,preload:"none",hidden:true});
+  const mouth=mouthPreview(audio,l);
+  const search=el("input",{type:"search",maxLength:120,placeholder:l("Alte Aufnahme suchen","Find older recording")});
+  const alternatives=el("select",{"aria-label":l("Vorhandene Aufnahme","Existing recording")});
+  const panel=el("details",{className:"edition-restore"});
+  const body=el("fieldset",{className:"stack",hidden:true});
+  const api=(edition,extra={})=>request("/api/disc",{revision,edition,...(edition==="pick"?{}:{token}),...extra});
+  function selected(){return rows.find(r=>String(r.id)===list.value);}
+  function choose(){
+    if(audio.src){audio.pause();URL.revokeObjectURL(audio.src);audio.removeAttribute("src");}
+    audio.hidden=true;
+    mouth.show(null);
+    const row=selected();
+    const reasons={missing:l("Keine Zuordnung gefunden","No match found"),
+      ambiguous:l("Mehrere mögliche Aufnahmen","Multiple possible recordings"),
+      changed_text:l("Originaltext hat sich geändert","Reference wording changed"),
+      manual:l("Manuell zugeordnet","Manually assigned"),
+      path:l("Gleicher Dateipfad","Same file path"),voice_path:l("Gleicher Sprachpfad","Same speech path"),
+      resource_id:l("Gleiche Dialog-ID und Textreferenz","Same dialogue ID and text reference")};
+    match.textContent=row?[reasons[row.basis],row.donor].filter(Boolean).join(" · "):l("Keine Sprach-WAVs gefunden","No speech WAVs found");
+    const targetRef=row?.target_reference?.[JSON.parse(targetAnimation.value||"null")];
+    const donorRef=row?.donor_reference?.[JSON.parse(donorAnimation.value||"null")];
+    referenceStatus.textContent=[targetRef,donorRef].filter(Boolean).join(" / ");
+    referenceStatus.hidden=!referenceStatus.textContent;
+    listen.disabled=!row?.donor;
+    listenTarget.disabled=!row;
+    single.disabled=!row?.donor;
+    assign.disabled=!row||!alternatives.options.length;
+  }
+  function show(data){
+    token=data.token;offset=data.offset;rows=data.rows;
+    body.hidden=false;
+    languageOptions(targetLanguage,data.target_languages,data.target_language);
+    languageOptions(donorLanguage,data.donor_languages,data.donor_language);
+    languageRow.hidden=targetLanguage.hidden&&donorLanguage.hidden;
+    animationOptions(targetAnimation,data.target_animation_languages,data.target_animation_language);
+    animationOptions(donorAnimation,data.donor_animation_languages,data.donor_animation_language);
+    animationRow.hidden=!data.target_animation_languages.length&&!data.donor_animation_languages.length;
+    list.replaceChildren(...rows.map(r=>el("option",{value:String(r.id)},r.target)));
+    prev.disabled=!offset;next.disabled=offset+rows.length>=data.total;
+    all.disabled=!data.matched;
+    status.textContent=(data.target_language===null&&data.target_languages.length||data.donor_language===null&&data.donor_languages.length)
+      ?l("Wähle die Sprachordner für den Vergleich.","Choose the language folders to compare.")
+      :data.matched+" / "+data.total+l(" Zuordnungen · "," matches · ")+data.donors+l(" alte Aufnahmen"," older recordings");
+    if(data.archives_unread)status.textContent+=l(" · Archive noch nicht lesbar: "," · Unreadable archives: ")+data.archives_unread;
+    choose();
+  }
+  async function run(task){
+    if(busy)return;
+    busy=true;picker.disabled=body.disabled=true;
+    try{await task();}
+    catch(error){
+      status.textContent=l("Zuordnung konnte nicht vorbereitet werden. Prüfe die Ordner, Dateien und den freien Speicher.","Could not prepare mapping. Check the folders, files and free space.");
+    }finally{busy=false;picker.disabled=body.disabled=false;}
+  }
+  const picker=button(l("Ältere Spielfassung auswählen","Choose earlier edition"),()=>run(async()=>{
+    const result=await api("pick");
+    if(!result.cancelled){alternatives.replaceChildren();search.value="";open.hidden=buildArchives.hidden=true;show(result);}
+  }));
+  const prev=button("‹",()=>run(async()=>show(await api("rows",{offset:offset-50}))),{title:l("Zurück","Previous")});
+  const next=button("›",()=>run(async()=>show(await api("rows",{offset:offset+50}))),{title:l("Weiter","Next")});
+  async function play(data){
+    if(audio.src)URL.revokeObjectURL(audio.src);
+    audio.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(data.wav),c=>c.charCodeAt(0))],{type:"audio/wav"}));
+    audio.hidden=false;
+    mouth.show(data.lip_curve);
+    await audio.play().catch(()=>{});
+  }
+  const listenTarget=button(l("Zielfassung hören","Play destination"),()=>run(async()=>{
+    await play(await request("/api/disc",{revision,voice:selected().id}));
+  }));
+  const listen=button(l("Alte Stimme hören","Play older recording"),()=>run(async()=>{
+    const data=await api("listen",{target:selected().id});
+    await play(data);
+  }));
+  const find=button(l("Suchen","Search"),()=>run(async()=>{
+    const data=await api("find",{query:search.value});
+    alternatives.replaceChildren(...data.rows.map(r=>el("option",{value:String(r.id)},r.name)));
+    assign.disabled=!selected()||!data.rows.length;
+  }));
+  const assign=button(l("Aufnahme zuordnen","Assign recording"),()=>run(async()=>{
+    const id=selected().id;
+    const data=await api("match",{target:id,donor:Number(alternatives.value),offset});
+    show(data);list.value=String(id);choose();buildArchives.hidden=true;
+  }));
+  const exportFiles=targets=>run(async()=>{
+    if(!confirm(l("Stimmenzuordnungen geprüft? SAID speichert neue Dateien in einem separaten Ordner. Längere oder ungeeignete Takes werden zur Prüfung abgelegt.","Reviewed the matches? SAID saves new files in a separate folder. Longer or incompatible takes go to review.")))return;
+    status.textContent=l("Bereite Aufnahmen vor …","Preparing recordings …");
+    const result=await api("export",{targets,confirmed:true});
+    status.textContent=result.prepared+l(" vorbereitet · "," prepared · ")+result.review+l(" prüfen · "," review · ")+result.identical+l(" bereits identisch · "," already identical · ")+result.pending+l(" offen"," pending");
+    if(result.lip_curves)status.textContent+=l(" · Mundbewegung zur Prüfung: "," · Mouth curves to review: ")+result.lip_curves;
+    if(result.native_animations)status.textContent+=l(" · Originalanimationen: "," · Original animations: ")+result.native_animations;
+    archiveBytes=result.archive_bytes;
+    open.hidden=false;
+    buildArchives.hidden=!result.archive_candidates;
+  });
+  let archiveBytes=0;
+  const buildArchives=button(l("Archivkopien erstellen","Build archive copies"),()=>run(async()=>{
+    if(!confirm(l("Neue vollständige Archivkopien erstellen? Benötigter Platz ungefähr ","Build new complete archive copies? Approximate space needed ")+formatBytes(archiveBytes)))return;
+    status.textContent=l("Archive werden erstellt …","Building archives …");
+    const result=await api("build_archives",{confirmed:true});
+    status.textContent=result.archives+l(" Archivkopien · "," archive copies · ")+result.members+l(" Einträge ersetzt · im Spiel prüfen"," members replaced · review in game");
+    buildArchives.hidden=true;
+  }),{hidden:true});
+  const single=button(l("Diesen Dialog übernehmen","Restore this line"),()=>exportFiles([selected().id]));
+  const all=button(l("Alle zugeordneten Stimmen übernehmen","Restore all matched voices"),()=>exportFiles("all"));
+  const open=button(l("Ergebnisordner öffnen","Open result folder"),()=>run(()=>api("open")),{hidden:true});
+  list.onchange=choose;
+  async function selectLanguages(){
+    await run(async()=>{
+      alternatives.replaceChildren();search.value="";open.hidden=buildArchives.hidden=true;
+      show(await api("languages",{target_language:JSON.parse(targetLanguage.value),donor_language:JSON.parse(donorLanguage.value)}));
+    });
+  }
+  targetLanguage.onchange=donorLanguage.onchange=selectLanguages;
+  targetAnimation.onchange=donorAnimation.onchange=()=>run(async()=>{
+    const active=selected()?.id;
+    show(await api("animations",{target_language:JSON.parse(targetAnimation.value),donor_language:JSON.parse(donorAnimation.value),offset}));
+    buildArchives.hidden=true;
+    if(active!==undefined)list.value=String(active);
+    choose();
+  });
+  body.append(languageRow,animationRow,el("div",{className:"row"},prev,list,next),match,referenceStatus,el("div",{className:"row"},listenTarget,listen),audio,mouth.panel,
+    el("details",{},el("summary",{},l("Aufnahme anders zuordnen","Change recording assignment")),
+      el("div",{className:"row"},search,find),alternatives,assign),
+    single,all,buildArchives,open);
+  panel.append(el("summary",{},l("Vorhandene Vertonung übernehmen","Restore existing dubbing")),
+    el("small",{},l("Vergleiche vorhandene Sprachaufnahmen aus zwei Fassungen. Prüfe die Zuordnungen vor der Übernahme.","Compare existing speech recordings from two editions. Review the matches before restoring.")),picker,status,body);
+  return panel;
+}
+
+
+export function gameDialogues(request,revision,l,modelSetup=true){
   const root=el("section",{className:"game-dialogues stack"});
   const hint=el("small",{role:"status"},l("Suche Dialoge …","Finding dialogue …"));
-  root.append(hint);
+  root.append(editionRestore(request,revision,l));
+  root.prepend(hint);
   const api=data=>request("/api/disc",{revision,...data});
   const edits=new Map(),issues=new Map();
   const reviewNext=button(l("Nächste offene Zeile","Next pending line"),async()=>{
@@ -347,6 +532,24 @@ export function gameDialogues(request,revision,l){
   const src=el("input",{maxLength:400,placeholder:l("Originaltext fehlt","Missing original")});
   const dst=el("input",{maxLength:400,placeholder:l("Übersetzung fehlt","Missing translation")});
   const player=el("audio",{controls:true,preload:"none",hidden:true});
+  const mouth=mouthPreview(player,l);
+  const referenceLanguage=el("select",{"aria-label":l("Sprache der Spieltextreferenz","Game text reference language")});
+  const referenceText=el("p",{className:"muted"});
+  const useReference=button(l("Als Dialogtext übernehmen","Use as dialogue text"),()=>{
+    const value=active?.references?.[referenceLanguage.value];
+    if(!value)return;
+    src.value=value;
+    if([...locale.options].some(option=>option.value===referenceLanguage.value))locale.value=referenceLanguage.value;
+    src.oninput();
+  },{hidden:!modelSetup});
+  const referencePanel=el("details",{hidden:true},el("summary",{},l("Textreferenzen aus dem Spiel","Game text references")),
+    referenceLanguage,referenceText,useReference);
+  function showReference(){
+    const value=active?.references?.[referenceLanguage.value];
+    referenceText.textContent=value||l("Keine eindeutige Textreferenz gefunden","No unambiguous text reference");
+    useReference.disabled=!value;
+  }
+  referenceLanguage.onchange=showReference;
   const result=el("audio",{controls:true,hidden:true});
   const note=el("small",{role:"status"});
   const wav=encoded=>new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:"audio/wav"});
@@ -363,7 +566,7 @@ export function gameDialogues(request,revision,l){
       const data=await api({voice:row.id});
       if(id!==sequence||!root.isConnected)return;
       result.pause();listen(player,wav(data.wav));
-      player.hidden=false;await player.play();
+      player.hidden=false;mouth.show(data.lip_curve);await player.play();
     }catch{if(id===sequence)note.textContent=l("Aufnahme nicht lesbar. Spiel erneut auswählen.","Cannot read recording. Select the game again.");}
   });
   const render=button(l("Vertonen","Render"),async()=>{
@@ -386,22 +589,29 @@ export function gameDialogues(request,revision,l){
     }catch(e){if(id===sequence)note.textContent=e.message==="invalid_reference"?l("Die Probe braucht 1 bis 15 Sekunden Sprache.","Use 1 to 15 seconds of speech."):l("Modell und Aufnahme prüfen.","Check model and recording.");}
     finally{sync();}
   });
-  const save=button(l("WAV speichern","Save WAV"),()=>downloadBlob("SAID-"+active.name,saved),{hidden:true});
+  const save=button(l("WAV speichern","Save WAV"),()=>downloadBlob("SAID-"+active.name.replace(/\.[^.]+$/,".wav"),saved),{hidden:true});
   const sync=()=>{render.disabled=!active||!src.value.trim()||!dst.value.trim();};
   function reset(){
     sequence++;player.pause();result.pause();player.hidden=result.hidden=save.hidden=true;
     for(const node of [player,result]){if(node.src)URL.revokeObjectURL(node.src);node.removeAttribute("src");}
-    saved=null;note.textContent="";
+    saved=null;note.textContent="";mouth.show(null);
     render.textContent=l("Vertonen","Render");sync();
     all.disabled=edits.size===total&&![...edits.values()].some(r=>r.source?.trim()&&r.target?.trim());
   }
   function choose(){
     active=edits.get(Number(list.value));
     src.value=active.source||"";dst.value=active.target||"";reset();
+    const references=Object.keys(active.references||{});
+    const previousReference=referenceLanguage.value;
+    referenceLanguage.replaceChildren(...references.map(code=>el("option",{value:code},languageName(code))));
+    if(references.includes(previousReference))referenceLanguage.value=previousReference;
+    else if(references.includes(document.documentElement.lang))referenceLanguage.value=document.documentElement.lang;
+    referencePanel.hidden=!references.length;
+    showReference();
     if(issues.has(active.id))note.textContent=issues.get(active.id).message;
   }
   const locale=el("select",{"aria-label":l("Originalsprache","Source language")},
-    ...Object.entries({en:"English",fr:"Français",ja:"日本語",ko:"한국어",zh:"中文"}).map(([value,label])=>el("option",{value},label)));
+    ...Object.entries({en:"English",de:"Deutsch",fr:"Français",it:"Italiano",ja:"日本語",ko:"한국어",zh:"中文"}).map(([value,label])=>el("option",{value},label)));
   let pending=Promise.resolve(),failed=false;
   async function persist(row,prepare=""){
     const saved=await api({line:row.id,version:row.version||0,source:row.source||"",target:row.target||"",prepare});
@@ -513,19 +723,22 @@ export function gameDialogues(request,revision,l){
   });
   const cancel=button(l("Nach dieser Zeile stoppen","Stop after line"),()=>{cancel.disabled=true;},{hidden:true});
   const controls=el("fieldset",{className:"stack"},
-    el("div",{className:"row"},locale,prepare),
-    el("div",{className:"row"},prev,list,next),
-    preview,player,field(l("Original","Original"),src),field(l("Deutsch","German"),dst),
-    el("div",{className:"row"},render,save),result,all);
+    ...(modelSetup?[el("div",{className:"row"},locale,prepare)]:[]),
+    el("div",{className:"row"},prev,list,next),preview,player,mouth.panel,referencePanel,
+    ...(modelSetup?[field(l("Original","Original"),src),field(l("Deutsch","German"),dst),
+      el("div",{className:"row"},render,save),result,all]:[]));
   async function load(start){
     const id=++sequence;
     try{
       const data=await api({voices:start});
       if(id!==sequence||!root.isConnected)return;
       total=data.total;offset=start;
-      if(!total){hint.textContent=l("Keine eindeutig benannten Sprach-WAVs. Prüfe die Dateigruppen.","No clearly marked voice WAVs. Check file groups.");return;}
+      if(!total){
+        hint.textContent=data.archives_unread?l("Archive noch nicht lesbar. Prüfe Dateiformat und Adapter.","Archives not readable yet. Check their format and adapter."):l("Keine Sprachaufnahmen erkannt.","No speech recordings identified.");
+        return;
+      }
       hint.textContent=(total===1?l("1 möglicher Dialog","1 possible line"):total+l(" mögliche Dialoge"," possible lines"))+
-        l(" · Änderungen werden lokal gespeichert"," · edits saved locally");
+        (modelSetup?l(" · Änderungen werden lokal gespeichert"," · edits saved locally"):"");
       for(const row of data.rows)if(!edits.has(row.id))edits.set(row.id,row);
       list.replaceChildren(...data.rows.map(r=>el("option",{value:String(r.id)},[r.speaker,r.name].filter(Boolean).join(" · "))));
       prev.disabled=!start;next.disabled=start+data.rows.length>=total;

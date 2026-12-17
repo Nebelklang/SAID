@@ -34,7 +34,10 @@ SIGNATURE = SUMS + ".sig"
 REPO_FILES = {
     ".gitattributes", ".github/workflows/pages.yml", ".gitignore",
     "CONTRIBUTING.md", "LICENSE", "README.md",
-    "docs/catalog-workflow.svg", "docs/said-profiles.svg",
+    "docs/catalog-workflow.svg", "docs/said-profiles.svg", "docs/said-profiles-identity.svg",
+    ".agents/skills/said-profiles-bible/SKILL.md", ".agents/skills/said-profiles-game/SKILL.md",
+    ".agents/skills/said-profiles-lookup/SKILL.md", ".claude/skills/said-profiles-bible/SKILL.md",
+    ".claude/skills/said-profiles-game/SKILL.md", ".claude/skills/said-profiles-lookup/SKILL.md",
     "site/build.py", "site/config.json", "site/src/app.js", "site/src/entry.js",
     "site/src/i18n/de.json", "site/src/i18n/en.json", "site/src/shell.html", "site/src/style.css",
     "tools/dialogue_context.py", "tools/test_bible_context.py",

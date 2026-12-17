@@ -15,7 +15,8 @@ FIELDS = ("id", "title", "requirement", "module")
 SCHEMA = "said.game.assets.v1"
 KINDS = ("text", "audio")
 UNREAD = (".oaf", ".bnk", ".pck", ".resources", ".pak", ".ucas", ".utoc", ".uasset", ".vpk", ".wad", ".bsa",
-          ".ba2", ".arc", ".rpf", ".awc", ".fsb", ".xwb", ".bundle", ".img", ".big", ".cpk")
+          ".ba2", ".arc", ".rpf", ".awc", ".fsb", ".xwb", ".bundle", ".img", ".big", ".cpk",
+          ".ttarch", ".ttarch2", ".vox", ".aud", ".langdb", ".landb", ".dlog", ".dlg", ".d3dtx", ".anm", ".chore")
 UNREAD_LIMIT = 12
 DEFAULT_MAX_FILES = 50000
 HARD_FILE_LIMIT = 500000
@@ -43,6 +44,10 @@ BUILTIN = {
     "wwise": {"id": "wwise", "title": "Wwise sound banks (.bnk)", "extra": None, "requirement": None,
               "module": None, "implementation": "said.game.wwise_assets", "version": "1",
               "containers": ["wwise_bank"], "kinds": ["audio"]},
+    "telltale": {"id": "telltale", "title": "Telltale audio and language databases",
+                 "extra": "telltale", "requirement": "cryptography", "module": "cryptography",
+                 "implementation": "said.game.telltale_assets", "version": "1",
+                 "containers": ["ttarch", "ttarch2"], "kinds": ["text", "audio"]},
     "files": {"id": "files", "title": "Loose audio and text files in folders", "extra": None, "requirement": None,
               "module": None, "implementation": "said.game.loose_assets", "version": "1",
               "containers": [], "kinds": ["text", "audio"]},
@@ -148,6 +153,8 @@ def listing(*, capabilities=False):
                 "specification": "https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT"
                 if adapter_id == "zip" else None,
             }
+            if adapter_id=="telltale":
+                rows[-1]["capabilities"]["decoded_audio"]=[".aud",".vox"]
     return rows
 
 

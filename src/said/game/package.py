@@ -22,11 +22,11 @@ def _deliver(item, clips, by_asset, target_branch):
         return _unresolved("needs_inject_adapter")
     if item["delivery"] == "existing_asset":
         record = by_asset.get(item["replaces"])
-        if record is None or "member" not in record or record.get("adapter") == "files":
+        if record is None or "member" not in record or record.get("adapter") in {"files","telltale"}:
             return _unresolved("adapter")
         return {"kind": "replace_member", "container": record["container"], "member": record["member"]}
     record = by_asset.get(item["source_audio"])
-    if record is None or "member" not in record or record.get("adapter") == "files":
+    if record is None or "member" not in record or record.get("adapter") in {"files","telltale"}:
         return _unresolved("adapter")
     if record.get("adapter") in {"godot", "unrealpak"}:
         return _unresolved("needs_inject_adapter")

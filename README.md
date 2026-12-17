@@ -1231,9 +1231,12 @@ Under **Project folders > Local snapshots**, save the current folder and
 keep the key. Within a library, identical files share storage in
 `.said-history`. New files of 4 MiB or more use independently verified
 4 MiB blocks. An edit at a fixed position only adds the changed blocks
-and an index. Inserting data can shift later blocks. Compression is
-lossless and used only when it saves space. Older snapshots still open.
-Use a version with snapshot v2 support to restore block-based snapshots.
+and an index. For files of at least 8 MiB, SAID checks whether a change
+near the beginning shifted the previous blocks. When the bytes match,
+a separate index can reuse them. Edits farther into a file can still
+require copying later blocks. Compression is lossless. Keep a version
+with snapshot v4 support to restore shifted files. Earlier versions
+can still use their original snapshots and create separate backups.
 If a project no longer opens, go to **Workspaces > Storage location**,
 select the original library and expand **Restore project backup**.
 Match the folder name, time and short key. Choose a separate destination

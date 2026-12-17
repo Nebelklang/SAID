@@ -52,6 +52,7 @@ class BackupBudget:
         before = self.total
         vault = local_path(folder.parent, ".said-history")
         stored = {}
+        alignment = _alignment(folder)
         for path in _paths(folder):
             name = path.relative_to(folder).as_posix()
             size = path.stat().st_size
@@ -59,11 +60,12 @@ class BackupBudget:
                 digest = stored[name] = hash_file(path)
                 self.charge(local_path(vault,"objects/"+digest[:2]+"/"+digest),size)
                 continue
+            lead = alignment(name,path,size)
             check = hashlib.sha256()
             pending = {}
             map_hash = hashlib.sha256()
             with path.open("rb") as stream:
-                for raw in iter(lambda: stream.read(BLOCK), b""):
+                for raw in _chunks(stream, lead):
                     check.update(raw)
                     key = hashlib.sha256(raw).hexdigest()
                     map_hash.update(bytes.fromhex(key))
@@ -75,12 +77,14 @@ class BackupBudget:
                 stored[name] = digest
                 continue
             stored[name] = {"sha256":digest,"map":map_hash.hexdigest(),"size":size}
-            index = local_path(vault,"maps/"+digest[:2]+"/"+digest)
+            if lead:
+                stored[name]["lead"] = lead
+            index = _index(vault,digest,lead)
             if index.exists() and pending:
                 raise ValueError("Missing backup blocks")
             for block, length in pending.items():
                 self.charge(block,length)
-            self.charge(index,32*((size+BLOCK-1)//BLOCK))
+            self.charge(index,32*_count(size,lead))
         _manifest(vault, _owner(folder), stored, self, publish=False)
         device = folder.stat().st_dev
         _,used = self.volumes.get(device,(folder,0))
@@ -148,6 +152,81 @@ BLOCK = 4 * 1024**2
 CHUNK_SCHEMA = "said.project.snapshot.v2"
 
 
+SHIFT_SCHEMA = "said.project.snapshot.v4"
+
+
+def _chunks(stream, lead):
+    if lead:
+        yield stream.read(lead)
+    yield from iter(lambda: stream.read(BLOCK), b"")
+
+
+def _count(size, lead):
+    return int(bool(lead)) + (size-lead+BLOCK-1)//BLOCK
+
+
+def _index(vault, digest, lead):
+    namespace = "maps" if not lead else "shift-maps/"+str(lead)
+    return local_path(vault,namespace+"/"+digest[:2]+"/"+digest)
+
+
+def _alignment(folder):
+    """Reuse the previous block grid only when actual file bytes match it."""
+    previous = None
+    vault = local_path(folder.parent, ".said-history")
+    def choose(name, path, size):
+        nonlocal previous
+        if size < 2*BLOCK:
+            return 0
+        if previous is None:
+            previous = {}
+            try:
+                owner = _owner(folder)
+                versions = _history(vault,owner,1)
+                if versions:
+                    previous = _read_manifest(vault,owner,versions[0]["pin"])
+            except (ValueError,OSError,TypeError,KeyError,AttributeError):
+                # A bad historical manifest cannot authorize any block reuse.
+                return 0
+        entry = previous.get(name)
+        if not isinstance(entry,dict) or type(entry.get("size")) is not int:
+            return 0
+        old = entry.get("lead",0)
+        if type(old) is not int or not 0 <= old < BLOCK:
+            return 0
+        delta = size-entry["size"]
+        if not delta:
+            return old
+        lead = (old+delta)%BLOCK
+        digest = entry.get("sha256")
+        if (lead==old or not isinstance(digest,str) or len(digest)!=64 or
+                any(c not in "0123456789abcdef" for c in digest)):
+            return old
+        # Probe the previous grid, not the live pool. A neighbouring project
+        # may add blocks between estimating the cost and writing the backup.
+        try:
+            index = _index(vault,digest,old)
+            if hash_file(index)!=entry.get("map"):
+                return old
+            with index.open("rb") as refs, path.open("rb") as stream:
+                refs.seek(32*int(bool(old)))
+                for i in range(2):
+                    key = refs.read(32)
+                    shifted = old + delta + i*BLOCK
+                    if len(key)!=32 or shifted<0 or shifted+BLOCK>size:
+                        continue
+                    stream.seek(old+i*BLOCK)
+                    if hashlib.sha256(stream.read(BLOCK)).digest()==key:
+                        return old
+                    stream.seek(shifted)
+                    if hashlib.sha256(stream.read(BLOCK)).digest()==key:
+                        return lead
+        except (OSError,ValueError,OverflowError):
+            pass
+        return old
+    return choose
+
+
 def _pack(raw):
     import zlib
     # Avoid compressing an entire already-compressed block for negligible gains.
@@ -181,19 +260,19 @@ def _block(vault, key):
     return raw
 
 
-def _save_file(vault, source, digest, budget=None):
+def _save_file(vault, source, digest, budget=None, lead=0):
     target = local_path(vault, "objects/"+digest[:2]+"/"+digest)
     if target.exists() or source.stat().st_size < BLOCK:
         if budget:
             budget.charge(target,source.stat().st_size)
         _copy(source, target, digest)
         return digest
-    index = local_path(vault, "maps/"+digest[:2]+"/"+digest)
+    index = _index(vault,digest,lead)
     index.parent.mkdir(parents=True, exist_ok=True)
     def write(tmp):
         with source.open("rb") as f, tmp.open("xb") as out:
             check = hashlib.sha256()
-            for raw in iter(lambda: f.read(BLOCK), b""):
+            for raw in _chunks(f, lead):
                 check.update(raw)
                 key = hashlib.sha256(raw).hexdigest()
                 path = local_path(vault, "blocks/"+key[:2]+"/"+key)
@@ -218,31 +297,38 @@ def _save_file(vault, source, digest, budget=None):
             os.fsync(out.fileno())
     if not index.exists():
         if budget:
-            budget.charge(index,32*((source.stat().st_size+BLOCK-1)//BLOCK))
+            budget.charge(index,32*_count(source.stat().st_size,lead))
         try:
             atomic_new(index, write)
         except FileExistsError:
             pass
     entry = {"sha256":digest,"map":hash_file(index),"size":source.stat().st_size}
+    if lead:
+        entry["lead"] = lead
     _stream(vault, entry)
     return entry
 
 
 def _stream(vault, entry, dst=None):
     digest, size = entry["sha256"], entry.get("size")
-    index = local_path(vault, "maps/"+digest[:2]+"/"+digest)
+    lead = entry.get("lead",0)
+    if type(lead) is not int or not 0 <= lead < BLOCK:
+        raise ValueError("Invalid snapshot alignment")
+    index = _index(vault,digest,lead)
     if (type(size) is not int or size < BLOCK or not index.is_file()
-            or index.stat().st_size != ((size+BLOCK-1)//BLOCK)*32 or hash_file(index) != entry.get("map")):
+            or index.stat().st_size != _count(size,lead)*32 or hash_file(index) != entry.get("map")):
         raise ValueError("Invalid snapshot map")
     check = hashlib.sha256()
     with index.open("rb") as f:
-        for pos in range(0, size, BLOCK):
+        pos = 0
+        for _ in range(_count(size,lead)):
             key = f.read(32)
             if len(key) != 32:
                 raise ValueError("Short snapshot map")
             raw = _block(vault, key.hex())
-            if len(raw) != min(size-pos, BLOCK):
+            if len(raw) != (lead if lead and not pos else min(size-pos, BLOCK)):
                 raise ValueError("Wrong block size")
+            pos += len(raw)
             check.update(raw)
             if dst is not None:
                 dst.write(raw)
@@ -290,7 +376,8 @@ def _manifest(vault, owner, stored, budget, *, publish):
         _save_bytes(vault, relative, raw, budget, publish)
 
     schema = CHUNK_SCHEMA if any(isinstance(v,dict) for v in stored.values()) else SCHEMA
-    record = {"schema":schema,"project":owner,"files":stored}
+    shifted = any(isinstance(v,dict) and "lead" in v for v in stored.values())
+    record = {"schema":SHIFT_SCHEMA if shifted else schema,"project":owner,"files":stored}
     if "start.json" not in stored:
         raise ValueError("Missing start")
     pin = hash_json(record)
@@ -317,7 +404,7 @@ def _manifest(vault, owner, stored, budget, *, publish):
                 raise ValueError("Damaged snapshot page")
             pages.append(digest)
         emit(dict(sorted(stored.items())))
-        record = {"schema":PAGED_SCHEMA,"project":owner,"pages":pages}
+        record = {"schema":SHIFT_SCHEMA if shifted else PAGED_SCHEMA,"project":owner,"pages":pages}
         pin = hash_json(record)
     save(owner+"/"+pin+".said", encode(record))
     return pin
@@ -546,7 +633,11 @@ def restore_print(db, root, key, pin):
 def snapshot(folder, budget=None, *, generations=None):
     vault = local_path(folder.parent, ".said-history")
     entries = _files(folder)
-    stored = {name:_save_file(vault,local_path(folder,name),digest,budget) for name,digest in entries.items()}
+    alignment = _alignment(folder)
+    stored = {}
+    for name,digest in entries.items():
+        path = local_path(folder,name)
+        stored[name] = _save_file(vault,path,digest,budget,alignment(name,path,path.stat().st_size))
     final = {}
     generation = _generation(folder, final)
     if generations is not None:
@@ -572,7 +663,7 @@ def _read_manifest(vault, owner, pin):
     record.pop("written_at",None)
     if hash_json(record)!=pin or record.get("project")!=owner:
         raise ValueError
-    if record.get("schema") == PAGED_SCHEMA:
+    if record.get("schema") == PAGED_SCHEMA or (record.get("schema")==SHIFT_SCHEMA and "pages" in record):
         from .workspaces import DOCUMENT_LIMIT
         from ..review.files import read_stable_bytes
         files = {}
@@ -588,7 +679,7 @@ def _read_manifest(vault, owner, pin):
             if not isinstance(page,dict) or not files.keys().isdisjoint(page):
                 raise ValueError("Invalid snapshot page")
             files.update(page)
-    elif record.get("schema") in (SCHEMA,CHUNK_SCHEMA):
+    elif record.get("schema") in (SCHEMA,CHUNK_SCHEMA,SHIFT_SCHEMA):
         files = record.get("files")
     else:
         raise ValueError

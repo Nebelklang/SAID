@@ -414,6 +414,56 @@ def test_original_must_match_by_content(tmp_path,monkeypatch):
     assert p.choose_media(data)["media"]["name"]=="moved.wav"
 
 
+def test_shifted_backup_reuses_verified_blocks(tmp_path,monkeypatch):
+    import random
+    from said.ui import project_snapshots as s
+    monkeypatch.setattr(s,"BLOCK",4096)
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder/"start.json").write_text("{}")
+    source = folder/"large.bin"
+    raw = random.Random(17).randbytes(5*s.BLOCK+19)
+    source.write_bytes(raw)
+    original = s.snapshot(folder)["pin"]
+    vault = tmp_path/".said-history"
+    def storage():
+        return sum(f.stat().st_size for f in vault.rglob("*") if f.is_file())
+    for i,added in enumerate((b"x",b"1234",b"12")):
+        source.write_bytes(added+raw)
+        estimate = s.BackupBudget()
+        estimate.estimate(folder)
+        assert 0<estimate.total<s.BLOCK
+        before = storage()
+        actual = s.BackupBudget(estimate.total)
+        pin = s.snapshot(folder,actual)["pin"]
+        assert storage()-before == actual.total == estimate.total
+        assert s.read_snapshot(folder,pin)["large.bin"]["lead"]==len(added)
+        dest = tmp_path / str(i)
+        dest.mkdir()
+        s.recover(folder,pin,dest)
+        assert (dest/folder.name/source.name).read_bytes()==source.read_bytes()
+    assert s.snapshot(folder,s.BackupBudget(0))["pin"]==pin
+    entry = s.read_snapshot(folder,original)["large.bin"]
+    assert "lead" not in entry
+    source.write_bytes(source.read_bytes()+b"tail")
+    appended = s.snapshot(folder)["pin"]
+    assert s.read_snapshot(folder,appended)["large.bin"]["lead"]==2
+    dest = tmp_path / "old"
+    dest.mkdir()
+    s.recover(folder,original,dest)
+    assert (dest/folder.name/source.name).read_bytes()==raw
+    digest = hashlib.sha256(raw[:s.BLOCK]).hexdigest()
+    block = vault/"blocks"/digest[:2]/digest
+    block.write_bytes(b"R"+bytes(s.BLOCK))
+    with pytest.raises(ValueError,match="Damaged"):
+        s.snapshot(folder)
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    with pytest.raises(ValueError,match="Damaged"):
+        s.recover(folder,pin,bad)
+    assert not list(bad.iterdir())
+
+
 def test_budget_deduplicates_before_copy_and_checks_again(tmp_path,monkeypatch):
     from said.ui import project_snapshots as s
     monkeypatch.setattr(s,"BLOCK",4096)

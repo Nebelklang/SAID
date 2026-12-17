@@ -153,7 +153,7 @@ export function printStudio(session,request,initial,kind,types) {
     if(entry.partner && trialIndex(entry.partner)<0)return -1;
     return first;
   }
-  const trialStore=()=>session.draft_scope && "said-print-trials-v1:"+JSON.stringify([session.draft_scope,doc.id]);
+  const trialStore=(id=doc.id)=>session.draft_scope && "said-print-trials-v1:"+JSON.stringify([session.draft_scope,id]);
   function readTrials(cached){
     const fail=()=>{throw Error(tr("Ungültige Probensicherung. Die bisherigen Texte bleiben erhalten.",
       "Invalid trial backup. Your existing text is unchanged."));};
@@ -172,19 +172,26 @@ export function printStudio(session,request,initial,kind,types) {
       const identity=JSON.stringify([page,index,!!custom,!!title,partner?.index,key]);
       const detached=!!saved.detached || cached.version!==doc.version || seen.has(identity);
       seen.add(identity);
-      return {id:doc.id,page,index,key,text,tail,custom,cover,full,touched,title,protectedWord,detached,
+      return {id:doc.id,page,index,key,text,tail,custom,cover,full,touched,title,protectedWord,detached,stale:saved.stale===true,
         partner:partner?{page:partner.page,index:partner.index,key:partner.key,detached:detached||partner.detached}:null};
     });
   }
+  const unreadableTrials=new Set();
   function restoreTrials(){
     if(!trialStore() || [...trials].some(t=>t.id===doc.id))return;
     try{
       const cached=JSON.parse(sessionStorage.getItem(trialStore()));
-      if(cached)for(const entry of readTrials(cached))trials.add(entry);
-    }catch{/* The tab may have disabled storage. Keep the unload warning. */}
+      if(cached){
+        const stale=cached.checked && sessionStorage.getItem(trialStore()+":ready")!=="1";
+        for(const entry of readTrials(cached)){
+          if(stale)entry.stale=entry.detached=true;
+          trials.add(entry);
+        }
+      }
+    }catch{unreadableTrials.add(doc.id);}
   }
   function trialData(entries){
-      const ref=({page,index,key,detached})=>({page,index,key,detached});
+      const ref=({page,index,key,detached,stale})=>({page,index,key,detached,stale});
       const data=entries.map(t=>({...ref(t),text:t.text,title:t.title,protectedWord:t.protectedWord,
         custom:t.custom,tail:t.tail,partner:t.partner?ref(t.partner):null,cover:t.cover,full:t.full,touched:t.touched}));
       return {version:doc.version,entries:data};
@@ -216,13 +223,23 @@ export function printStudio(session,request,initial,kind,types) {
   };
   function cacheTrials(entries){
     if(!trialStore())return;
+    if(unreadableTrials.has(doc.id)){
+      pending.hidden=false;
+      pending.append(el("strong",{role:"alert"},tr("Die Sicherung im Tab ist nicht lesbar. Neue Proben vor dem Neuladen als Datei sichern.",
+        "The tab backup is unreadable. Save new trials to a file before reloading.")));
+      return;
+    }
     try{
       const key=trialStore();
+      // Removing the marker still works at quota. A failed write must never
+      // make the previous text look like the last edit after a reload.
+      sessionStorage.removeItem(key+":ready");
       if(!entries.length){sessionStorage.removeItem(key);return;}
-      sessionStorage.setItem(key,JSON.stringify(trialData(entries)));
+      sessionStorage.setItem(key,JSON.stringify({...trialData(entries),checked:true}));
+      sessionStorage.setItem(key+":ready","1");
     }catch{
-      pending.append(el("strong",{role:"alert"},tr("Vor dem Neuladen offene Texte kopieren. Der Tab kann sie nicht sichern.",
-        "Copy pending text before reloading. This tab cannot save it.")));
+      pending.prepend(el("strong",{role:"alert"},tr("Tab-Speicherung fehlgeschlagen. Vor dem Neuladen „Proben sichern“ wählen.",
+        "Tab storage failed. Choose Save trials before reloading.")));
     }
   }
   function showTrials(){
@@ -238,7 +255,7 @@ export function printStudio(session,request,initial,kind,types) {
         if(doc.cursor===entry.page && selected===index)fields();
         showTrials();
       });
-      return bar(index<0?el("strong",{},title+tr(" · Bereich geändert. Text bei Bedarf kopieren."," · Region changed. Copy the text if needed.")):button(title+" · "+(index+1)+(entry.partner?" + "+(entry.partner.index+1):""),()=>{
+      return bar(index<0?el("strong",{},title+(entry.stale?tr(" · ältere Sicherung. Vor dem Kopieren prüfen."," · Older backup. Review before copying."):tr(" · Bereich geändert. Text bei Bedarf kopieren."," · Region changed. Copy the text if needed."))):button(title+" · "+(index+1)+(entry.partner?" + "+(entry.partner.index+1):""),()=>{
         if(entry.custom){trials.delete(entry);trials.add(entry);}
         jumpTrial(entry.page+1,0,index);
       }),
@@ -377,10 +394,28 @@ export function printStudio(session,request,initial,kind,types) {
     flagDraft(drafts,drafts.size>0);
     message(status,()=>tr(saidGermanCopy["print-studio.saved_version_"],"Saved · Version ")+doc.version);
   }
-  async function output(action="export"){
-    if([...trials].some(t=>t.id===doc.id) && !confirm(tr(
+  function confirmApplied(toBook=false){
+    const children=new Set(Object.values(doc.children||{}));
+    let pendingImage=[...trials].some(t=>children.has(t.id));
+    if(!pendingImage && session.draft_scope){
+      try{
+        for(const id of children){
+          if(sessionStorage.getItem(trialStore(id))!==null){pendingImage=true;break;}
+        }
+      }catch{pendingImage=children.size>0;}
+    }
+    if(pendingImage)return confirm(tr(
+      "Offene Proben in Buchbildern sind möglicherweise noch nicht übernommen. Nur den gespeicherten Buchstand exportieren?",
+      "Book images may have pending trials. Export only the saved book version?"));
+    if(!trialList().length)return true;
+    return confirm(toBook?tr(
+      "Offene Proben fehlen im Buch. Nur die übernommenen Texte ins Buch übertragen?",
+      "Pending trials will be missing from the book. Apply only accepted text to the book?"):tr(
       "Offene Proben sind nicht enthalten. Nur die übernommenen Texte exportieren?",
-      "Pending trials are excluded. Export only applied text?")))return;
+      "Pending trials are excluded. Export only applied text?"));
+  }
+  async function output(action="export"){
+    if(action!=="txt" && !confirmApplied())return;
     await save();
     if(action==="export"&&Object.keys(doc.pending||{}).length)throw Error(tr(saidGermanCopy["print-studio.review_pending_formatting_first_"],"Review pending formatting first."));
     const res=await api(action,identity());
@@ -1263,6 +1298,7 @@ export function printStudio(session,request,initial,kind,types) {
           if(!scope)await loadUses();
           panel.scrollIntoView({block:"center"});
         })),button(copy(saidGermanCopy["print-studio.apply_to_book"],"Apply to book"),()=>run(async()=>{
+          if(!confirmApplied(true))return;
           await save();
           if(!scope&&await loadUses()){
             panel.scrollIntoView({block:"center"});
@@ -1688,7 +1724,7 @@ export function printStudio(session,request,initial,kind,types) {
       const layer=el("select",{},option("composite",copy(saidGermanCopy["print-studio.composite"],"Composite")),option("repair",copy(saidGermanCopy["print-studio.repaired_background"],"Repaired background")),option("lettering",copy(saidGermanCopy["print-studio.lettering_and_effects"],"Lettering and effects")));
       const details=el("p");
       const download=button(copy(saidGermanCopy["print-studio.download_png_layer"],"Download PNG layer"),()=>{
-        if(!active()||!blob||report.layer!==layer.value||!download.isConnected)return;
+        if(!active()||!blob||report.layer!==layer.value||!download.isConnected||!confirmApplied())return;
         const filename="SAID-"+doc.id.slice(0,8)+"-v"+doc.version+"-p"+(doc.cursor+1)+"-"+report.layer+".png";
         downloadBlob(filename,blob);
         message(status,copy(saidGermanCopy["print-studio.requested_the_full_png_layer"],"Requested the full PNG layer"));

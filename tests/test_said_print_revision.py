@@ -54,7 +54,7 @@ def test_preview_only_replaces_one_region(tmp_path,monkeypatch):
     assert action("open",id=key)["edits"]["0"] == regions
 
 
-@pytest.mark.parametrize("scenario", ["trial", "reload"])
+@pytest.mark.parametrize("scenario", ["trial", "reload", "epub", "quota"])
 def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch, scenario):
     import os
     import threading
@@ -76,6 +76,18 @@ def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch,
         Image.new("RGB", (300, 200), "white").save(file, format="PNG")
         key = ui.action(projects, {"action":"import", "name":"demo.png", "medium":"manga"},
                         raw_input=file.getvalue())["id"]
+        if scenario == "epub":
+            import zipfile
+            book = io.BytesIO()
+            with zipfile.ZipFile(book,"w") as archive:
+                archive.writestr("mimetype","application/epub+zip")
+                archive.writestr("META-INF/container.xml",'<container><rootfile full-path="main.opf"/></container>')
+                archive.writestr("main.opf",'<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>'
+                                 '<item id="p" href="art.png" media-type="image/png"/></manifest><spine><itemref idref="a"/></spine></package>')
+                archive.writestr("a.xhtml",'<html><body><p>Wind</p><img src="art.png"/></body></html>')
+                archive.writestr("art.png",file.getvalue())
+            parent = ui.action(projects,dict(action="import",name="demo.epub",medium="book"),raw_input=book.getvalue())
+            key = ui.action(projects,dict(action="illustration",id=parent["id"],version=parent["version"],path="art.png"))["id"]
         row = dict(x=10,y=10,w=250,h=50,ink="#000000",paper="#ffffff",flow="ltr",source="Wind",target="WOOOSH")
         regions = [row, dict(row,y=90)]
         doc = ui.action(projects, dict(action="open",id=key))
@@ -127,6 +139,57 @@ def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch,
             trial = studio.locator(".print-revise")
             trial.locator("summary").click()
             trial.locator("textarea").fill("WUSCH")
+            if scenario == "quota":
+                page.evaluate("""() => {
+                  const set = Storage.prototype.setItem;
+                  Storage.prototype.setItem = function(k,v) {
+                    if (k.startsWith('said-print-trials-v1:')) throw new DOMException('Full','QuotaExceededError');
+                    return set.call(this,k,v);
+                  };
+                }""")
+                trial.locator("textarea").fill("KRACH")
+                pending = studio.locator(".pending-trials")
+                pw.expect(pending).to_contain_text("KRACH")
+                pw.expect(pending).to_contain_text("Proben sichern")
+                pw.expect(pending.get_by_role("alert")).to_be_visible()
+                with page.expect_download() as downloaded:
+                    studio.get_by_text("Proben sichern",exact=True).click()
+                assert json.loads(downloaded.value.path().read_bytes())["entries"][0]["text"]=="KRACH"
+                page.once("dialog",lambda d:d.accept())
+                page.reload()
+                pw.expect(pending).to_contain_text("WUSCH")
+                pw.expect(pending).to_contain_text("ältere Sicherung")
+                pw.expect(trial.locator("textarea")).not_to_have_value("WUSCH")
+                return
+            if scenario == "epub":
+                alerts = []
+                downloads = []
+                page.on("download",lambda d:downloads.append(d))
+                def cancel(label):
+                    page.once("dialog",lambda d:(alerts.append(d.message),d.dismiss()))
+                    studio.get_by_role("button",name=label,exact=True).click()
+                    assert alerts and "Proben" in alerts.pop()
+                studio.get_by_role("button", name="Vorschau", exact=True).click()
+                studio.get_by_label("Vorschauebene", exact=True).select_option("lettering")
+                cancel("Ebene als PNG")
+                cancel("Ins Buch übernehmen")
+                assert not ui.action(projects,dict(action="open",id=parent["id"])).get("replacements")
+                studio.get_by_role("button",name="Zurück zum Buch",exact=True).click()
+                studio.get_by_role("heading",name="demo.epub",exact=True).wait_for()
+                cancel("EPUB exportieren")
+                page.once("dialog",lambda d:d.accept())
+                page.reload()
+                cancel("EPUB exportieren")
+                assert not downloads
+                page.once("dialog",lambda d:d.accept())
+                with page.expect_download() as downloaded:
+                    studio.get_by_role("button",name="EPUB exportieren",exact=True).click()
+                with zipfile.ZipFile(downloaded.value.path()) as result:
+                    assert result.read("art.png")==file.getvalue()
+                studio.get_by_text("Buchbilder bearbeiten (1)",exact=True).click()
+                studio.get_by_role("button",name="Bildentwurf öffnen",exact=True).click()
+                pw.expect(trial.locator("textarea")).to_have_value("WUSCH")
+                return
             title = studio.get_by_label("Neue Titelzeile",exact=True)
             protect = studio.get_by_label("Originalwort schützen",exact=True)
             title_bar = studio.get_by_text("Buchstaben oder Wörter ändern",exact=True)

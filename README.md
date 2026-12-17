@@ -373,6 +373,12 @@ Choose **Workspaces > New project** and select the type of work.
   are measured separately. Review the reading, background and region
   before applying it. Check the preview before exporting. Recognition
   leaves the target text empty.
+* When trying a new title or sound effect, review pending text above
+  the page. Only applied changes appear in the export. With tab storage
+  enabled, reloading the same tab during the same server session restores
+  pending text and protected title words. If the page version changed,
+  copy the recovered text into the correct region after checking it.
+  Apply your changes before closing the tab or restarting SAID.
 * **Audiobook** starts a narration project. Give it a title and languages,
   then enter text, select TXT or JSON, or pick a local recording such as
   WAV, FLAC, MP3 or M4B. Choose the audio stream and confirm it is suitable

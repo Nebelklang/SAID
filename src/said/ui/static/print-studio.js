@@ -153,13 +153,43 @@ export function printStudio(session,request,initial,kind,types) {
     if(entry.partner && trialIndex(entry.partner)<0)return -1;
     return first;
   }
+  const trialStore=()=>session.draft_scope && "said-print-trials-v1:"+JSON.stringify([session.draft_scope,doc.id]);
+  function restoreTrials(){
+    if(!trialStore() || [...trials].some(t=>t.id===doc.id))return;
+    try{
+      const cached=JSON.parse(sessionStorage.getItem(trialStore()));
+      if(!Array.isArray(cached?.entries))return;
+      const valid=r=>r && Number.isInteger(r.page) && r.page>=0 && Number.isInteger(r.index) && typeof r.key==="string";
+      for(const saved of cached.entries){
+        if(!valid(saved) || typeof saved.text!=="string" || saved.partner && !valid(saved.partner))continue;
+        const {page,index,key,text,partner,tail,custom,cover,full,touched,title,protectedWord}=saved;
+        const detached=!!saved.detached || cached.version!==doc.version;
+        trials.add({id:doc.id,page,index,key,text,tail,custom,cover,full,touched,title,protectedWord,detached,
+          partner:partner?{page:partner.page,index:partner.index,key:partner.key,detached}:null});
+      }
+    }catch{/* The tab may have disabled storage. Keep the unload warning. */}
+  }
+  function cacheTrials(entries){
+    if(!trialStore())return;
+    try{
+      const key=trialStore();
+      if(!entries.length){sessionStorage.removeItem(key);return;}
+      const ref=({page,index,key,detached})=>({page,index,key,detached});
+      const data=entries.map(t=>({...ref(t),text:t.text,title:t.title,protectedWord:t.protectedWord,
+        custom:t.custom,tail:t.tail,partner:t.partner?ref(t.partner):null,cover:t.cover,full:t.full,touched:t.touched}));
+      sessionStorage.setItem(key,JSON.stringify({version:doc.version,entries:data}));
+    }catch{
+      pending.append(el("strong",{role:"alert"},tr("Vor dem Neuladen offene Texte kopieren. Der Tab kann sie nicht sichern.",
+        "Copy pending text before reloading. This tab cannot save it.")));
+    }
+  }
   function showTrials(){
     flagDraft(trials,trials.size>0);
     const entries=[...trials].filter(t=>t.id===doc.id);
     pending.hidden=!entries.length;
     pending.replaceChildren(...entries.map(entry=>{
       const index=locateTrial(entry);
-      const title=tr("Offene Probe · Seite ","Pending trial · Page ")+(entry.page+1);
+      const title=(entry.title?tr("Titelprobe · Seite ","Title trial · Page "):tr("Offene Probe · Seite ","Pending trial · Page "))+(entry.page+1);
       const discard=button(copy("Probe verwerfen","Discard trial"),()=>{
         trials.delete(entry);
         if(doc.cursor===entry.page && selected===index)fields();
@@ -169,8 +199,10 @@ export function printStudio(session,request,initial,kind,types) {
         if(entry.custom){trials.delete(entry);trials.add(entry);}
         jumpTrial(entry.page+1,0,index);
       }),
-        el("span",{dir:"auto",style:"overflow-wrap:anywhere"},entry.partner?entry.text+" / "+entry.tail:entry.text),discard);
+        el("span",{dir:"auto",style:"overflow-wrap:anywhere"},entry.partner?entry.text+" / "+entry.tail:entry.text),
+        entry.title&&entry.protectedWord?el("small",{},tr("Geschützt · ","Protected · ")+entry.protectedWord):null,discard);
     }));
+    cacheTrials(entries);
   }
   let revision=0, saving=null, points=null,localMT=false,sourceLanguage="en";
   const identity=()=>({id:doc.id,version:doc.version});
@@ -288,6 +320,7 @@ export function printStudio(session,request,initial,kind,types) {
     finally{saving=null;}
     if(sent!==revision || drafts.get(doc.id)!==doc) return;
     dirty=false;
+    if(doc.pages.length)showTrials();
     rememberPosition();
     drafts.delete(doc.id);
     flagDraft(drafts,drafts.size>0);
@@ -449,6 +482,7 @@ export function printStudio(session,request,initial,kind,types) {
     image?.close();
     image=null;
     doc=next;
+    restoreTrials();
     dirty=drafts.get(doc.id)===doc;
     if(dirty){
       clearTimeout(timers.get(doc));
@@ -1974,7 +2008,7 @@ export function printStudio(session,request,initial,kind,types) {
     paint();
     if(!row)return;
     function reviseWord(){
-      let entry=[...trials].find(t=>!t.custom && t.id===doc.id && t.page===doc.cursor && trialIndex(t)===selected);
+      let entry=[...trials].find(t=>!t.custom && !t.title && t.id===doc.id && t.page===doc.cursor && trialIndex(t)===selected);
       function rememberTrial(){
         if(!entry)entry={id:doc.id,page:doc.cursor,row};
         Object.assign(entry,{text:trial.value,cover:cover.checked,full:full.checked,touched});
@@ -2341,7 +2375,7 @@ export function printStudio(session,request,initial,kind,types) {
         }),button(tr(saidGermanCopy["print-studio.reset_angles"],"Reset angles"),()=>{delete row.turns;change();fields();})));
     }
     anglePanel.ontoggle=()=>{if(anglePanel.open)turnInputs();};
-    let customRevision=0,syncCustom=()=>{},soundTrial;
+    let customRevision=0,syncCustom=()=>{},soundTrial,titleTrial;
     function ownSound(){
       const input=()=>el("textarea",{rows:2,maxLength:48});
       const word=input(),tail=input();
@@ -2402,7 +2436,18 @@ export function printStudio(session,request,initial,kind,types) {
     }
     function letterPanel(){
       const text=el("input",{type:"text",maxLength:40,value:row.target||row.source});
-      text.oninput=()=>{customRevision++;suggestions.replaceChildren();proposals.replaceChildren();};
+      titleTrial=[...trials].find(t=>t.title && t.id===doc.id && t.page===doc.cursor && trialIndex(t)===selected);
+      if(titleTrial)text.value=titleTrial.text;
+      function rememberTitle(){
+        if(titleTrial)trials.delete(titleTrial);
+        titleTrial=null;
+        if(text.value!==(row.target||row.source) || protect.value){
+          titleTrial={title:true,id:doc.id,page:doc.cursor,row,text:text.value,protectedWord:protect.value};
+          trials.add(titleTrial);
+        }
+        showTrials();
+      }
+      text.oninput=()=>{customRevision++;suggestions.replaceChildren();proposals.replaceChildren();rememberTitle();};
       const protect=el("select");
       const proposals=el("div",{className:"print-title-model"});
       let previous=null;
@@ -2416,7 +2461,8 @@ export function printStudio(session,request,initial,kind,types) {
       }
       updateWords();
       edit.addEventListener("input",updateWords);
-      protect.onchange=()=>{customRevision++;proposals.replaceChildren();suggestions.replaceChildren();};
+      if(titleTrial?.protectedWord)protect.value=titleTrial.protectedWord;
+      protect.onchange=()=>{customRevision++;proposals.replaceChildren();suggestions.replaceChildren();rememberTitle();};
       const preview=mode=>compare(mode,undefined,undefined,undefined,undefined,false,text.value,protect.value||null);
       const translate=button(copy(saidGermanCopy["print-studio.translate_english_title_locally"],"Translate English title locally"),()=>run(async()=>{
         if(row.source.length>40||!/^[A-Z0-9]+(?: [A-Z0-9]+){1,7}$/.test(row.source))
@@ -2440,6 +2486,7 @@ export function printStudio(session,request,initial,kind,types) {
             if(!validTitle(data)){proposals.replaceChildren();return;}
             suggestions.replaceChildren();
             text.value=item.title;
+            rememberTitle();
             preview(item.mode);
           });
           proposals.append(el("p",{},item.reading+" → "+item.raw),el("strong",{},()=>tr(saidGermanCopy["print-studio.lettering_"],"Lettering · ")+item.title),
@@ -2557,7 +2604,7 @@ export function printStudio(session,request,initial,kind,types) {
             if(row.target&&!confirm(tr(saidGermanCopy["print-studio.replace_the_current_translation_and_region_with_the_"],"Replace the current translation and region with the selected changes?")))return;
             const edits=structuredClone(doc.edits);
             edits[state.cursor].splice(first,1,...choice.regions);
-            await applyReviewed(edits);
+            await applyReviewed(edits,titleTrial?.text===custom?titleTrial:undefined);
             message(status,()=>(inset?tr(saidGermanCopy["print-studio.effect_saved_"],"Effect saved · "):mode==="words"?tr(saidGermanCopy["print-studio.word_group_saved_"],"Word group saved · "):tr(saidGermanCopy["print-studio.letters_saved_"],"Letters saved · "))+summary+tr(saidGermanCopy["print-studio._check_the_full_page_"],". Check the full page."));
           }));
           cards.push(await card(choice.image,custom+" · "+face,bar(()=>face+(choice.regions[0].hollow?tr(saidGermanCopy["print-studio._open_interiors"]," · Open interiors"):""),use)));

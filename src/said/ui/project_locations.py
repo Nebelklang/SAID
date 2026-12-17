@@ -170,6 +170,22 @@ class Locations:
             if key not in excluded:
                 yield self.base.parent if key=="home" else self.checked(key)
 
+    @staticmethod
+    def _check_languages(folder):
+        from .project_create import BrowserProjects
+        record = document(folder, "start.json")
+        if not isinstance(record, dict) or record.get("schema") != "said.ui.start.v1":
+            raise ValueError("Invalid project header")
+        targets = record.get("targets", [record.get("target")])
+        if (not isinstance(targets, list) or not 1 <= len(targets) <= 32 or
+                "targets" in record and (not all(isinstance(t,str) for t in targets) or len(set(targets)) != len(targets))):
+            raise ValueError("Invalid project languages")
+        for index in range(len(targets)):
+            try:
+                BrowserProjects._checked_job(folder, record, index)
+            except (TypeError, KeyError) as exc:
+                raise ValueError("Invalid project configuration") from exc
+
     def backup_plan(self):
         from .project_snapshots import BackupBudget, checkpoint_print
         plan = BackupBudget()
@@ -178,6 +194,7 @@ class Locations:
         for root in self._print_roots(plan.excluded):
             checkpoint_print(root, plan, publish=False)
         for folder in self._available_projects(plan.excluded):
+            self._check_languages(folder)
             plan.members.add(("project",folder))
             plan.estimate(folder)
         plan.check_space()
@@ -201,6 +218,7 @@ class Locations:
             raise LibraryChanged
         generations = {}
         for folder in folders:
+            self._check_languages(folder)
             snapshot(folder, budget, generations=generations)
         # Another process can edit an earlier project during a long backup.
         # Avoid a third complete read of large recordings.

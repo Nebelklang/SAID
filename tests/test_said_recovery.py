@@ -380,6 +380,32 @@ def test_update_rejects_missing_planned_project(tmp_path):
         projects.locations.checkpoint(BackupBudget.for_switch(plan.total, plan))
 
 
+@pytest.mark.parametrize("change", ["language", "missing", "same_size"])
+def test_switch_preserves_planned_languages_and_files(tmp_path, change):
+    from said.ui.project_snapshots import BackupBudget
+    projects = BrowserProjects(tmp_path, {}, None)
+    selection = dict(medium="film",game="",work="Test",edition="",season="",episode="",evidence="")
+    projects.create(dict(selection=selection,source="en",target="de",additional_targets=["fr"],text='{"line":"Try again"}'))
+    folder = next(projects.locations._available_projects())
+    note = folder / "draft.txt"
+    note.write_bytes(b"First")
+    plan = projects.locations.backup_plan()
+    if change == "language":
+        (folder / "job-fr").rename(tmp_path / "elsewhere")
+    elif change == "missing":
+        note.unlink()
+    else:
+        note.write_bytes(b"Other")
+    with pytest.raises(ValueError):
+        projects.locations.checkpoint(BackupBudget.for_switch(plan.total, plan))
+    if change == "language":
+        with pytest.raises(ValueError):
+            projects.locations.backup_plan()
+    else:
+        fresh = projects.locations.backup_plan()
+        projects.locations.checkpoint(BackupBudget.for_switch(fresh.total, fresh))
+
+
 def test_full_disk_does_not_close_ui():
     from types import SimpleNamespace
     from said.ui.lifecycle import Lifecycle

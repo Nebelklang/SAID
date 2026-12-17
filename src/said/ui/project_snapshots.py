@@ -25,12 +25,14 @@ class BackupBudget:
         self.volumes = {}
         self.members = set()
         self.expected = None
+        self.fingerprints = {}
         self.excluded = frozenset()
 
     @classmethod
     def for_switch(cls, limit, plan):
         budget = cls(limit)
         budget.expected = getattr(plan, "members", None)
+        budget.fingerprints = dict(getattr(plan, "fingerprints", {}))
         budget.excluded = getattr(plan, "excluded", frozenset())
         return budget
 
@@ -85,6 +87,9 @@ class BackupBudget:
             for block, length in pending.items():
                 self.charge(block,length)
             self.charge(index,32*_count(size,lead))
+        # Index alignment and compression may change without changing the source.
+        self.fingerprints[folder] = hash_json({name:value["sha256"] if isinstance(value,dict) else value
+                                               for name,value in stored.items()})
         _manifest(vault, _owner(folder), stored, self, publish=False)
         device = folder.stat().st_dev
         _,used = self.volumes.get(device,(folder,0))
@@ -633,6 +638,8 @@ def restore_print(db, root, key, pin):
 def snapshot(folder, budget=None, *, generations=None):
     vault = local_path(folder.parent, ".said-history")
     entries = _files(folder)
+    if budget is not None and folder in budget.fingerprints and hash_json(entries) != budget.fingerprints[folder]:
+        raise ValueError("Project changed since backup estimate")
     alignment = _alignment(folder)
     stored = {}
     for name,digest in entries.items():

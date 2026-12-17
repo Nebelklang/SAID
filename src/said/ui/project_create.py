@@ -476,12 +476,17 @@ class BrowserProjects:
             return local_path(folder, "job-" + language)
         return local_path(folder, f"job-{index + 1}" if index else "job")
 
-    def _workspace(self, folder, record, index=0):
-        root = self._job_root(folder, index, record)
+    @classmethod
+    def _checked_job(cls, folder, record, index):
+        root = cls._job_root(folder, index, record)
         config = job.config(root)
         if (("targets" in record and config["target_locale"] != record["targets"][index])
                 or (record.get("layout") == "locale-v1" and root.name != "job-" + config["target_locale"])):
             raise ValueError("Unexpected project language")
+        return root, config
+
+    def _workspace(self, folder, record, index=0):
+        root, config = self._checked_job(folder, record, index)
         ws = Workspace(root, read_only=self.read_only, subtitle=record["selection"]["evidence"],
                          language_group=(self.locations.identity(folder) or folder.name)[-32:] if "targets" in record else None,
                          start=record["selection"], media=record.get("media"), disc=record.get("disc"))

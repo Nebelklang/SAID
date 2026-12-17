@@ -944,10 +944,10 @@ export function modelSetupView({t, request, session, demo}) {
       finally{fields.disabled=false;}
     }
     panel.ontoggle=()=>{if(panel.open&&!loaded)run("status");};
-    fields.append(el("small",{},l(saidGermanCopy["model-setup.enter_a_local_path_or_keep_folder_to_choose_a_direct"],"Enter a local path or keep folder to choose a directory. Online enter the raw.githubusercontent.com URL through the branch. Verify the key separately.")),
+    fields.append(el("label",{className:"inline"},auto,l(saidGermanCopy["model-setup.check_and_install_signed_updates_at_startup"],"Check and install signed updates at startup")),
+      el("small",{},l(saidGermanCopy["model-setup.enter_a_local_path_or_keep_folder_to_choose_a_direct"],"Enter a local path or keep folder to choose a directory. Online enter the raw.githubusercontent.com URL through the branch. Verify the key separately.")),
       el("label",{},l(saidGermanCopy["model-setup.source"],"Source"),source),el("label",{},l(saidGermanCopy["model-setup.profile_ids"],"Profile IDs"),ids),
       el("label",{},"SHA-256 · SHA256SUMS",pin),el("label",{},l(saidGermanCopy["model-setup.ed25519_public_key"],"Ed25519 public key"),key),
-      el("label",{},auto,l(saidGermanCopy["model-setup.check_and_install_signed_updates_at_startup"],"Check and install signed updates at startup")),
       button(l(saidGermanCopy["model-setup.install_profiles"],"Install profiles"),()=>run("install")),update,undo);
     root.prepend(panel);
   }

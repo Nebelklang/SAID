@@ -3446,7 +3446,7 @@ async function boot() {
     const back=button(bilingual("Vorherige Version starten","Start previous version"),()=>manage("rollback"),{id:"rollback-said",hidden:!session.rollback});
     const quit=button(bilingual(saidGermanCopy["app.shut_down_said"],"Shut down SAID"),()=>manage("shutdown"),{id:"quit-said"});
     const auto=el("input",{type:"checkbox",id:"auto-said-update",disabled:true});
-    const autoText=el("small",{},bilingual(
+    const autoText=el("p",{},bilingual(
       "Bei jedem Start prüfen und verfügbare Updates beim Beenden installieren.",
       "Check at startup and install available updates when shutting down."));
     let offeredVersion=null;

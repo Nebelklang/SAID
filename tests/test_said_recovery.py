@@ -822,7 +822,8 @@ def test_update_webui_preferences_and_diagnostics(tmp_path, monkeypatch):
     monkeypatch.setattr(updates,"check",lambda:"9.9.9")
     def unavailable():
         raise OSError("private C:/Users/Example/private.wav")
-    with make_server({},0) as server,pw.sync_playwright() as driver:
+    from said.core.model_setup import ModelSetup
+    with make_server({},0,model_setup=ModelSetup(tmp_path/"models.json")) as server,pw.sync_playwright() as driver:
         server.browser_projects=BrowserProjects(tmp_path,server.workspaces,server.games)
         server.lifecycle=Lifecycle(server,None)
         worker=threading.Thread(target=server.serve_forever,daemon=True)
@@ -864,6 +865,10 @@ def test_update_webui_preferences_and_diagnostics(tmp_path, monkeypatch):
             assert any(row["kind"]=="software_update" and row["event"]=="error" for row in jobs)
             dump=str([diagnostics.detail(row["job_id"]) for row in jobs])
             assert "private.wav" not in dump and "C:/Users" not in dump
+            page.get_by_text("SAID Profiles – Updates",exact=True).click()
+            checkbox=page.locator('input[name="profile-auto"]')
+            pw.expect(checkbox).to_be_visible()
+            assert 0<checkbox.bounding_box()["width"]<=32
         finally:
             browser.close()
             server.shutdown()

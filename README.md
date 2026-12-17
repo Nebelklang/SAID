@@ -118,8 +118,10 @@ editor. Translate the two entries, export a copy and compare the two keys.
 No speech model or game installation is required.
 
 For loose files, choose **Game** and **Game text only**, select the game
-folder and click **Use selection in place**. Click **Open game text from this folder**
-and check the preview before accepting. A table with columns named
+folder and click **Use selection in place**. Review the matching files before
+accepting. If the preview did not open, choose **Open game text from this folder**.
+For existing subtitles choose **Subtitles only**. More than 512 candidates?
+Search by filename or subfolder, or browse the next page. A table with columns named
 `id` and `source` is a good starting point. If several files appear, pick the
 table for the language you want to translate. A JSON file may contain settings.
 Accepting the preview replaces the folder link for this draft. Export a copy

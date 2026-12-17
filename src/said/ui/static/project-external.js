@@ -59,7 +59,10 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
   let result,files,media,parts=[];
   const file=id=>result.items.find(i=>i.id===id);
   const warn=text=>{message.textContent=text;message.focus();};
+  const pages=el("div",{className:"row game-files",hidden:true});
+  form.before(pages);
   function reset(){
+    pages.hidden=true;
     form.hidden=true;
     items.replaceChildren();
     sample.replaceChildren();
@@ -109,9 +112,9 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
     } finally {lock(false);}
   }
   let gameSelection=null, gameAction=null;
-  async function pick(path,selection=null,action=null){
+  async function pick(path,selection=null,action=null,offset=0,query=""){
     if(busy())return;
-    const next=await send(selection?{action,revision:selection.revision}:typeof path==="string"?{action:"path",path}:{action:"pick"});
+    const next=await send(selection?{action,revision:selection.revision,offset,query}:typeof path==="string"?{action:"path",path}:{action:"pick"});
     if(!next || next.cancelled)return;
     reset();
     pasted.value="";direct.open=false;
@@ -127,7 +130,23 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
       (result.partial || result.skipped ? tr(saidGermanCopy["project-external._partial_scan_choose_a_subfolder_if_needed_"]," · Partial scan. Choose a subfolder if needed."):"");
     if(nativeFiles.length)message.textContent=nativeFiles.length+tr(saidGermanCopy["project-external._project_files_newest_first"]," project files · newest first")+
       (result.partial?tr(saidGermanCopy["project-external._more_files_in_folder"]," · more files in folder"):"");
-    if(!files.length)message.focus();
+    if(selection && (next.total>512 || query)){
+      const term=el("input",{type:"search",value:query,maxLength:200,
+        "aria-label":tr("Dateinamen filtern","Filter filenames"),placeholder:tr("Dateiname oder Unterordner","Filename or subfolder")});
+      const move=(start,filter)=>{
+        if((parts.length>1 || sample.childElementCount) && !confirm(tr(
+          "Importauswahl ersetzen? Die Originaldateien bleiben erhalten.","Replace the import selection? Original files are unchanged.")))return;
+        pick(null,selection,action,start,filter);
+      };
+      term.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();move(0,term.value.trim());}};
+      pages.hidden=false;
+      pages.replaceChildren(term,button(l("Suchen","Search"),()=>move(0,term.value.trim())),
+        el("span",{},next.total?(offset+1)+" – "+(offset+files.length)+" / "+next.total:tr("Keine Treffer","No matches")),
+        button(l("Zurück","Previous"),()=>move(offset-512,query),{disabled:!offset}),
+        button(l("Weiter","Next"),()=>move(offset+512,query),{disabled:offset+files.length>=next.total}));
+      message.textContent="";
+      term.focus();
+    }else if(!files.length)message.focus();
     if(selection && files.length===1)await inspect();
   }
   const opts=rows=>rows.map(r=>option(r.id,r.name));
@@ -579,7 +598,8 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
     }
     draw();
   }
-  function gameCaptions(selection,action="game_captions"){
+  function gameCaptions(selection,action="game_captions",automatic=false){
+    if(automatic && (!active.hidden || result || pasted.value))return;
     panel.open=true;
     panel.scrollIntoView({block:"start"});
     if(!active.hidden){
@@ -588,7 +608,7 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
     }
     if(result || pasted.value){
       if(gameSelection===selection && gameAction===action && result){
-        preview.focus();
+        (sample.querySelector(".external-apply") || (!pages.hidden && pages.querySelector("input")) || preview).focus();
         return;
       }
       if(!confirm(tr("Bisherige Importauswahl durch Dateien aus dem Spielordner ersetzen?",

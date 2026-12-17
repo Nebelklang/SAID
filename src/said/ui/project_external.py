@@ -422,7 +422,7 @@ class ExternalImports:
                     "available_recordings": available, "recordings": recordings, "approved": False}
 
     @staticmethod
-    def _game_sources(session, revision, formats):
+    def _game_sources(session, revision, formats, offset=0, query=""):
         from ..game.disc import stamp
         if not session or not session.lock.acquire(False):
             raise ValueError("disc_busy")
@@ -432,20 +432,24 @@ class ExternalImports:
                     not any("text" in group for group in disc.finished)):
                 raise ValueError("disc_changed")
             disc.verify()
+            if (type(offset) is not int or offset < 0 or offset % 512 or
+                    not isinstance(query,str) or len(query)>200):
+                raise ValueError("invalid_source")
+            needle = query.casefold()
+            candidates = [(name,expected) for name,expected,_ in disc.groups.get("text", ())
+                          if game_candidate(name,formats) and needle in name.casefold()]
+            candidates.sort(key=lambda pair:(Path(pair[0]).suffix.lower()[1:] not in FORMATS,
+                                             pair[0].casefold(),pair[0]))
             entries = {}
-            for name, expected, _ in disc.groups.get("text", ()):
+            for name, expected in candidates[offset:offset+512]:
                 path = disc.path / name
-                if not game_candidate(name, formats):
-                    continue
-                if len(entries) >= 512:
-                    raise ImportIssue("externalLimit")
                 meta = plain(Path(_local_path(str(path)))).lstat()
                 if stamp(meta) != expected or _hidden(meta):
                     raise ValueError("disc_changed")
                 entries[uuid4().hex] = (path, _identity(meta))
-            if not entries:
+            if not entries and (not needle or offset):
                 raise ValueError("invalid_source")
-            return disc.path, entries
+            return disc.path, entries, len(candidates)
         finally:
             session.lock.release()
 
@@ -454,11 +458,12 @@ class ExternalImports:
             return self._mod_review(data["ticket"])
         if set(data) == {"action", "ticket", "locale"} and data["action"] == "catalog":
             return self._catalog(data["ticket"], data["locale"])
-        game = set(data) == {"action", "revision"} and data["action"] in ("game_captions", "game_text")
+        game = set(data) in ({"action","revision"},{"action","revision","offset","query"}) and data["action"] in ("game_captions", "game_text")
         if game or data == {"action": "pick"} or (set(data) == {"action", "path"} and data["action"] == "path"):
             if game:
-                root, entries = self._game_sources(disc_session, data["revision"],
-                                                   CUES if data["action"] == "game_captions" else GAME_TEXT)
+                root, entries, total = self._game_sources(disc_session, data["revision"],
+                    CUES if data["action"] == "game_captions" else GAME_TEXT,
+                    data.get("offset",0),data.get("query",""))
                 partial, skipped = False, 0
             else:
                 from .disc_session import choose, confirm_folder
@@ -481,7 +486,8 @@ class ExternalImports:
                                         game and row["format"] not in FORMATS, row["name"].casefold()))
             with self.lock:
                 scan = self._save(self.scans, (root, entries))
-            return {"scan": scan, "items": items, "partial": partial, "skipped": skipped}
+            return {"scan": scan, "items": items, "partial": partial, "skipped": skipped,
+                    **({"total":total} if game else {})}
         if set(data) == {"action", "scan", "source"} and data["action"] == "group":
             from .project_pairs import propose
             with self.lock:

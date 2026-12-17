@@ -28,6 +28,28 @@ def test_local_translation_download_uses_renderer_pins(tmp_path, monkeypatch):
     assert print_workspace._translation_path() is None
 
 
+def test_game_folder_filter_reaches_files_beyond_first_page(tmp_path,monkeypatch):
+    from said.ui import disc_session, project_external
+    for i in range(513):
+        (tmp_path/f"line{i:03}.srt").write_bytes(b"1\n00:00:00,000 --> 00:00:02,000\nHello\n")
+    session = disc_session.DiscSession(None,tmp_path/"output")
+    session.picker = True
+    monkeypatch.setattr(disc_session,"choose",lambda _:str(tmp_path))
+    revision = session.action({"pick":"game"})["revision"]
+    session.action({"groups":["text"],"revision":revision})
+    imports = project_external.ExternalImports()
+    def scan(offset=0,query=""):
+        return imports.action(dict(action="game_captions",revision=revision,offset=offset,query=query),
+                              disc_session=session)
+    first, last = scan(), scan(512)
+    assert first["total"]==last["total"]==513
+    assert len(first["items"])==512 and last["items"][0]["name"]=="line512.srt"
+    assert scan(query="LINE512")["total"]==1
+    assert not scan(query="missing")["items"]
+    with pytest.raises(ValueError):
+        scan(-512)
+
+
 def test_game_caption_import_is_bound_to_verified_text(tmp_path, monkeypatch):
     from said.ui import disc_session, project_external
     game = tmp_path / "Game"
@@ -121,13 +143,16 @@ def test_game_folder_browser(tmp_path, monkeypatch, menus):
             pw.expect(quick).to_be_hidden()
             page.locator("button[value=game]").first.click()
             pw.expect(quick.locator("button[value=text]")).to_have_attribute("aria-pressed", "true")
-            if menus:
-                quick.locator("button[value=menus]").click()
+            quick.locator("button[value=menus]" if menus else "button[value=captions]").click()
+            pw.expect(quick).to_contain_text("kein Sprachmodell" if menus else "Vorhandene Untertitel")
             panel = page.locator(".disc-import")
             pick = panel.locator(".disc-source button")
             pick.click()
             panel.get_by_role("button", name="Auswahl im Ordner nutzen").click(timeout=5000)
             pw.expect(panel).to_contain_text("Ordner direkt genutzt")
+            external = page.locator(".external-import")
+            pw.expect(external).to_contain_text("Hello")
+            pw.expect(page.locator(".start-steps")).to_contain_text("Vorschau prüfen")
             page.set_viewport_size({"width":1280, "height":900})
             with page.expect_response("**/api/disc") as response:
                 pick.click()

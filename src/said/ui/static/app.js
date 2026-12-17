@@ -3489,7 +3489,10 @@ async function boot() {
           bilingual(saidGermanCopy["app.no_newer_version_found_"],"No newer version found.");
       }catch(error){
         install.hidden=true;
-        status.textContent=error.body?.error==="backup_space"?bilingual(
+        status.textContent=error.body?.error==="backup_changed"?bilingual(
+          "Die Sicherung konnte nicht bestätigt werden. SAID bleibt geöffnet. Beende andere Schreibvorgänge und prüfe die Projektablage vor dem nächsten Versuch.",
+          "The backup could not be verified. SAID stays open. Finish other writes and check project storage before retrying."):
+          error.body?.error==="backup_space"?bilingual(
           "Zu wenig Speicherplatz. Die aktuelle Version bleibt aktiv. Schaffe Platz und versuche es erneut.",
           "Not enough disk space. The current version stays active. Free up space and try again."):
           bilingual(saidGermanCopy["app.action_failed_check_your_connection_and_try_again_"],"Action failed. Check your connection and try again.");

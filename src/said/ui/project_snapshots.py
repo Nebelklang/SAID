@@ -81,15 +81,31 @@ def _paths(folder):
     def fail(error):
         raise error
     for parent, directories, names in os.walk(plain(folder), onerror=fail):
+        directories.sort()
         for name in directories:
             plain(Path(parent) / name)
-        for name in names:
+        for name in sorted(names):
             if name in (".said-project.guard",".said-project.lock",".episode-run.lock"):
                 continue
             path = plain(Path(parent) / name)
             if not path.is_file() or name.endswith(".part"):
                 raise ValueError("Project busy")
             yield path
+
+
+def _generation(folder, contents=None):
+    """Fingerprint path and file generations, keeping only one digest per project."""
+    from said.review.files import _identity
+    state = hashlib.sha256()
+    for path in _paths(folder):
+        name = path.relative_to(folder).as_posix()
+        before = _identity(path.stat())
+        if contents is not None:
+            contents[name] = hash_file(path)
+            if _identity(path.stat()) != before:
+                raise ValueError("Changed project")
+        state.update(json.dumps([name, before], separators=(",", ":")).encode())
+    return state.digest()
 
 
 def _files(folder):
@@ -293,11 +309,15 @@ def _manifest(vault, owner, stored, budget, *, publish):
     return pin
 
 
-def snapshot(folder, budget=None):
+def snapshot(folder, budget=None, *, generations=None):
     vault = local_path(folder.parent, ".said-history")
     entries = _files(folder)
     stored = {name:_save_file(vault,local_path(folder,name),digest,budget) for name,digest in entries.items()}
-    if entries != _files(folder):
+    final = {}
+    generation = _generation(folder, final)
+    if generations is not None:
+        generations[folder] = generation
+    if entries != final:
         raise ValueError("Changed project")
     pin = _manifest(vault, _owner(folder), stored, budget, publish=True)
     if read_snapshot(folder,pin) != stored:

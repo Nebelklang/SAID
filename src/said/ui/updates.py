@@ -146,8 +146,12 @@ def check_prepared(name,pin):
     verify(Path(os.environ["SAID_SETUP_HOME"])/name)
 
 
-def publish(name):
+def publish(name, pin=None):
     base = Path(os.environ["SAID_SETUP_HOME"])
+    if name != "rollback":
+        check_prepared(name, pin)
+        if os.environ.get("SAID_SETUP_PINNED") == "1":
+            name += "\n" + pin
     signal = base / os.environ["SAID_SETUP_SIGNAL"]
     tmp = signal.with_suffix(".tmp")
     with tmp.open("x", encoding="ascii") as out:
@@ -181,12 +185,13 @@ def prepare(version):
     dest = Path(tempfile.mkdtemp(prefix="release-",dir=base))
     try:
         unpack(blob,dest,version,previous)
+        verified_pin = prepared_pin(dest.name)
         subprocess.run([os.environ["SAID_SETUP_PYTHON"],"-I","-B",str(dest/"setup_said.py"),
                         "--check","--features",os.environ["SAID_SETUP_FEATURES"]],
                        check=True, cwd=dest, env=dict(os.environ, SAID_SETUP_APPROVED="1"),
                        stdin=subprocess.DEVNULL,timeout=1800)
-        verify(dest)
-        return dest.name
+        check_prepared(dest.name, verified_pin)
+        return dest.name, verified_pin
     except BaseException:
         shutil.rmtree(dest,ignore_errors=True)
         raise

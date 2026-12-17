@@ -39,6 +39,15 @@ Which tools do you need? You can change this later.
         print("Bitte 1, 2 oder 3 eingeben." if de else "Enter 1, 2 or 3.")
 
 
+def checked_release(base, signal):
+    name, separator, pin = signal.read_text(encoding="ascii").partition("\n")
+    if (not separator or not name.startswith("release-") or not name[8:].replace("_","").isalnum()
+            or (base/name).resolve()!=base/name
+            or hashlib.sha256((base/name/"MANIFEST.sha256").read_bytes()).hexdigest()!=pin):
+        raise SystemExit("Update changed. Restart SAID to keep the current version.")
+    return name, pin
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--original",action="store_true")
@@ -163,7 +172,7 @@ def main():
         signal=base/("next-"+secrets.token_hex(16))
         if not args.offline and not args.original and not wheels.is_dir():
             env.update(SAID_SETUP_HOME=str(base),SAID_SETUP_SOURCE=str(root),SAID_SETUP_PYTHON=sys.executable,
-                       SAID_SETUP_FEATURES=features,SAID_SETUP_SIGNAL=signal.name)
+                       SAID_SETUP_FEATURES=features,SAID_SETUP_SIGNAL=signal.name,SAID_SETUP_PINNED="1")
         run("said","ui","serve",*(["--no-open"] if args.no_open else []))
         if signal.exists():
             name=signal.read_text(encoding="ascii")
@@ -174,11 +183,15 @@ def main():
                 with back.open("x",encoding="ascii") as marker:
                     marker.write(root.name)
                 return
-            pin=hashlib.sha256((base/name/"MANIFEST.sha256").read_bytes()).hexdigest()
+            name,pin=checked_release(base,signal)
             with (base/(name+".sha256")).open("x",encoding="ascii") as receipt:
                 receipt.write(pin)
                 receipt.flush()
                 os.fsync(receipt.fileno())
+            with signal.open("w",encoding="ascii") as marker:
+                marker.write(name)
+                marker.flush()
+                os.fsync(marker.fileno())
             signal.replace(active)
             try:
                 launch(name)

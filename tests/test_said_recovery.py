@@ -108,6 +108,96 @@ def test_reconnect_only_missing_volume(tmp_path):
     assert Locations(loc.base).checked(key)==moved
 
 
+@pytest.mark.parametrize("event", ["rewrite", "add", "remove"])
+def test_checkpoint_rechecks_earlier_projects(tmp_path, monkeypatch, event):
+    projects = BrowserProjects(tmp_path, {}, None)
+    for name in ("First", "Second"):
+        selection = dict(medium="film",game="",work=name,edition="",season="",episode="",evidence="")
+        projects.create(dict(selection=selection,source="en",target="de",text='{"line":"Try again"}'))
+    folders = list(projects.locations._available_projects())
+    assert len(folders)==2
+    note = folders[0] / "note.txt"
+    note.write_text("before")
+    real = project_snapshots.snapshot
+    def concurrent(folder, *args, **kwargs):
+        if folder == folders[1]:
+            if event == "rewrite":
+                note.write_text("change")
+            elif event == "add":
+                (folders[0] / "second.txt").write_text("new")
+            else:
+                note.unlink()
+        return real(folder, *args, **kwargs)
+    monkeypatch.setattr(project_snapshots, "snapshot", concurrent)
+    with pytest.raises(ValueError, match="Changed project"):
+        projects.locations.checkpoint()
+    monkeypatch.setattr(project_snapshots, "snapshot", real)
+    projects.locations.checkpoint()
+
+
+def test_update_pin_survives_checkpoint_and_launcher_handoff(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    import runpy
+    from said.ui import updates
+    from said.ui.lifecycle import Lifecycle
+
+    name = "release-update"
+    dest = tmp_path / name
+    dest.mkdir()
+    updates.unpack(package(BASE, BASE), dest, "1.2.3")
+    pin = hashlib.sha256((dest/"MANIFEST.sha256").read_bytes()).hexdigest()
+    monkeypatch.setenv("SAID_SETUP_HOME", str(tmp_path))
+    monkeypatch.setenv("SAID_SETUP_PINNED", "1")
+    monkeypatch.setenv("SAID_SETUP_SIGNAL", "next-test")
+    signal = tmp_path / "next-test"
+    def change_file(budget):
+        (dest / "old/test").write_bytes(b"modified")
+    locations = SimpleNamespace(checkpoint=change_file)
+    owner = Lifecycle(SimpleNamespace(browser_projects=SimpleNamespace(locations=locations)), None)
+    owner.prepared = "1.2.3", name, pin
+    owner._finish = lambda *a: pytest.fail("changed update accepted")
+    with pytest.raises(ValueError, match="file mismatch"):
+        owner.switch(name)
+    assert not owner.closing and owner.prepared is None and not signal.exists()
+    with pytest.raises(ValueError, match="file mismatch"):
+        updates.publish(name, pin)
+    assert not signal.exists()
+    (dest / "old/test").write_bytes(BASE["old/test"])
+    updates.publish(name, pin)
+    launcher = runpy.run_path(str(Path(__file__).resolve().parents[1] / "setup_said.py"))
+    assert launcher["checked_release"](tmp_path,signal) == (name,pin)
+    (dest / "MANIFEST.sha256").write_bytes(b"changed")
+    with pytest.raises(SystemExit, match="Update changed"):
+        launcher["checked_release"](tmp_path,signal)
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_corrupt_backup_stops_switch_without_touching_project(tmp_path, monkeypatch, large):
+    from types import SimpleNamespace
+    from said.ui import updates
+    from said.ui.lifecycle import Lifecycle
+    projects = BrowserProjects(tmp_path, {}, None)
+    selection = dict(medium="film",game="",work="Example",edition="",season="",episode="",evidence="")
+    projects.create(dict(selection=selection,source="en",target="de",text='{"line":"Try again"}'))
+    folder = next(projects.locations._available_projects())
+    source = folder / "data.bin"
+    raw = b"Z" * (project_snapshots.BLOCK if large else 128)
+    source.write_bytes(raw)
+    projects.locations.checkpoint()
+    key = hashlib.sha256(raw).hexdigest()
+    damaged = folder.parent / ".said-history" / ("blocks" if large else "objects") / key[:2] / key
+    assert damaged.is_file()
+    damaged.write_bytes(b"bad")
+    server = SimpleNamespace(device=False,browser_projects=projects)
+    handler = SimpleNamespace(server=server,client_address=("127.0.0.1",1),json=lambda *a:a)
+    owner = Lifecycle(server,None)
+    owner._finish = lambda *a: pytest.fail("unverified backup")
+    monkeypatch.setattr(updates, "can_rollback", lambda: True)
+    assert owner.handle(handler, {"action":"rollback"}) == ({"error":"backup_changed"},409)
+    assert not owner.closing and source.read_bytes() == raw
+
+
 def test_full_disk_does_not_close_ui():
     from types import SimpleNamespace
     from said.ui.lifecycle import Lifecycle
@@ -281,7 +371,7 @@ def test_prepared_switch_requires_current_single_use_ticket(monkeypatch):
     calls = []
     owner.switch = lambda target,budget:calls.append(target)
     monkeypatch.setattr(updates, "enabled", lambda:True)
-    monkeypatch.setattr(updates, "prepare", lambda version:"release-test")
+    monkeypatch.setattr(updates, "prepare", lambda version:("release-test","pin"))
     monkeypatch.setattr(updates, "prepared_pin", lambda name:"pin")
     monkeypatch.setattr(updates, "check_prepared", lambda name,pin:None)
     monkeypatch.setattr(updates, "check", lambda:"2.0.0")
@@ -320,7 +410,7 @@ def test_space_checked_after_setup_and_candidate_reused(tmp_path,monkeypatch):
     def prepare(version):
         attempts.append(version)
         free[0]=1
-        return "release-test"
+        return "release-test","pin"
     monkeypatch.setattr(updates,"prepare",prepare)
     monkeypatch.setattr(updates,"prepared_pin",lambda name:"pin")
     assert owner.handle(handler,{"action":"install"})[1]==507

@@ -128,9 +128,16 @@ class Locations:
         return self.backup_plan().total
 
     def checkpoint(self, budget=None):
-        from .project_snapshots import snapshot
-        for folder in self._available_projects():
-            snapshot(folder,budget)
+        from .project_snapshots import snapshot, _generation
+        folders = tuple(self._available_projects())
+        generations = {}
+        for folder in folders:
+            snapshot(folder, budget, generations=generations)
+        # Another process can edit an earlier project during a long backup.
+        # Avoid a third complete read of large recordings.
+        if (set(folders) != set(self._available_projects()) or
+                any(_generation(folder) != generations[folder] for folder in folders)):
+            raise ValueError("Changed project during backup")
 
     def register(self, folder, group):
         # Adopt old job-N and locale-v1 trees without changing any source paths.

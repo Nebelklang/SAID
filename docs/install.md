@@ -143,7 +143,12 @@ Save edits before restarting. An explicit CLI port stays fixed unless
 you request automatic allocation with `--port 0`.
 
 Before switching, SAID snapshots accessible browser projects with a
-start record. Identical blocks are reused. If new backup data exceeds
+start record. Identical blocks are reused and checked against their hashes.
+Before switching, SAID checks the project list again and compares file names,
+identities, sizes and timestamps to catch concurrent edits. Pause external
+editors until the switch finishes. This check cannot lock other applications.
+If verification fails, keep the current version and check the library and its
+backup drive before retrying. Do not remove the history folder. If new backup data exceeds
 128 MiB across libraries, the interface asks before copying it. The estimate
 includes new file contents, compressed blocks, block lists and snapshot
 manifests. Filesystem overhead and the application download are separate. Manual snapshots have no such prompt. Keep separate backups of

@@ -47,6 +47,10 @@ def watch_console(stop):
     threading.Thread(target=wait, daemon=True).start()
 
 
+class CheckpointFailed(ValueError):
+    pass
+
+
 class Lifecycle:
     def __init__(self, server, setup):
         self.server = server
@@ -99,12 +103,26 @@ class Lifecycle:
         try:
             projects = getattr(self.server,"browser_projects",None)
             if projects:
-                projects.locations.checkpoint(budget)
+                try:
+                    projects.locations.checkpoint(budget)
+                except ValueError as exc:
+                    raise CheckpointFailed from exc
+            pin = None
+            if target != "rollback":
+                from . import updates
+                if not self.prepared or self.prepared[1] != target:
+                    raise ValueError("Missing update candidate")
+                pin = self.prepared[2]
+                try:
+                    updates.check_prepared(target, pin)
+                except (OSError,ValueError):
+                    self.prepared = None
+                    raise
         except BaseException:
             with self.lock:
                 self.closing = False
             raise
-        self._finish(target)
+        self._finish(target, pin)
 
     def stop(self):
         with self.lock:
@@ -113,13 +131,13 @@ class Lifecycle:
             self.closing = True
         self._finish(None)
 
-    def _finish(self, switch):
+    def _finish(self, switch, pin=None):
         def finish():
             try:
                 self.drain()
                 if switch:
                     from . import updates
-                    updates.publish(switch)
+                    updates.publish(switch, pin)
             finally:
                 self.server.shutdown()
         threading.Thread(target=finish, daemon=True).start()
@@ -241,8 +259,8 @@ class Lifecycle:
                             self.prepared = None
                             raise
                     else:
-                        target = updates.prepare(self.offer)
-                        self.prepared = (self.offer,target,updates.prepared_pin(target))
+                        target, pin = updates.prepare(self.offer)
+                        self.prepared = (self.offer,target,pin)
                 plan.check_space()
                 if staged:
                     import secrets
@@ -252,6 +270,8 @@ class Lifecycle:
                 self.switch(target,BackupBudget(limit))
                 return handler.json({"closing":True})
             return handler.json({"error":"unavailable"}, 409)
+        except CheckpointFailed:
+            return handler.json({"error":"backup_changed"}, 409)
         except OSError as exc:
             import errno
             if exc.errno==errno.ENOSPC or getattr(exc,"winerror",None)==112:

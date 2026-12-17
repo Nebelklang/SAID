@@ -145,20 +145,28 @@ export function printStudio(session,request,initial,kind,types) {
     entry.row=candidate;
     return entry.index;
   }
+  function locateTrial(entry){
+    const first=trialIndex(entry);
+    if(entry.partner && trialIndex(entry.partner)<0)return -1;
+    return first;
+  }
   function showTrials(){
     flagDraft(trials,trials.size>0);
     const entries=[...trials].filter(t=>t.id===doc.id);
     pending.hidden=!entries.length;
     pending.replaceChildren(...entries.map(entry=>{
-      const index=trialIndex(entry);
+      const index=locateTrial(entry);
       const title=tr("Offene Probe · Seite ","Pending trial · Page ")+(entry.page+1);
       const discard=button(copy("Probe verwerfen","Discard trial"),()=>{
         trials.delete(entry);
         if(doc.cursor===entry.page && selected===index)fields();
         showTrials();
       });
-      return bar(index<0?el("strong",{},title+tr(" · Bereich geändert. Text bei Bedarf kopieren."," · Region changed. Copy the text if needed.")):button(title+" · "+(index+1),()=>jumpTrial(entry.page+1,0,index)),
-        el("span",{dir:"auto",style:"overflow-wrap:anywhere"},entry.text),discard);
+      return bar(index<0?el("strong",{},title+tr(" · Bereich geändert. Text bei Bedarf kopieren."," · Region changed. Copy the text if needed.")):button(title+" · "+(index+1)+(entry.partner?" + "+(entry.partner.index+1):""),()=>{
+        if(entry.custom){trials.delete(entry);trials.add(entry);}
+        jumpTrial(entry.page+1,0,index);
+      }),
+        el("span",{dir:"auto",style:"overflow-wrap:anywhere"},entry.partner?entry.text+" / "+entry.tail:entry.text),discard);
     }));
   }
   let revision=0, saving=null, points=null,localMT=false,sourceLanguage="en";
@@ -226,6 +234,16 @@ export function printStudio(session,request,initial,kind,types) {
     // Leave the active draft untouched until the server accepts its revision.
     const saved=await persist(edits);
     if(acceptedTrial)trials.delete(acceptedTrial);
+    if(acceptedTrial?.custom){
+      // A paired edit changes lettering, never row order. Keep an alternative
+      // ending attached only if its first word is the one just accepted.
+      const first=edits[acceptedTrial.page][acceptedTrial.index];
+      for(const entry of trials){
+        if(entry.custom && entry.row===acceptedTrial.row && entry.text===first.target){
+          entry.row=first;
+        }
+      }
+    }
     doc.edits=edits;
     doc.version=saved.version;
     revision++;
@@ -1883,7 +1901,7 @@ export function printStudio(session,request,initial,kind,types) {
     paint();
     if(!row)return;
     function reviseWord(){
-      let entry=[...trials].find(t=>t.id===doc.id && t.page===doc.cursor && trialIndex(t)===selected);
+      let entry=[...trials].find(t=>!t.custom && t.id===doc.id && t.page===doc.cursor && trialIndex(t)===selected);
       function rememberTrial(){
         if(!entry)entry={id:doc.id,page:doc.cursor,row};
         Object.assign(entry,{text:trial.value,cover:cover.checked,full:full.checked,touched});
@@ -2250,7 +2268,7 @@ export function printStudio(session,request,initial,kind,types) {
         }),button(tr(saidGermanCopy["print-studio.reset_angles"],"Reset angles"),()=>{delete row.turns;change();fields();})));
     }
     anglePanel.ontoggle=()=>{if(anglePanel.open)turnInputs();};
-    let customRevision=0,syncCustom=()=>{};
+    let customRevision=0,syncCustom=()=>{},soundTrial;
     function ownSound(){
       const input=()=>el("textarea",{rows:2,maxLength:48});
       const word=input(),tail=input();
@@ -2258,18 +2276,44 @@ export function printStudio(session,request,initial,kind,types) {
       const partners=rows().flatMap((r,i)=>i===selected?[]:[option(String(i),()=>tr(saidGermanCopy["print-studio.region_"],"Region ")+(i+1)+" · "+(r.source||r.target||tr(saidGermanCopy["print-studio.no_text"],"no text")).slice(0,40))]);
       const next=el("select",{},option("",copy(saidGermanCopy["print-studio.only_this_region"],"Only this region")),partners);
       const secondField=field(copy(saidGermanCopy["print-studio.custom_second_part"],"Custom second part"),tail);
-      const drafts=new Map();
-      secondField.hidden=true;
+      const matching=()=>[...trials].filter(t=>t.custom && t.id===doc.id && t.page===doc.cursor && locateTrial(t)===selected);
       const reset=()=>{customRevision++;suggestions.replaceChildren();};
-      next.onchange=()=>{
+      function restore(entry){
+        soundTrial=entry;
+        edited=!!entry;
+        if(entry){
+          word.value=entry.text;
+          next.value=entry.partner?String(entry.partner.index):"";
+        }
         secondField.hidden=next.value==="";
-        tail.value=next.value===""?"":drafts.get(next.value)??rows()[Number(next.value)].target;
+        tail.value=entry?.tail??(secondField.hidden?"":rows()[Number(next.value)].target);
         reset();
+      }
+      function rememberSound(){
+        const partner=next.value===""?null:rows()[Number(next.value)];
+        if(soundTrial)trials.delete(soundTrial);
+        soundTrial=null;
+        if(word.value!==row.target || partner && tail.value!==partner.target){
+          soundTrial={custom:true,id:doc.id,page:doc.cursor,row,text:word.value,
+            partner:partner?{page:doc.cursor,row:partner}:null,tail:tail.value};
+          trials.add(soundTrial);
+        }
+        edited=!!soundTrial;
+        showTrials();
+        reset();
+      }
+      next.onchange=()=>{
+        const other=next.value===""?null:rows()[Number(next.value)];
+        const prior=matching().find(t=>(t.partner?.row??null)===other);
+        if(!prior && other && soundTrial && !soundTrial.partner)trials.delete(soundTrial);
+        restore(prior);
+        rememberSound();
       };
-      word.oninput=()=>{edited=true;reset();};
-      tail.oninput=()=>{drafts.set(next.value,tail.value);reset();};
-      const panel=el("details",{},el("summary",{},copy(saidGermanCopy["print-studio.try_custom_lettering"],"Try custom lettering")),
-        el("p",{},copy(saidGermanCopy["print-studio.no_source_text_required_use_up_to_48_characters_in_f"],"No source text required. Use up to 48 characters in four lines per region. Line breaks are preserved. Apply before changing regions to save your text.")),
+      word.oninput=tail.oninput=rememberSound;
+      const initialSound=matching().at(-1);
+      restore(initialSound);
+      const panel=el("details",{open:!!initialSound},el("summary",{},copy(saidGermanCopy["print-studio.try_custom_lettering"],"Try custom lettering")),
+        el("p",{},copy(saidGermanCopy["print-studio.no_source_text_required_use_up_to_48_characters_in_f"],"No source text required. Use up to 48 characters in four lines per region. Line breaks are preserved. Trials stay in this tab until applied or discarded.")),
         field(copy(saidGermanCopy["print-studio.custom_lettering"],"Custom lettering"),word),partners.length>0&&field(copy(saidGermanCopy["print-studio.second_region_for_custom_text"],"Second region for custom text"),next),secondField,
         button(copy(saidGermanCopy["print-studio.preview_custom_text"],"Preview custom text"),()=>{
           const other=next.value===""?null:Number(next.value);
@@ -2408,6 +2452,7 @@ export function printStudio(session,request,initial,kind,types) {
           throw Error(tr(saidGermanCopy["print-studio.passage_changed_recalculate_"],"Passage changed. Recalculate."));
         }
         const {choices,original,current,uncertain,reference,reference_width,baseline,known,source:phrase,conflict,keep}=proof;
+        if(sound&&proof.too_large)throw Error(tr("Die beiden Ausschnitte sind zusammen zu groß. Prüfe sie einzeln.","The two crops are too large together. Preview each one separately."));
         if(sound&&conflict)throw Error(tr(saidGermanCopy["print-studio.check_overlapping_masks_"],"Check overlapping masks · ")+conflict.map(i=>i+1).join(", "));
         if(sound&&!choices.length)throw Error(custom?tr(saidGermanCopy["print-studio.text_does_not_fit_check_characters_mask_and_availabl"],"Text does not fit. Check characters, mask and available fonts."):known?tr(saidGermanCopy["print-studio.no_suitable_split_check_masks_font_and_space_"],"No suitable split. Check masks, font and space."):tr(saidGermanCopy["print-studio.no_local_sound_entry_check_text_and_reading_order_"],"No local sound entry. Check text and reading order."));
         const terms=sound||inset?await reviewTerms(language):null;
@@ -2422,6 +2467,7 @@ export function printStudio(session,request,initial,kind,types) {
         if(lines&&!choices.length)throw Error(tr(saidGermanCopy["print-studio.no_alternative_fits_check_spacing_and_the_mask_"],"No alternative fits. Check spacing and the mask."));
         if(!choices.length)throw Error(tr(saidGermanCopy["print-studio.no_suitable_font_fits_check_the_translation_mask_and"],"No suitable font fits. Check the translation, mask and available fonts."));
         const cards=original?[await card(original,lines?tr(saidGermanCopy["print-studio.current_line_breaks"],"Current line breaks"):tr(saidGermanCopy["print-studio.source_lettering"],"Source lettering"),lines?copy(saidGermanCopy["print-studio.current_line_breaks"],"Current line breaks"):"Original")]:[];
+      if(sound&&proof.compact)cards.push(el("p",{},copy("Zwei Ausschnitte in Wortreihenfolge. Auf der Seite bleibt jeder Teil an seinem Platz.","Two crops in word order. Each part keeps its position on the page.")));
       if(letters){
         const parts=choices[0].regions;
         const summary=parts.map(r=>r.source+" → "+r.target).join(" · ");
@@ -2516,7 +2562,7 @@ export function printStudio(session,request,initial,kind,types) {
                 if(settings[i].tracking)r.tracking=settings[i].tracking;else delete r.tracking;
               }
             });
-            await applyReviewed(edits);
+            await applyReviewed(edits,custom?soundTrial:undefined);
             message(status,()=>tr(saidGermanCopy["print-studio.sound_saved_check_the_full_page_"],"Sound saved. Check the full page."));
           }));
           const extra=el("div");

@@ -2037,7 +2037,7 @@
   "print-studio.no_text": "ohne Text",
   "print-studio.custom_second_part": "Eigener zweiter Teil",
   "print-studio.try_custom_lettering": "Eigenen Effekttext ausprobieren",
-  "print-studio.no_source_text_required_use_up_to_48_characters_in_f": "Auch ohne Quelltext. Je Bereich bis 48 Zeichen in vier Zeilen. Die Probe behält deine Umbrüche. Erst die Übernahme speichert den Text. Vor einem Bereichswechsel übernehmen.",
+  "print-studio.no_source_text_required_use_up_to_48_characters_in_f": "Auch ohne Quelltext. Je Bereich bis 48 Zeichen in vier Zeilen. Die Probe behält deine Umbrüche. Erst die Übernahme speichert den Text. Offene Proben bleiben bis zur Übernahme oder zum Verwerfen in diesem Tab.",
   "print-studio.custom_lettering": "Eigener Effekttext",
   "print-studio.second_region_for_custom_text": "Zweiter Bereich für eigenen Text",
   "print-studio.preview_custom_text": "Eigene Schriftprobe",

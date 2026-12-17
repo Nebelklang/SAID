@@ -1558,14 +1558,34 @@ def compare_effects(
     boxes = [_box(r) for r in selected]
     x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
     w, h = max(b[2] for b in boxes) - x, max(b[3] for b in boxes) - y
-    area = {"x": x, "y": y, "w": w, "h": h}
+    offsets = [(b[0]-x, b[1]-y) for b in boxes]
+    compact = len(boxes)==2 and (w*h > 250000 or max(w,h)>1600)
+    if compact:
+        # Keep each crop at its original resolution. The gutter is proof-only.
+        a, b = selected
+        layouts = [
+            (a["w"]+8+b["w"], max(a["h"], b["h"]), (a["w"]+8, 0)),
+            (max(a["w"], b["w"]), a["h"]+8+b["h"], (0, a["h"]+8)),
+        ]
+        fits = [layout for layout in layouts if max(layout[:2])<=1600 and layout[0]*layout[1]<=250000]
+        if not fits:
+            result["too_large"] = True
+            return result
+        w, h, offset = min(fits, key=lambda layout:layout[0]*layout[1])
+        offsets = [(0,0), offset]
+        result["compact"] = True
     raw, plate = page_assets(doc, fetch, page)
     combined = None
     local = []
     with picture(raw) as page_image:
-        box = _box(area)
-        check(box[2] <= page_image.width and box[3] <= page_image.height)
-        source = _png(page_image.crop(box))
+        check(all(b[2]<=page_image.width and b[3]<=page_image.height for b in boxes))
+        if compact:
+            with Image.new("RGBA", (w,h), "#64748b") as proof_image:
+                for rect, offset in zip(boxes, offsets, strict=True):
+                    proof_image.paste(page_image.crop(rect), offset)
+                source = _png(proof_image)
+        else:
+            source = _png(page_image.crop((x,y,x+w,y+h)))
         # Reserve the proposed areas before offering a combined edit, even
         # when neither target field has yet been populated.
         pending = rows.copy()
@@ -1581,10 +1601,10 @@ def compare_effects(
             if conflict is not None:
                 result["conflict"] = [i, conflict]
                 return result
-        for row, rect in zip(selected, boxes, strict=True):
+        for row, rect, offset in zip(selected, boxes, offsets, strict=True):
             # Freeze pattern samples and reference plates exactly as for
             # individual proofs. Polygons can share a bounding box.
-            item = {**row, "x": row["x"] - x, "y": row["y"] - y}
+            item = {**row, "x": offset[0], "y": offset[1]}
             if row.get("background") in ("pattern", "plate"):
                 _, prepared, clean = _proof_inputs(
                     page_image.crop(rect), row, plate, raw

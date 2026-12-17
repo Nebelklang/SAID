@@ -121,10 +121,52 @@ def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch)
             pw.expect(trial.locator("textarea")).to_have_value("Anderer Text")
             pending.get_by_text("Probe verwerfen").click()
             pw.expect(pending).to_be_hidden()
+            studio.get_by_text("Eigenen Effekttext ausprobieren",exact=True).click()
+            first = studio.get_by_label("Eigener Effekttext",exact=True)
+            tail = studio.get_by_label("Eigener zweiter Teil",exact=True)
+            partner = studio.get_by_label("Zweiter Bereich für eigenen Text",exact=True)
+            first.fill("KLICK")
+            partner.select_option("1")
+            tail.fill("KLACK")
+            pick.select_option("1")
+            pick.select_option("0")
+            pw.expect(first).to_have_value("KLICK")
+            pw.expect(tail).to_have_value("KLACK")
+            pw.expect(partner).to_have_value("1")
+            pending.get_by_text("Probe verwerfen").click()
+            pw.expect(pending).to_be_hidden()
         finally:
             browser.close()
             server.shutdown()
             worker.join(timeout=5)
+
+
+def test_distant_effects_are_cropped_in_input_order(tmp_path, monkeypatch):
+    from base64 import b64decode
+    Image = pytest.importorskip("PIL.Image")
+    from said.ui import print_workspace as ui
+    from said.ui.project_create import BrowserProjects
+    projects = BrowserProjects(tmp_path, {}, None)
+    file = io.BytesIO()
+    image = Image.new("RGB", (1920,1080), "white")
+    image.paste("red",(1500,900,1650,960))
+    image.paste("blue",(10,10,160,70))
+    image.save(file,format="PNG")
+    doc = ui.action(projects, {"action":"import","name":"example.png","medium":"manga"},
+                    raw_input=file.getvalue())
+    row = dict(x=10,y=10,w=150,h=60,ink="#000000",paper="#ffffff",flow="ltr",source="",target="")
+    regions = [row,dict(row,x=1500,y=900)]
+    key = doc["id"]
+    saved = ui.action(projects,dict(action="save",id=key,version=doc["version"],cursor=0,
+                                    bible="",direction="rtl",edits={"0":regions}))
+    proof = ui.action(projects,dict(action="compare_effects",id=key,version=saved["version"],
+                                    index=1,second=0,custom=["KLICK","KLACK"]))
+    assert proof["compact"] and proof["choices"][0]["targets"] == ["KLICK","KLACK"]
+    with Image.open(io.BytesIO(b64decode(proof["original"]))) as crop:
+        assert crop.width*crop.height<=250000
+        assert crop.getpixel((0,0))[:3] == (255,0,0)
+        assert crop.getpixel((crop.width-1,crop.height-1))[:3] == (0,0,255)
+    assert ui.action(projects,dict(action="open",id=key))["edits"]["0"] == regions
 
 
 def test_local_source_style(monkeypatch):

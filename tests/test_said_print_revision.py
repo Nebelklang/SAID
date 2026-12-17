@@ -53,6 +53,80 @@ def test_preview_only_replaces_one_region(tmp_path,monkeypatch):
     assert action("open",id=key)["edits"]["0"] == regions
 
 
+def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch):
+    import os
+    import threading
+    from pathlib import Path
+    if os.name != "nt":
+        pytest.skip("Edge regression test")
+    pw = pytest.importorskip("playwright.sync_api")
+    Image = pytest.importorskip("PIL.Image")
+    if not any((Path(os.environ[key]) / "Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    from said.ui import print_workspace as ui
+    from said.ui.project_create import BrowserProjects
+    from said.ui.server import make_server
+    monkeypatch.setenv("SAID_DATA_DIR", str(tmp_path))
+    with make_server({}, 0) as server, pw.sync_playwright() as driver:
+        projects = server.browser_projects = BrowserProjects(tmp_path, server.workspaces, server.games)
+        file = io.BytesIO()
+        Image.new("RGB", (300, 200), "white").save(file, format="PNG")
+        key = ui.action(projects, {"action":"import", "name":"demo.png", "medium":"manga"},
+                        raw_input=file.getvalue())["id"]
+        row = dict(x=10,y=10,w=250,h=50,ink="#000000",paper="#ffffff",flow="ltr",source="Wind",target="WOOOSH")
+        regions = [row, dict(row,y=90)]
+        doc = ui.action(projects, dict(action="open",id=key))
+        ui.action(projects, dict(action="save",id=key,version=doc["version"],cursor=0,
+                                  bible="",direction="rtl",edits={"0":regions}))
+        browser = driver.chromium.launch(channel="msedge",headless=True)
+        worker = threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page = browser.new_page(viewport={"width":390,"height":850})
+            page.set_default_timeout(7000)
+            page.goto(server.url + "/?boot=" + server.boot)
+            page.evaluate("id=>location.hash='#/print/'+id",key)
+            studio = page.locator(".print-studio")
+            pick = studio.get_by_role("combobox",name="Bereich",exact=True)
+            trial = studio.locator(".print-revise")
+            trial.locator("summary").click()
+            trial.locator("textarea").fill("WUSCH")
+            pick.select_option("1")
+            trial.locator("summary").click()
+            trial.locator("textarea").fill("ZISCH")
+            pick.select_option("0")
+            pw.expect(trial.locator("textarea")).to_have_value("WUSCH")
+            notices = []
+            page.once("dialog",lambda d:(notices.append(d.message),d.dismiss()))
+            studio.get_by_role("button",name="Exportieren",exact=True).click()
+            assert len(notices)==1 and "Proben" in notices[0]
+            trial.get_by_text("Verwerfen",exact=True).click()
+            studio.locator(".pending-trials button").first.click()
+            pw.expect(trial.locator("textarea")).to_have_value("ZISCH")
+            trial.get_by_text("Verwerfen",exact=True).click()
+            pw.expect(studio.locator(".pending-trials")).to_be_hidden()
+            current = ui.action(projects, dict(action="open",id=key))
+            assert current["edits"]["0"] == regions
+            pick.select_option("0")
+            trial.locator("summary").click()
+            trial.locator("textarea").fill("Probe A")
+            newer = [dict(row,target="Anderer Text"),regions[1]]
+            ui.action(projects, dict(action="save",id=key,version=current["version"],cursor=0,
+                                      bible="",direction="rtl",edits={"0":newer}))
+            studio.get_by_role("button",name="Öffnen",exact=True).click()
+            pending = studio.locator(".pending-trials")
+            pw.expect(pending).to_contain_text("Bereich geändert")
+            pw.expect(pending).to_contain_text("Probe A")
+            pw.expect(trial.locator("textarea")).to_have_value("Anderer Text")
+            pending.get_by_text("Probe verwerfen").click()
+            pw.expect(pending).to_be_hidden()
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(timeout=5)
+
+
 def test_local_source_style(monkeypatch):
     Image = pytest.importorskip("PIL.Image")
     Draw = pytest.importorskip("PIL.ImageDraw")

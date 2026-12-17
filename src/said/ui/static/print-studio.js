@@ -43,6 +43,12 @@ function letteringChange(row,target){
   return drop;
 }
 const drafts=new Map();
+const trials=new Set();
+addEventListener("beforeunload",event=>{
+  if(!trials.size&&!drafts.size)return;
+  event.preventDefault();
+  event.returnValue="";
+});
 let printQueue=Promise.resolve();
 
 async function encodeFile(file){
@@ -102,14 +108,59 @@ export function printStudio(session,request,initial,kind,types) {
     bar(library,button(copy(saidGermanCopy["print-studio.open"],"Open"),()=>run(async()=>{
       const id=library.value;
       if(!id) throw Error(tr(saidGermanCopy["print-studio.import_a_file_first_"],"Import a file first."));
-      clearTimeout(timer);
       if(doc?.id!==id) await save();
       else if(dirty && !confirm(tr(saidGermanCopy["print-studio.replace_unsaved_changes_with_the_saved_version_"],"Replace unsaved changes with the saved version?"))) return;
       const next=await api("open",{id});
-      if(doc?.id===id) drafts.delete(id);
+      if(doc?.id===id){
+        clearTimeout(timer);
+        drafts.delete(id);
+        flagDraft(drafts,drafts.size>0);
+      }
       await open(drafts.get(id)||next);
-    }))),status,editor);
+    }))),status,el("div",{className:"pending-trials",hidden:true}),editor);
   let doc,dirty=false,busy=false,timer,selected=0,image,canvas,controls,proof,refs;
+  const pending=root.querySelector(".pending-trials");
+  let jumpTrial;
+  const trialKey=r=>JSON.stringify([r.source,r.target,r.x,r.y,r.w,r.h]);
+  function trialIndex(entry){
+    const list=doc.edits[entry.page]||[];
+    const index=list.indexOf(entry.row);
+    if(index>=0){
+      entry.list=list;
+      entry.index=index;
+      entry.key=trialKey(entry.row);
+      return index;
+    }
+    // A deleted region may have a visually identical neighbour. Never
+    // transfer its trial to the neighbour occupying the vacated index.
+    if(entry.list===list){entry.detached=true;entry.list=entry.row=null;}
+    if(entry.detached)return -1;
+    const candidate=list[entry.index];
+    if(!candidate||trialKey(candidate)!==entry.key||list.filter(r=>trialKey(r)===entry.key).length!==1){
+      entry.detached=true;
+      entry.list=entry.row=null;
+      return -1;
+    }
+    entry.list=list;
+    entry.row=candidate;
+    return entry.index;
+  }
+  function showTrials(){
+    flagDraft(trials,trials.size>0);
+    const entries=[...trials].filter(t=>t.id===doc.id);
+    pending.hidden=!entries.length;
+    pending.replaceChildren(...entries.map(entry=>{
+      const index=trialIndex(entry);
+      const title=tr("Offene Probe · Seite ","Pending trial · Page ")+(entry.page+1);
+      const discard=button(copy("Probe verwerfen","Discard trial"),()=>{
+        trials.delete(entry);
+        if(doc.cursor===entry.page && selected===index)fields();
+        showTrials();
+      });
+      return bar(index<0?el("strong",{},title+tr(" · Bereich geändert. Text bei Bedarf kopieren."," · Region changed. Copy the text if needed.")):button(title+" · "+(index+1),()=>jumpTrial(entry.page+1,0,index)),
+        el("span",{dir:"auto",style:"overflow-wrap:anywhere"},entry.text),discard);
+    }));
+  }
   let revision=0, saving=null, points=null,localMT=false,sourceLanguage="en";
   const identity=()=>({id:doc.id,version:doc.version});
   let revealStatus=false;
@@ -171,9 +222,10 @@ export function printStudio(session,request,initial,kind,types) {
   function persist(edits){
     return api("save",{...identity(),edits,cursor:doc.cursor,direction:doc.direction,bible:doc.bible,resume:doc.resume});
   }
-  async function applyReviewed(edits){
+  async function applyReviewed(edits,acceptedTrial){
     // Leave the active draft untouched until the server accepts its revision.
     const saved=await persist(edits);
+    if(acceptedTrial)trials.delete(acceptedTrial);
     doc.edits=edits;
     doc.version=saved.version;
     revision++;
@@ -205,6 +257,9 @@ export function printStudio(session,request,initial,kind,types) {
     message(status,()=>tr(saidGermanCopy["print-studio.saved_version_"],"Saved · Version ")+doc.version);
   }
   async function output(action="export"){
+    if([...trials].some(t=>t.id===doc.id) && !confirm(tr(
+      "Offene Proben sind nicht enthalten. Nur die übernommenen Texte exportieren?",
+      "Pending trials are excluded. Export only applied text?")))return;
     await save();
     if(action==="export"&&Object.keys(doc.pending||{}).length)throw Error(tr(saidGermanCopy["print-studio.review_pending_formatting_first_"],"Review pending formatting first."));
     const res=await api(action,identity());
@@ -361,6 +416,8 @@ export function printStudio(session,request,initial,kind,types) {
         syncChapter(chapters);
       }
     };
+    jumpTrial=go;
+    showTrials();
     const chapters=el("select",{className:"book-chapters","aria-label":copy(saidGermanCopy["print-studio.chapter"],"Chapter")});
     if(doc.epub){
       let last="";
@@ -1723,6 +1780,7 @@ export function printStudio(session,request,initial,kind,types) {
     return panel;
   }
   function fields(openEffects=false,readingProof=null){
+    showTrials();
     const list=rows(), row=list[selected];
     const polygon=bar();
     function drawPoints(){
@@ -1825,6 +1883,14 @@ export function printStudio(session,request,initial,kind,types) {
     paint();
     if(!row)return;
     function reviseWord(){
+      let entry=[...trials].find(t=>t.id===doc.id && t.page===doc.cursor && trialIndex(t)===selected);
+      function rememberTrial(){
+        if(!entry)entry={id:doc.id,page:doc.cursor,row};
+        Object.assign(entry,{text:trial.value,cover:cover.checked,full:full.checked,touched});
+        if(trial.value!==row.target || full.checked || eligible && cover.checked!==!!row.cover_ink)trials.add(entry);
+        else trials.delete(entry);
+        showTrials();
+      }
       const trial=el("textarea",{rows:2,maxLength:256,value:row.target,dir:row.flow==="rtl"?"rtl":"auto"});
       const result=el("div",{className:"stack print-trial-result","aria-live":"polite"});
       const eligible=!row.inset&&!row.trace&&!row.lighting&&!row.ink_end&&row.w*row.h<=1000000&&
@@ -1832,7 +1898,7 @@ export function printStudio(session,request,initial,kind,types) {
       const cover=el("input",{type:"checkbox",checked:!!row.cover_ink});
       const repeat=el("div",{className:"print-bar"});
       let touched=false;
-      cover.onchange=()=>{touched=true;result.replaceChildren();};
+      cover.onchange=()=>{edited=true;touched=true;rememberTrial();result.replaceChildren();};
       function suggestRepeat(){
         repeat.replaceChildren();
         const words=row.target.trim().split(/\s+/u),next=trial.value.trim();
@@ -1850,7 +1916,7 @@ export function printStudio(session,request,initial,kind,types) {
       if(row.trace||row.inset){
         panel.append(el("label",{className:"print-ink-align"},full,
           copy("Ganzes Wort mit Ersatzschrift testen","Try the whole word with a replacement font")));
-        full.onchange=()=>{edited=true;result.replaceChildren();};
+        full.onchange=()=>{edited=true;rememberTrial();result.replaceChildren();};
       }
       let edited=false;
       const reset=()=>{full.checked=false;edited=false;touched=false;trial.value=row.target;cover.checked=!!row.cover_ink;repeat.replaceChildren();result.replaceChildren();};
@@ -1859,8 +1925,18 @@ export function printStudio(session,request,initial,kind,types) {
         edited=true;result.replaceChildren();
         if(!touched)cover.checked=row.cover_ink??(trial.value!==row.target);
         suggestRepeat();
+        rememberTrial();
       };
-      const cancel=button(copy("Verwerfen","Discard"),()=>{reset();panel.open=false;panel.querySelector("summary").focus();});
+      if(entry){
+        edited=true;
+        touched=entry.touched;
+        trial.value=entry.text;
+        cover.checked=entry.cover;
+        full.checked=!!(row.trace||row.inset)&&entry.full;
+        suggestRepeat();
+        panel.open=true;
+      }
+      const cancel=button(copy("Verwerfen","Discard"),()=>{trials.delete(entry);showTrials();reset();panel.open=false;panel.querySelector("summary").focus();});
       const test=button(copy("Änderung prüfen","Preview change"),()=>run(async()=>{
         result.replaceChildren();
         const target=trial.value;
@@ -1893,7 +1969,7 @@ export function printStudio(session,request,initial,kind,types) {
           }
           if(drop.includes("inset"))Object.assign(draft,{outline:"#000000",stroke:4});
           for(const k of drop)delete draft[k];
-          await applyReviewed(edits);
+          await applyReviewed(edits,entry);
           await preview();
           const control=proof.querySelector("select");
           if(control)requestAnimationFrame(()=>{if(control.isConnected&&!proof.hidden)control.focus({preventScroll:true});});

@@ -378,7 +378,10 @@ Choose **Workspaces > New project** and select the type of work.
   enabled, reloading the same tab during the same server session restores
   pending text and protected title words. If the page version changed,
   copy the recovered text into the correct region after checking it.
-  Apply your changes before closing the tab or restarting SAID.
+  Before closing the tab or restarting SAID, choose **Save trials**.
+  Keep the JSON private. It contains original text and drafts without
+  images. Reopen the same project and choose **Load trials**. Finish
+  or discard any other pending trials first. Loading never applies edits.
 * **Audiobook** starts a narration project. Give it a title and languages,
   then enter text, select TXT or JSON, or pick a local recording such as
   WAV, FLAC, MP3 or M4B. Choose the audio stream and confirm it is suitable

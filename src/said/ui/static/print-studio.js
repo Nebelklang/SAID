@@ -1,7 +1,7 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
 import {translationSetup,translationRepair} from "./texture-models.js";
 import {outline, adjustRegion, colorDialog, lineDialog} from "./print-region.js";
-import {flagDraft, el, button, downloadBlob, bindTranslation} from "./dom.js";
+import {flagDraft, el, button, downloadBlob, downloadJSON, bindTranslation} from "./dom.js";
 
 // Bind UI copy only. Document text, file names and metadata always stay literal.
 const tr=(de,en)=>document.documentElement.lang==="de"?de:en;
@@ -154,30 +154,72 @@ export function printStudio(session,request,initial,kind,types) {
     return first;
   }
   const trialStore=()=>session.draft_scope && "said-print-trials-v1:"+JSON.stringify([session.draft_scope,doc.id]);
+  function readTrials(cached){
+    const fail=()=>{throw Error(tr("Ungültige Probensicherung. Die bisherigen Texte bleiben erhalten.",
+      "Invalid trial backup. Your existing text is unchanged."));};
+    const valid=r=>r && Number.isInteger(r.page) && r.page>=0 && r.page<doc.pages.length &&
+      Number.isInteger(r.index) && r.index>=0 && typeof r.key==="string" && r.key.length<=8192 &&
+      (r.detached===undefined || typeof r.detached==="boolean");
+    if(!Array.isArray(cached?.entries) || !Number.isSafeInteger(cached.version))fail();
+    const seen=new Set();
+    return cached.entries.map(saved=>{
+      if(!valid(saved) || typeof saved.text!=="string" || saved.text.length>256 ||
+          [saved.custom,saved.title,saved.cover,saved.full,saved.touched].some(v=>v!==undefined && typeof v!=="boolean") ||
+          [saved.tail,saved.protectedWord].some(v=>v!==undefined && (typeof v!=="string" || v.length>256)) ||
+          saved.title && saved.custom || saved.partner && (!saved.custom || !valid(saved.partner) ||
+          saved.partner.page!==saved.page || saved.partner.index===saved.index || typeof saved.tail!=="string"))fail();
+      const {page,index,key,text,partner,tail,custom,cover,full,touched,title,protectedWord}=saved;
+      const identity=JSON.stringify([page,index,!!custom,!!title,partner?.index,key]);
+      const detached=!!saved.detached || cached.version!==doc.version || seen.has(identity);
+      seen.add(identity);
+      return {id:doc.id,page,index,key,text,tail,custom,cover,full,touched,title,protectedWord,detached,
+        partner:partner?{page:partner.page,index:partner.index,key:partner.key,detached:detached||partner.detached}:null};
+    });
+  }
   function restoreTrials(){
     if(!trialStore() || [...trials].some(t=>t.id===doc.id))return;
     try{
       const cached=JSON.parse(sessionStorage.getItem(trialStore()));
-      if(!Array.isArray(cached?.entries))return;
-      const valid=r=>r && Number.isInteger(r.page) && r.page>=0 && Number.isInteger(r.index) && typeof r.key==="string";
-      for(const saved of cached.entries){
-        if(!valid(saved) || typeof saved.text!=="string" || saved.partner && !valid(saved.partner))continue;
-        const {page,index,key,text,partner,tail,custom,cover,full,touched,title,protectedWord}=saved;
-        const detached=!!saved.detached || cached.version!==doc.version;
-        trials.add({id:doc.id,page,index,key,text,tail,custom,cover,full,touched,title,protectedWord,detached,
-          partner:partner?{page:partner.page,index:partner.index,key:partner.key,detached}:null});
-      }
+      if(cached)for(const entry of readTrials(cached))trials.add(entry);
     }catch{/* The tab may have disabled storage. Keep the unload warning. */}
   }
+  function trialData(entries){
+      const ref=({page,index,key,detached})=>({page,index,key,detached});
+      const data=entries.map(t=>({...ref(t),text:t.text,title:t.title,protectedWord:t.protectedWord,
+        custom:t.custom,tail:t.tail,partner:t.partner?ref(t.partner):null,cover:t.cover,full:t.full,touched:t.touched}));
+      return {version:doc.version,entries:data};
+  }
+  const trialFile=el("input",{type:"file",accept:".json",hidden:true});
+  const restoreButton=button(copy("Proben laden","Load trials"),()=>trialFile.click());
+  pending.before(trialFile,restoreButton);
+  restoreButton.hidden=true;
+  const trialFormat="said.print-trials.v1";
+  const maxBackup=8*1024*1024;
+  const trialList=()=>[...trials].filter(t=>t.id===doc.id);
+  trialFile.onchange=()=>{
+    const file=trialFile.files[0],owner=doc;
+    trialFile.value="";
+    if(!file)return;
+    run(async()=>{
+      if(file.size>maxBackup)throw Error(tr("Probensicherung zu groß (maximal 8 MiB).","Trial backup exceeds 8 MiB."));
+      let data;
+      try{data=JSON.parse(await file.text());}catch{throw Error(tr("Ungültige JSON-Datei.","Invalid JSON file."));}
+      if(doc!==owner || !root.isConnected)return;
+      if(data?.schema!==trialFormat || data.id!==doc.id || data.sha256!==doc.sha256)
+        throw Error(tr("Bitte die Probensicherung dieses Projekts wählen.","Choose a trial backup from this project."));
+      const entries=readTrials(data);
+      if(trialList().length)throw Error(tr("Erst die offenen Proben übernehmen oder verwerfen.","Apply or discard the pending trials first."));
+      for(const entry of entries)trials.add(entry);
+      fields();
+      message(status,()=>tr("Proben geladen. Vor der Übernahme prüfen.","Trials loaded. Review before applying."));
+    });
+  };
   function cacheTrials(entries){
     if(!trialStore())return;
     try{
       const key=trialStore();
       if(!entries.length){sessionStorage.removeItem(key);return;}
-      const ref=({page,index,key,detached})=>({page,index,key,detached});
-      const data=entries.map(t=>({...ref(t),text:t.text,title:t.title,protectedWord:t.protectedWord,
-        custom:t.custom,tail:t.tail,partner:t.partner?ref(t.partner):null,cover:t.cover,full:t.full,touched:t.touched}));
-      sessionStorage.setItem(key,JSON.stringify({version:doc.version,entries:data}));
+      sessionStorage.setItem(key,JSON.stringify(trialData(entries)));
     }catch{
       pending.append(el("strong",{role:"alert"},tr("Vor dem Neuladen offene Texte kopieren. Der Tab kann sie nicht sichern.",
         "Copy pending text before reloading. This tab cannot save it.")));
@@ -185,7 +227,8 @@ export function printStudio(session,request,initial,kind,types) {
   }
   function showTrials(){
     flagDraft(trials,trials.size>0);
-    const entries=[...trials].filter(t=>t.id===doc.id);
+    restoreButton.hidden=!doc.pages.length;
+    const entries=trialList();
     pending.hidden=!entries.length;
     pending.replaceChildren(...entries.map(entry=>{
       const index=locateTrial(entry);
@@ -202,6 +245,14 @@ export function printStudio(session,request,initial,kind,types) {
         el("span",{dir:"auto",style:"overflow-wrap:anywhere"},entry.partner?entry.text+" / "+entry.tail:entry.text),
         entry.title&&entry.protectedWord?el("small",{},tr("Geschützt · ","Protected · ")+entry.protectedWord):null,discard);
     }));
+    if(entries.length)pending.append(bar(button(copy("Proben sichern","Save trials"),()=>run(async()=>{
+      const backup={schema:trialFormat,id:doc.id,sha256:doc.sha256,...trialData(trialList())};
+      readTrials(backup);
+      const raw=JSON.stringify(backup);
+      if(new Blob([raw]).size>maxBackup)throw Error(tr("Über 8 MiB. Bitte zuerst einige Proben abschließen.","Over 8 MiB. Finish some trials first."));
+      downloadJSON("SAID-"+doc.id.slice(0,8)+"-trials.json",raw);
+    })),el("small",{},copy("Private Datei mit Originaltext und Proben, ohne Bilder. Im selben Projekt wieder laden.",
+      "Private file containing original text and trials, without images. Load in the same project."))));
     cacheTrials(entries);
   }
   let revision=0, saving=null, points=null,localMT=false,sourceLanguage="en";

@@ -1,5 +1,6 @@
 """A lettering trial must leave the saved page intact, even on failure."""
 import io
+import json
 import pytest
 
 
@@ -137,6 +138,10 @@ def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch,
             trial.locator("textarea").fill("ZISCH")
             pick.select_option("0")
             pw.expect(trial.locator("textarea")).to_have_value("WUSCH")
+            with page.expect_download() as downloaded:
+                studio.get_by_text("Proben sichern",exact=True).click()
+            backup = downloaded.value.path().read_bytes()
+            assert len(backup)<4096 and len(json.loads(backup)["entries"])==3
             page.once("dialog",lambda d:d.accept())
             page.reload()
             title_bar.click()
@@ -157,6 +162,22 @@ def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch,
             pw.expect(studio.locator(".pending-trials")).to_be_hidden()
             current = ui.action(projects, dict(action="open",id=key))
             assert current["edits"]["0"] == regions
+            def restore(data):
+                with page.expect_file_chooser() as picker:
+                    studio.get_by_text("Proben laden",exact=True).click()
+                picker.value.set_files(dict(name="draft.json",mimeType="application/json",buffer=data))
+            restore(json.dumps(dict(json.loads(backup),id="other")).encode())
+            pw.expect(studio.locator(".print-status")).to_contain_text("dieses Projekts")
+            pw.expect(studio.locator(".pending-trials")).to_be_hidden()
+            restore(backup)
+            discard = studio.get_by_text("Probe verwerfen",exact=True)
+            pw.expect(discard).to_have_count(3)
+            restore(backup)
+            pw.expect(studio.locator(".print-status")).to_contain_text("offenen Proben")
+            pw.expect(discard).to_have_count(3)
+            for _ in range(3):
+                discard.first.click()
+            assert ui.action(projects,dict(action="open",id=key))["edits"]["0"] == regions
             pick.select_option("0")
             trial.locator("summary").click()
             trial.locator("textarea").fill("Probe A")

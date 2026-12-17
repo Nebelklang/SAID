@@ -115,6 +115,45 @@ def _local_draft(handler, root, data):
     return handler.json({**result, **answers[0]})
 
 
+def speech_preview(handler, setup, text, backend, check=None):
+    from ..native.runtime import render_selected
+    try:
+        result = render_selected(setup, text, backend=backend)
+    except (OSError, ValueError, RuntimeError) as exc:
+        code = str(exc)
+        return handler.json({"error": code if code in {
+            "unknown_drama_model", "drama_model_pin_mismatch", "cmake_required",
+            "native_build_failed", "native_model_or_codec_error", "native_render_timeout",
+            "invalid_spoken_text", "model_changed", "model_not_ready",
+            "vulkan_unavailable", "unsupported_speech_backend", "upstream_hash_mismatch", "speech_runtime_changed"} else "preview_unavailable"}, 409)
+    if check and not check():
+        return handler.json({"error":"stale"},409)
+    return handler.json(result)
+
+
+def _line_preview(handler, ws, data):
+    setup = handler.server.model_setup
+    if not setup or setup.read_only or handler.server.device:
+        return handler.json({"error":"read_only"},403)
+    if (set(data) != {"action","revision","id","text","backend"} or
+            not all(isinstance(value,str) for value in data.values()) or
+            data["backend"] not in ("cpu","vulkan") or not 1 <= len(data["text"]) <= 400):
+        return handler.json({"error":"invalid_body"},400)
+    def current():
+        with project_lock(ws.root,"web-line-preview",write_status=False,thread_wait=_EDITOR_WAIT):
+            if (handler.server.workspaces.get(ws.id) is not ws or handler.server.retiring.is_set()
+                    or not job.status(ws.root)["source_fresh"] or job.export_revision(ws.root) != data["revision"]):
+                return False
+            line = read_state(ws.root,"translations")["translations"].get(data["id"])
+            if not line or line["text"] != data["text"]:
+                return False
+            row = next((r for r in job.rows(ws.root) if r["id"] == data["id"]),None)
+            return bool(row and not row.get("tokens"))
+    if not current():
+        return handler.json({"error":"stale"},409)
+    return speech_preview(handler, setup, data["text"], data["backend"], current)
+
+
 def handle(handler, ws, data):
     if (ws.read_only or ws.kind != "project" or hasattr(ws, "sandbox_names")
             or handler.server.retiring.is_set() or not text_config(ws.root)):
@@ -122,6 +161,8 @@ def handle(handler, ws, data):
     root = ws.root
     try:
         from ..core.address_policy import policy,update
+        if data.get("action") == "speech_preview":
+            return _line_preview(handler, ws, data)
         if data.get("action") == "subtitle_drafts":
             projects = getattr(handler.server, "browser_projects", None)
             protected = getattr(projects, "unchanged_targets", {}).get(ws.id, ())
@@ -180,6 +221,8 @@ def handle(handler, ws, data):
                 prefixes = getattr(projects, "inline_parts", {}).get(ws.id, ()) if projects else ()
                 unchanged = getattr(projects, "unchanged_targets", {}).get(ws.id, ())
                 for item, row in zip(items, rows[offset:offset+20]):
+                    if row.get("tokens"):
+                        item["has_tokens"] = True
                     if item["id"] in unchanged:
                         item["preserve_target"] = True
                     if prefixes and item["id"].startswith(prefixes):

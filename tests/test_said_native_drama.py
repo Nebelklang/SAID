@@ -11,6 +11,43 @@ from said.native import meaning_anchors, prosody_transfer, runtime, sources
 from said.core import model_readiness as ready
 
 
+def test_single_line_preview_checks_saved_words_before_and_after(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from threading import Event
+    from said.ui import text_editor
+    from said.ui.project_create import BrowserProjects
+    from said.text import job
+    projects = BrowserProjects(tmp_path,{},None)
+    selection = dict(medium="film",game="",work="Example",edition="",season="",episode="",evidence="")
+    result = projects.create(dict(selection=selection,source="en",target="de",text='{"line":"Try again","other":"Wait"}'))
+    ws = projects.workspaces[result["workspace"]]
+    server = SimpleNamespace(model_setup=SimpleNamespace(read_only=False),device=False,
+                             retiring=Event(),workspaces=projects.workspaces)
+    handler = SimpleNamespace(server=server,json=lambda data,status=200:(data,status))
+    assert not job.accept(ws.root,{"line":"Nochmal","other":"Warte"},author="webui")["rejected"]
+    data = dict(action="speech_preview",id="line",text="Nochmal",backend="cpu",revision=job.export_revision(ws.root))
+    calls = []
+    def render(setup,text,*,backend):
+        calls.append((text,backend))
+        return {"audio":"example"}
+    monkeypatch.setattr(runtime,"render_selected",render)
+    for wrong in (dict(text="Changed"),dict(id="other"),dict(revision="old")):
+        assert text_editor.handle(handler,ws,{**data,**wrong})[1] == 409
+    server.device = True
+    assert text_editor.handle(handler,ws,data)[1] == 403
+    server.device = False
+    assert not calls
+    assert text_editor.handle(handler,ws,data)[1] == 200
+    assert calls == [("Nochmal","cpu")]
+    assert data["revision"] == job.export_revision(ws.root)
+    def delayed(*args,**kwargs):
+        assert not job.accept(ws.root,{"line":"Noch einmal"},author="webui")["rejected"]
+        return render(*args,**kwargs)
+    monkeypatch.setattr(runtime,"render_selected",delayed)
+    assert text_editor.handle(handler,ws,data) == ({"error":"stale"},409)
+    assert len(calls) == 2
+
+
 def test_line_budget_and_role_separation():
     plan = runtime.compile_line("Hands off, Alex!", 2, direction="quiet ending")
     assert plan == {"frames":43, "spoken":"Hands off, Alex!", "direction":"quiet ending"}

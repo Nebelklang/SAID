@@ -674,6 +674,18 @@ select **Check model files**, wait for identification and
 open **Render speech · Drama 3**. Enter only the approved words, select
 **Render speech** and listen through the last syllable. Check the reported
 variant. If the frame limit was reached, review the ending before reuse.
+To hear a saved translation, open the text editor and expand **Render speech · Drama 3**
+on that line. Choose **Render speech** to hear just those words with the checked
+model. Save edits before trying again. Editing the line clears the old preview.
+Use plain speech up to 400 characters without placeholders. Listen for a clipped
+ending at the eight-second limit. This temporary preview uses no character
+reference and leaves your recordings and exports untouched.
+
+Local API clients can POST to `/api/v1/ui/workspaces/{workspace}/text-editor`
+with `action` set to `speech_preview`, the saved row's `id` and exact `text`,
+the editor's current `revision` and a `backend` of `cpu` or `vulkan`.
+If the server returns `stale`, reload the row and compare changes before retrying.
+
 For the CLI, replace `model.gguf` with that file's path and use a new
 output name. The second command measures a separate run.
 

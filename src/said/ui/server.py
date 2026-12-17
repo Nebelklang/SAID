@@ -1443,16 +1443,8 @@ class Handler(BaseHTTPRequestHandler):
                 backend = data.get("backend","cpu")
                 if set(data) - {"text","backend"} or "text" not in data or backend not in ("cpu","vulkan"):
                     return self.json({"error": "invalid_preview"}, 400)
-                from ..native.runtime import render_selected
-                try:
-                    return self.json(render_selected(setup, data["text"], backend=backend))
-                except (OSError, ValueError, RuntimeError) as exc:
-                    code = str(exc)
-                    return self.json({"error": code if code in {
-                        "unknown_drama_model", "drama_model_pin_mismatch", "cmake_required",
-                        "native_build_failed", "native_model_or_codec_error", "native_render_timeout",
-                        "invalid_spoken_text", "model_changed", "model_not_ready",
-                        "vulkan_unavailable", "unsupported_speech_backend", "upstream_hash_mismatch", "speech_runtime_changed"} else "preview_unavailable"}, 409)
+                from .text_editor import speech_preview
+                return speech_preview(self, setup, data["text"], backend)
             if self.path == "/api/model-setup":
                 if self.server.model_setup is None:
                     raise KeyError(self.path)

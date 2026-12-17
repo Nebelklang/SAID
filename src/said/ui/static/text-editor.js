@@ -1,5 +1,6 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
 import {translationSetup,translationRepair} from "./texture-models.js";
+import {speechPanel} from "./model-setup.js";
 import {openMix} from "./game-mix.js";
 import {scenePanel} from "./scene-search.js";
 import {flagDraft,button,downloadJSON,el,field,icon,pageTail,voicePreference} from "./dom.js";
@@ -1110,6 +1111,15 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
     const copy=button(l(saidGermanCopy["text-editor.use_as_draft"],"Use as draft"),()=>insert(item.reference),{className:"external-copy"});
     const caption=item.voice?.change?.suggested?button(l(saidGermanCopy["text-editor.use_subtitle_as_draft"],"Use subtitle as draft"),
       ()=>insert(item.voice.change.caption),{className:"cue-copy"}):null;
+    const sample=setupSession && !item.preserve_target && !item.xliff_codes && !item.has_tokens ?
+      speechPanel(l,async data=>{
+        const revision=page.revision;
+        if(!item.text || data.text!==item.text || state.edits.has(item.id))throw Error("stale");
+        if(data.text.length>400)throw Error("invalid_preview");
+        const result=await request(path,{...data,action:"speech_preview",revision,id:item.id});
+        if(page?.revision!==revision)throw Error("stale");
+        return result;
+      },input):null;
     let checked=null,context=null;
     const savedText=el("div",{className:"cue-words",dir:"auto"},item.text);
     const originalBase=el("div",{className:"cue-words",dir:"auto"});
@@ -1139,6 +1149,10 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       copy.disabled=!!input.value.trim()||!!changedSource||!!item.text;
       if(caption)caption.disabled=copy.disabled;
       const unchanged=input.value===item.text;
+      if(sample){
+        sample.hidden=!item.text || !unchanged || !!changedSource;
+        if(sample.hidden)sample.invalidate();
+      }
       save.disabled=!input.value.trim() || (unchanged && !page.bible) || (item.preserve_target && input.value!==item.reference);
       if(unchanged && item.text && page.bible)save.textContent=item.reviewed?
         l(saidGermanCopy["text-editor.bible_confirmed_details"],"Bible confirmed · Details"):l(saidGermanCopy["text-editor.check_bible"],"Check Bible");
@@ -1250,7 +1264,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         el("small",{},"NLLB-200 · "+item.local_draft+" → de · CC BY-NC 4.0 · "+
           l(saidGermanCopy["text-editor.noncommercial_only_check_names_register_and_meaning_"],"Noncommercial only. Check names, register and meaning.")),
         translate,localResult),
-      field(l(saidGermanCopy["text-editor.translation"],"Translation"),input),compare,note,
+      field(l(saidGermanCopy["text-editor.translation"],"Translation"),input),compare,note,sample,
       el("div",{className:"row"},save,reset,undo,!item.preserve_target && button([icon("assistant"),l(saidGermanCopy["text-editor.ai_suggestion"],"AI suggestion")],()=>agent({input,source:item.source}))));
   }
   panel.workspace=ws.id;

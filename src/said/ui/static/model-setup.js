@@ -308,6 +308,89 @@ function reverbMessage(job,l,t) {
   return [variant,note,job.path||job.parent].filter(Boolean).join(" · ");
 }
 
+let playingPreview=null;
+export function speechPanel(l,render,input=null){
+  const text=input||el("textarea",{rows:2,maxLength:400,placeholder:l(saidGermanCopy["model-setup.enter_spoken_words_only"],"Enter spoken words only")});
+  const note=el("p",{role:"status"});
+  const audio=el("audio",{controls:true,hidden:true});
+  const backend=el("select",{id:input?null:"drama-backend"},
+    el("option",{value:"cpu"},"CPU"),
+    el("option",{value:"vulkan"},"GPU · Vulkan"));
+  let generation=0,url=null,observer=null;
+  audio.onplay=()=>{
+    if(playingPreview && playingPreview!==audio)playingPreview.pause();
+    playingPreview=audio;
+  };
+  audio.onpause=()=>{if(playingPreview===audio)playingPreview=null;};
+  function invalidate(){
+    generation++;
+    observer?.disconnect();
+    observer=null;
+    audio.pause();
+    audio.hidden=true;
+    audio.removeAttribute("src");
+    if(url){URL.revokeObjectURL(url);url=null;audio.load();}
+    note.replaceChildren();
+  }
+  text.addEventListener("input",invalidate);
+  backend.onchange=invalidate;
+  const play=button(l(saidGermanCopy["model-setup.render_speech"],"Render speech"),async()=>{
+    if(!text.value.trim())return text.focus();
+    invalidate();
+    const stamp=generation, spoken=text.value;
+    play.disabled=true;
+    if(!input)text.disabled=true;
+    backend.disabled=true;
+    note.textContent=backend.selectedOptions[0].textContent+" · "+l("Modell prüfen und Sprache erzeugen …","Checking model and rendering speech …");
+    try{
+      const result=await render({text:spoken,backend:backend.value});
+      if(!panel.isConnected || stamp!==generation || text.value!==spoken)return;
+      if(!result.audio || !result.samples)throw Error("preview_unavailable");
+      url=URL.createObjectURL(new Blob([Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
+      const current=url;
+      audio.onloadeddata=audio.onerror=()=>URL.revokeObjectURL(current);
+      observer=new MutationObserver(()=>{if(!panel.isConnected)invalidate();});
+      observer.observe(document.body,{childList:true,subtree:true});
+      audio.src=url;
+      audio.hidden=false;
+      note.textContent=result.variant+" · "+result.engine+" · "+result.backend.toUpperCase()+" · "+(result.samples/result.rate).toFixed(2)+" s · "+
+        (result.reached_limit?l(saidGermanCopy["model-setup.frame_limit_reached_check_the_ending_"],"Frame limit reached. Check the ending."):
+          l(saidGermanCopy["model-setup.check_the_words_and_ending_"],"Check the words and ending."));
+    }catch(error){
+      if(stamp!==generation || !panel.isConnected)return;
+      const why={
+        stale:l("Gespeicherte Zeile geändert. Öffne den Text erneut.","Saved line changed. Reopen the text."),
+        invalid_preview:l("Bitte eine gespeicherte Zeile mit höchstens 400 Zeichen wählen.","Choose a saved line of up to 400 characters."),
+        cmake_required:l(saidGermanCopy["model-setup.cmake_is_missing_"],"CMake is missing."),
+        native_build_failed:l(saidGermanCopy["model-setup.build_failed_check_the_c_compiler_and_build_log_"],"Build failed. Check the C++ compiler and build.log."),
+        model_not_ready:l(saidGermanCopy["model-setup.check_a_local_drama_3_file_first_"],"Check a local Drama 3 file first."),
+        invalid_spoken_text:l(saidGermanCopy["model-setup.enter_speech_without_markup_or_role_tags_"],"Enter speech without markup or role tags."),
+        vulkan_unavailable:l("Keine Vulkan-GPU verfügbar. Prüfe den Treiber oder wähle CPU.","No Vulkan GPU available. Check the driver or choose CPU."),
+        unsupported_speech_backend:l(saidGermanCopy["model-setup.no_supported_speech_cpp_runtime_for_this_platform_"],"No supported speech.cpp runtime for this platform."),
+        upstream_hash_mismatch:l(saidGermanCopy["model-setup.runtime_archive_checksum_mismatch_"],"Runtime archive checksum mismatch."),
+        speech_runtime_changed:l(saidGermanCopy["model-setup.the_runtime_archive_has_changed_"],"The runtime archive has changed."),
+        drama_model_pin_mismatch:l(saidGermanCopy["model-setup.the_model_does_not_match_the_verified_version_"],"The model does not match the verified version."),
+        unknown_drama_model:l(saidGermanCopy["model-setup.unknown_gguf_version_choose_a_catalogue_version_"],"This file has no recognized Drama 3 layout."),
+        native_model_or_codec_error:l(saidGermanCopy["model-setup.could_not_run_the_model_or_codec_"],"Could not run the model or codec.")
+      };
+      note.textContent=why[error.message]||l(saidGermanCopy["model-setup.no_audio_generated_"],"No audio generated.");
+      if(input && error.message==="model_not_ready")note.append(" ",el("a",{href:"/#/models",target:"_blank",rel:"noopener noreferrer"},l("Modelle öffnen","Open models")));
+    }finally{play.disabled=false;if(!input)text.disabled=false;backend.disabled=false;}
+  });
+  const panel=el("details",{className:"stack drama-sample"},el("summary",{},l(saidGermanCopy["model-setup.render_speech_drama_3"],"Render speech · Drama 3")),
+    el("p",{},l(saidGermanCopy["model-setup.last_checked_file_or_saved_model_the_first_run_needs"],
+      "Last checked file or saved model. The first run needs CMake and C++17 and can take several minutes.")),
+    input?el("small",{},l("Nur diese gespeicherte Zeile mit einer Modellstimme vorhören. Keine Aufnahme wird ersetzt.",
+      "Preview this saved line with a model voice. No recording is replaced.")):el("label",{},l(saidGermanCopy["model-setup.speech"],"Speech"),text),
+    el("details",{},el("summary",{},l("Rechenleistung","Processing device")),
+      el("label",{},l("Gerät","Device"),backend),
+      el("small",{},l("Vulkan benötigt das Vulkan SDK und einen passenden Grafiktreiber.","Vulkan requires the Vulkan SDK and a compatible graphics driver."))),
+    play,note,audio);
+  panel.invalidate=invalidate;
+  panel.ontoggle=()=>{if(!panel.open)audio.pause();};
+  return panel;
+}
+
 export function modelSetupView({t, request, session, demo}) {
   const l=(de,en)=>document.documentElement.lang==="de"?de:en;
   const size=bytes=>bytes<1e6?Math.ceil(bytes/1000)+" KB":bytes>=1e9?(bytes/1e9).toFixed(2)+" GB":(bytes/1e6).toFixed(1)+" MB";
@@ -419,56 +502,7 @@ export function modelSetupView({t, request, session, demo}) {
         "For local translation suggestions choose Speech or Studio. To switch, close SAID and open Choose-SAID.cmd in the extracted folder. Projects are kept."))),
     message,restored,queue,pause,hardware,advice,benchmark.panel,extra.panel,form,reverb,status,retry);
   if(!demo && !session?.model_setup?.read_only){
-    const text=el("textarea",{rows:2,maxLength:400,placeholder:l(saidGermanCopy["model-setup.enter_spoken_words_only"],"Enter spoken words only")});
-    const note=el("p",{role:"status"});
-    const audio=el("audio",{controls:true,hidden:true});
-    const backend=el("select",{id:"drama-backend"},
-      el("option",{value:"cpu"},"CPU"),
-      el("option",{value:"vulkan"},"GPU · Vulkan"));
-    const play=button(l(saidGermanCopy["model-setup.render_speech"],"Render speech"),async()=>{
-      if(!text.value.trim())return text.focus();
-      play.disabled=true;
-      text.disabled=true;
-      audio.pause();
-      audio.hidden=true;
-      backend.disabled=true;
-      note.textContent=backend.selectedOptions[0].textContent+" · "+l("Modell prüfen und Sprache erzeugen …","Checking model and rendering speech …");
-      try{
-        const result=await request("/api/drama-preview",{text:text.value,backend:backend.value});
-        if(!root.isConnected)return;
-        if(!result.audio || !result.samples)throw Error("preview_unavailable");
-        const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
-        audio.onloadeddata=audio.onerror=()=>URL.revokeObjectURL(url);
-        audio.src=url;
-        audio.hidden=false;
-        note.textContent=result.variant+" · "+result.engine+" · "+result.backend.toUpperCase()+" · "+(result.samples/result.rate).toFixed(2)+" s · "+
-          (result.reached_limit?l(saidGermanCopy["model-setup.frame_limit_reached_check_the_ending_"],"Frame limit reached. Check the ending."):
-            l(saidGermanCopy["model-setup.check_the_words_and_ending_"],"Check the words and ending."));
-      }catch(error){
-        const why={
-          cmake_required:l(saidGermanCopy["model-setup.cmake_is_missing_"],"CMake is missing."),
-          native_build_failed:l(saidGermanCopy["model-setup.build_failed_check_the_c_compiler_and_build_log_"],"Build failed. Check the C++ compiler and build.log."),
-          model_not_ready:l(saidGermanCopy["model-setup.check_a_local_drama_3_file_first_"],"Check a local Drama 3 file first."),
-          invalid_spoken_text:l(saidGermanCopy["model-setup.enter_speech_without_markup_or_role_tags_"],"Enter speech without markup or role tags."),
-          vulkan_unavailable:l("Keine Vulkan-GPU verfügbar. Prüfe den Treiber oder wähle CPU.","No Vulkan GPU available. Check the driver or choose CPU."),
-          unsupported_speech_backend:l(saidGermanCopy["model-setup.no_supported_speech_cpp_runtime_for_this_platform_"],"No supported speech.cpp runtime for this platform."),
-          upstream_hash_mismatch:l(saidGermanCopy["model-setup.runtime_archive_checksum_mismatch_"],"Runtime archive checksum mismatch."),
-          speech_runtime_changed:l(saidGermanCopy["model-setup.the_runtime_archive_has_changed_"],"The runtime archive has changed."),
-          drama_model_pin_mismatch:l(saidGermanCopy["model-setup.the_model_does_not_match_the_verified_version_"],"The model does not match the verified version."),
-          unknown_drama_model:l(saidGermanCopy["model-setup.unknown_gguf_version_choose_a_catalogue_version_"],"This file has no recognized Drama 3 layout."),
-          native_model_or_codec_error:l(saidGermanCopy["model-setup.could_not_run_the_model_or_codec_"],"Could not run the model or codec.")
-        };
-        note.textContent=why[error.message]||l(saidGermanCopy["model-setup.no_audio_generated_"],"No audio generated.");
-      }finally{play.disabled=false;text.disabled=false;backend.disabled=false;}
-    });
-    root.insertBefore(el("details",{className:"stack"},el("summary",{},l(saidGermanCopy["model-setup.render_speech_drama_3"],"Render speech · Drama 3")),
-      el("p",{},l(saidGermanCopy["model-setup.last_checked_file_or_saved_model_the_first_run_needs"],
-        "Last checked file or saved model. The first run needs CMake and C++17 and can take several minutes.")),
-      el("label",{},l(saidGermanCopy["model-setup.speech"],"Speech"),text),
-      el("details",{},el("summary",{},l("Rechenleistung","Processing device")),
-        el("label",{},l("Gerät","Device"),backend),
-        el("small",{},l("Vulkan benötigt das Vulkan SDK und einen passenden Grafiktreiber.","Vulkan requires the Vulkan SDK and a compatible graphics driver."))),
-      play,note,audio),queue);
+    root.insertBefore(speechPanel(l, data=>request("/api/drama-preview",data)),queue);
   }
   if(!demo){
     const source=el("input",{name:"profile-source",value:"folder"});

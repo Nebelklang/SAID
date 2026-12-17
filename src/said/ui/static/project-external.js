@@ -108,12 +108,14 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
         "Check encoding, format and size. Up to 4 MiB UTF-8 text or 16 MiB per image."));
     } finally {lock(false);}
   }
-  async function pick(path){
+  let gameSelection=null;
+  async function pick(path,selection=null){
     if(busy())return;
-    const next=await send(typeof path==="string"?{action:"path",path}:{action:"pick"});
+    const next=await send(selection?{action:"game_captions",revision:selection.revision}:typeof path==="string"?{action:"path",path}:{action:"pick"});
     if(!next || next.cancelled)return;
     reset();
     pasted.value="";direct.open=false;
+    gameSelection=selection;
     result=next;
     files=result.items.filter(r=>r.kind!=="media");
     media=result.items.filter(r=>r.kind==="media");
@@ -126,6 +128,7 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
     if(nativeFiles.length)message.textContent=nativeFiles.length+tr(saidGermanCopy["project-external._project_files_newest_first"]," project files · newest first")+
       (result.partial?tr(saidGermanCopy["project-external._more_files_in_folder"]," · more files in folder"):"");
     if(!files.length)message.focus();
+    if(selection && files.length===1)await inspect();
   }
   const opts=rows=>rows.map(r=>option(r.id,r.name));
   const matches=item=>media.filter(r=>r.stem===item.stem);
@@ -420,7 +423,7 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
       const work=group.length>1 && nameStem && group.every(p=>p.item.work.startsWith(nameStem)) ? nameStem:first.item.work;
       const name=[first.item.name,group.length>1&&"+"+(group.length-1),file(first.media)?.name,
         localeHints.length&&tr(saidGermanCopy["project-external.reference_"],"Reference ")+target.value.trim()].filter(Boolean).join(" · ");
-      accept({ticket,name},{...first.item,work,language:sourceCode});
+      accept({ticket,name},{...first.item,work,language:sourceCode},gameSelection);
     },{className:"external-apply"});
     function check(){
       const rows=group.filter(p=>p.item.kind==="ocr").map(p=>p.rows.filter(r=>r.use));
@@ -576,5 +579,22 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
     }
     draw();
   }
-  return {panel,show,clear};
+  function gameCaptions(selection){
+    panel.open=true;
+    panel.scrollIntoView({block:"start"});
+    if(!active.hidden){
+      clear.focus();
+      return;
+    }
+    if(result || pasted.value){
+      if(gameSelection===selection && result){
+        preview.focus();
+        return;
+      }
+      if(!confirm(tr("Bisherige Importauswahl durch die Untertitel aus dem Spielordner ersetzen?",
+        "Replace the current import selection with subtitles from the game folder?")))return;
+    }
+    return pick(null,selection);
+  }
+  return {panel,show,clear,gameCaptions};
 }

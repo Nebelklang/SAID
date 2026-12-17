@@ -11,6 +11,37 @@ import pytest
 from said.game import profiles
 
 
+def test_game_caption_import_is_bound_to_verified_text(tmp_path, monkeypatch):
+    from said.ui import disc_session, project_external
+    game = tmp_path / "Game"
+    game.mkdir()
+    original = b"1\n00:00:00,625 --> 00:00:02,000\nHello\n\n2\n00:00:01,925 --> 00:00:03,101\nHere!\n"
+    for name in ("scene.en.srt", "scene.de.srt"):
+        (game / name).write_bytes(original)
+    (game / "scene.en.wav").write_bytes(b"not audio")
+    session = disc_session.DiscSession(None, tmp_path / "output")
+    session.picker = True
+    monkeypatch.setattr(disc_session, "choose", lambda _: str(game))
+    revision = session.action({"pick":"game"})["revision"]
+    imports = project_external.ExternalImports()
+    request = {"action":"game_captions", "revision":revision}
+    with pytest.raises(ValueError):
+        imports.action(request, disc_session=session)
+    assert session.action({"groups":["text"], "revision":revision})["captions"] == 2
+    with pytest.raises(ValueError):
+        imports.action({**request,"revision":"stale"}, disc_session=session)
+    scan = imports.action(request, disc_session=session)
+    assert [row["name"] for row in scan["items"]] == ["scene.de.srt", "scene.en.srt"]
+    preview = imports.action(dict(action="preview", scan=scan["scan"], source=scan["items"][1]["id"],
+                                  media="", reference=""))
+    assert preview["count"] == 2
+    (game / "scene.en.srt").write_bytes(original.replace(b"Here!", b"Gone!"))
+    with pytest.raises(ValueError):
+        imports.prepare(preview["ticket"])
+    with pytest.raises(ValueError):
+        imports.action(request, disc_session=session)
+
+
 def test_game_folder_browser(tmp_path, monkeypatch):
     """Run on Windows with Edge and Playwright. Only the OS chooser is replaced."""
     import os
@@ -65,6 +96,12 @@ def test_game_folder_browser(tmp_path, monkeypatch):
                 pick.click()
             assert response.value.json()["cancelled"]
             pw.expect(panel.get_by_role("checkbox", name="Mit neuem Projekt verknüpfen")).to_be_checked()
+            panel.locator(".folder-captions").click()
+            external = page.locator(".external-import")
+            pw.expect(external).to_contain_text("Hello")
+            external.locator(".external-apply").click(timeout=5000)
+            pw.expect(panel.get_by_role("checkbox", name="Mit neuem Projekt verknüpfen")).not_to_be_checked()
+            pw.expect(external).to_contain_text("dialogue.srt")
             assert source.read_bytes() == original
         finally:
             browser.close()

@@ -1478,7 +1478,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.deny()
                     return
                 try:
-                    self.json(projects.external.action(data))
+                    self.json(projects.external.action(data, disc_session=self.server.disc))
                 except ImportIssue as exc:
                     self.json({"error": exc.code, **exc.details}, 422)
                 except ModelMissing:

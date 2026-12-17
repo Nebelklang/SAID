@@ -36,6 +36,16 @@ def _suggest(path):
             "stem": name.casefold()}
 
 
+def _visible_name(name):
+    return (not name.startswith(".") and not name.lower().endswith(".dfvc.json")
+            and name.casefold() not in {"verborgen", "_key", "node_modules", "__pycache__", "venv", "bin", "obj"}
+            and name.isprintable() and name.strip() == name)
+
+
+def _hidden(meta):
+    return bool(getattr(meta, "st_file_attributes", 0) & (0x400 | 0x1000 | 2 | 4) or stat.S_ISLNK(meta.st_mode))
+
+
 def _inventory(root):
     if not root.name or not root.is_dir():
         raise ValueError
@@ -50,10 +60,7 @@ def _inventory(root):
                     if visited > 6000 or len(entries) >= 512:
                         partial = True
                         break
-                    if (item.name.startswith(".") or item.name.lower().endswith(".dfvc.json")
-                            or (depth and item.name.lower().endswith(".fcproj")) or item.name.casefold() in
-                            {"verborgen", "_key", "node_modules", "__pycache__", "venv", "bin", "obj"}
-                            or not item.name.isprintable() or item.name.strip() != item.name):
+                    if not _visible_name(item.name) or (depth and item.name.lower().endswith(".fcproj")):
                         skipped += 1
                         continue
                     try:
@@ -61,7 +68,7 @@ def _inventory(root):
                     except OSError:
                         skipped += 1
                         continue
-                    if getattr(meta, "st_file_attributes", 0) & (0x400 | 0x1000 | 2 | 4) or stat.S_ISLNK(meta.st_mode):
+                    if _hidden(meta):
                         skipped += 1
                         continue
                     path = Path(item.path)
@@ -408,18 +415,54 @@ class ExternalImports:
                     "extra_targets": max(0, view.get("reference_count", 0) - len(mapping)),
                     "available_recordings": available, "recordings": recordings, "approved": False}
 
-    def action(self, data):
+    @staticmethod
+    def _game_captions(session, revision):
+        from ..game.disc import stamp
+        if not session or not session.lock.acquire(False):
+            raise ValueError("disc_busy")
+        try:
+            disc = session.current
+            if (not disc or not disc.folder or disc.revision != revision or
+                    not any("text" in group for group in disc.finished)):
+                raise ValueError("disc_changed")
+            disc.verify()
+            entries = {}
+            for name, expected, _ in disc.groups.get("text", ()):
+                path = disc.path / name
+                if path.suffix.lower()[1:] not in CUES:
+                    continue
+                if len(entries) >= 512:
+                    raise ImportIssue("externalLimit")
+                for part in Path(name).parts:
+                    if not _visible_name(part):
+                        raise ValueError("invalid_source")
+                meta = plain(Path(_local_path(str(path)))).lstat()
+                if stamp(meta) != expected or _hidden(meta):
+                    raise ValueError("disc_changed")
+                entries[uuid4().hex] = (path, _identity(meta))
+            if not entries:
+                raise ValueError("invalid_source")
+            return disc.path, entries
+        finally:
+            session.lock.release()
+
+    def action(self, data, *, disc_session=None):
         if set(data) == {"action", "ticket"} and data["action"] == "mod_review":
             return self._mod_review(data["ticket"])
         if set(data) == {"action", "ticket", "locale"} and data["action"] == "catalog":
             return self._catalog(data["ticket"], data["locale"])
-        if data == {"action": "pick"} or (set(data) == {"action", "path"} and data["action"] == "path"):
-            from .disc_session import choose, confirm_folder
-            selected = confirm_folder(data["path"]) if "path" in data else choose("folder")
-            if not selected:
-                return {"cancelled": True}
-            root = plain(Path(_local_path(selected)))
-            entries, partial, skipped = _inventory(root)
+        game = set(data) == {"action", "revision"} and data["action"] == "game_captions"
+        if game or data == {"action": "pick"} or (set(data) == {"action", "path"} and data["action"] == "path"):
+            if game:
+                root, entries = self._game_captions(disc_session, data["revision"])
+                partial, skipped = False, 0
+            else:
+                from .disc_session import choose, confirm_folder
+                selected = confirm_folder(data["path"]) if "path" in data else choose("folder")
+                if not selected:
+                    return {"cancelled": True}
+                root = plain(Path(_local_path(selected)))
+                entries, partial, skipped = _inventory(root)
             items = []
             for key, (path, pin) in entries.items():
                 fmt = path.suffix.lower()[1:]

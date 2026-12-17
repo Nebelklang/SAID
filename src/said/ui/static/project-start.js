@@ -154,7 +154,7 @@ export function projectStart(t, session, previewLink, workspace, createActions) 
   return panel;
 }
 
-function discImport(request, session, {lock, goals, getPlan, identify, jump}) {
+function discImport(request, session, {lock, goals, getPlan, identify, jump, captions}) {
   const l = (de, en) => () => document.documentElement.lang === "de" ? de : en;
   const count = n => n.toLocaleString(document.documentElement.lang);
   const size = n => n < 1024 ? count(n)+" B" : new Intl.NumberFormat(document.documentElement.lang,
@@ -263,6 +263,11 @@ function discImport(request, session, {lock, goals, getPlan, identify, jump}) {
           el("label",{className:"inline"},use,l(saidGermanCopy["project-start.link_to_new_project"],"Link to new project")),
           el("small",{},l(saidGermanCopy["project-start.check_the_title_edition_and_dialogue_source_below_to"],
             "Check the title, edition and dialogue source below to create a project.")));
+        if(folder && result.captions && session.external_import){
+          status.append(el("small",{},l("Beim Übernehmen ersetzt die Untertiteldatei die Ordnerverknüpfung. Das Spiel bleibt unverändert.","Accepting subtitles replaces the folder link. Game files stay unchanged.")));
+          status.append(button(l("Untertitel aus diesem Ordner öffnen","Open subtitles from this folder"),
+            ()=>captions(selection),{className:"folder-captions"}));
+        }
       } catch (e) {
         refresh = null;
         status.replaceChildren(el("span",{},e.status===403 ? denied : e.status===409 ?
@@ -341,7 +346,12 @@ function discImport(request, session, {lock, goals, getPlan, identify, jump}) {
     refresh();
   }
   goals.addEventListener("goalchange",()=>refresh?.());
-  return {panel, read:()=>binding, show(active, fromCatalog) {
+  return {panel, read:()=>binding, detach(selection){
+    if(binding===selection && linkChoice){
+      linkChoice.checked=false;
+      binding=null;
+    }
+  }, show(active, fromCatalog) {
     if (!active && linkChoice) {
       linkChoice.checked = false;
       binding = null;
@@ -1074,6 +1084,7 @@ function browserStart(t, session, {request, confirm}) {
   goals.addEventListener("goalchange",refreshCaptions);
   let filledTitle="", filledEdition="";
   const disc = session.disc === true || session.disc_picker === true ? discImport(request,session,{
+    captions:selection=>folder?.gameCaptions(selection),
     goals,getPlan:()=>plan, lock(value) { inputs.disabled = busy = value; },
     jump() { goals.open=true; goals.querySelector("summary").focus(); },
     identify(title,version) {
@@ -1094,13 +1105,14 @@ function browserStart(t, session, {request, confirm}) {
   const folder=session.external_import ? externalImport(request,{
     projectTarget:target,
     busy:()=>busy, lock:value=>{inputs.disabled=busy=value;},
-    accept(binding,item){
-      if (track.value || typed.checked || line.value || file.files.length || disc?.read()){
+    accept(binding,item,selection){
+      if (track.value || typed.checked || line.value || file.files.length || (disc?.read() && disc.read()!==selection)){
         error.textContent=de?saidGermanCopy["project-start.another_source_is_active_clear_that_selection_first_"]:
           "Another source is active. Clear that selection first.";
         error.focus();
         return;
       }
+      if(selection)disc.detach(selection);
       folderSources.set(file,binding);
       if(!work.value && !catalog)work.value=item.work;
       if(!source.value && item.language)source.value=item.language;

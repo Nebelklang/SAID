@@ -165,7 +165,12 @@ class DiscSession:
                 raise ValueError("disc_changed")
             groups = data["groups"]
             if not project:
-                return disc.extract(groups)
+                result = disc.extract(groups)
+                if disc.folder and "text" in groups:
+                    from .project_external import CUES
+                    result["captions"] = sum(Path(name).suffix.lower()[1:] in CUES
+                                             for name, _, _ in disc.groups["text"])
+                return result
             if groups == [] and disc.psx:
                 disc.verify()
                 return {**disc.details, "groups": [], "reference_only": True}

@@ -198,7 +198,8 @@ def handle(handler, ws, data):
                     from ..text.print_translation import MAX_PARAGRAPH
                     if _translation_path():
                         if getattr(ws,"start",None) and (ws.start.get("medium") in ("film","episode") or
-                                ws.start.get("medium")=="game" and getattr(ws,"media",None)):
+                                ws.start.get("medium")=="game" and (getattr(ws,"media",None) or
+                                getattr(projects,"import_formats",{}).get(ws.id) in {"srt","vtt","ass"})):
                             page["subtitle_language"] = language
                             issues = {}
                             proposals = _suggestions(root, items, issues=issues)

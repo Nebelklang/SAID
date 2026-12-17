@@ -70,7 +70,7 @@ On Windows with 64-bit Python 3.12, extract the complete ZIP to a writable
 folder and double-click **Start-SAID.cmd**. Choose **3 Studio** to dub a game or film.
 Use **1 Text** to edit existing text or **2 Speech** to transcribe recordings.
 This sets up tools. Choose the project type later. Voice models are separate.
-To switch, close SAID and run `.\Start-SAID.cmd --features studio` in that folder. See [installation and repair](docs/install.md).
+To change tools later, close SAID and double-click **Choose-SAID.cmd**. Enter keeps your current choice. See [installation and repair](docs/install.md).
 
 **Speech recognition** turns recorded dialogue into text. For a fresh install,
 choose Faster Whisper and a local model. With a configured NeMo environment

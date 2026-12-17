@@ -20,6 +20,13 @@ def test_first_start_menu(monkeypatch):
             answers = iter(("wrong",answer))
             monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
             assert choose(de) == expected
+        for saved in ("text", "speech", "studio"):
+            prompts = []
+            monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or "")
+            assert choose(de, saved) == saved
+            assert ("Sprache" if de and saved == "speech" else saved.title()) in prompts[0]
+            monkeypatch.setattr("builtins.input", lambda prompt: "2")
+            assert choose(de, saved) == "speech"
 
 
 def package(files, payload):

@@ -30,10 +30,12 @@ Which tools do you need? You can change this later.
 """)
     print("Den Projekttyp waehlst du spaeter. Grosse KI-Modelle sind separate Downloads." if de else
           "Choose the project type later. Large AI models download separately.")
+    default = saved if saved in labels.values() else "studio"
+    display = "Sprache" if de and default == "speech" else default.title()
     if saved in labels.values():
-        print(("Bisher: " if de else "Current: ") + saved)
+        print(("Bisher: " if de else "Current: ") + display)
     while True:
-        answer=input("1 / 2 / 3  [Enter = Studio]: ").strip().lower() or "3"
+        answer=input(f"1 / 2 / 3  [Enter = {display}]: ").strip().lower() or default
         if answer in labels or answer in labels.values():
             return labels.get(answer,answer)
         print("Bitte 1, 2 oder 3 eingeben." if de else "Enter 1, 2 or 3.")
@@ -48,7 +50,7 @@ def checked_release(base, signal):
     return name, pin
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--original",action="store_true")
     parser.add_argument("--repair",action="store_true")
@@ -56,7 +58,8 @@ def main():
     parser.add_argument("--offline",action="store_true")
     parser.add_argument("--no-open",action="store_true")
     parser.add_argument("--features",choices=["text","speech","studio","choose"])
-    args=parser.parse_args()
+    argv = sys.argv[1:] if argv is None else argv
+    args=parser.parse_args(argv)
     if sys.version_info[:2] != (3,12) or sys.maxsize <= 2**32:
         raise SystemExit("Install 64-bit Python 3.12 with pip and venv, then restart.")
     root=Path(__file__).resolve().parent
@@ -65,7 +68,7 @@ def main():
     stamp=hashlib.sha256((root/"MANIFEST.sha256").read_bytes()).hexdigest()[:16]
     base=Path(os.environ["LOCALAPPDATA"])/"SAID-Runtime"/stamp
     active=base/"current.txt"
-    def launch(name):
+    def launch(name, forwarded):
         if not name.startswith("release-") or not name[8:].replace("_","").isalnum():
             raise SystemExit("Invalid installation. Use --original.")
         entry=base/name/"setup_said.py"
@@ -83,15 +86,15 @@ def main():
                     raise SystemExit("Changed installation. Use --original.")
         rollback=base/("back-"+secrets.token_hex(16))
         child=dict(os.environ,SAID_SETUP_BACK=str(rollback))
-        subprocess.run([sys.executable,"-I","-B",str(entry),*sys.argv[1:]],check=True,env=child)
+        subprocess.run([sys.executable,"-I","-B",str(entry),*forwarded],check=True,env=child)
         if rollback.exists():
             if rollback.read_text(encoding="ascii")!=name or active.read_text(encoding="ascii")!=name:
                 raise SystemExit("Installation changed. Restart SAID.")
             active.replace(base/("previous-"+secrets.token_hex(16)))
             rollback.unlink()
-            return main()
+            return main(['--no-open'] if args.no_open else [])
     if active.exists() and not args.original and not args.check:
-        return launch(active.read_text(encoding="ascii"))
+        return launch(active.read_text(encoding="ascii"), argv)
     selection=base/"features.txt"
     de=german_ui()
     saved=selection.read_text().strip() if selection.exists() else None
@@ -116,7 +119,7 @@ def main():
     env.pop("PYTHONPATH",None)
     env["SAID_TOOLSET"]=features
     print(("Werkzeuge wechseln: " if de else "Change tools: ") +
-          r".\Start-SAID.cmd --features choose")
+          "Choose-SAID.cmd")
     online=not args.offline and not wheels.is_dir()
     env["SAID_AUTO_MEDIA"]="1" if online and features=="studio" else "0"
     env["SAID_OFFLINE"]="0" if online else "1"
@@ -194,7 +197,7 @@ def main():
                 os.fsync(marker.fileno())
             signal.replace(active)
             try:
-                launch(name)
+                launch(name, ["--features", features] + (["--no-open"] if args.no_open else []))
             except (OSError,subprocess.CalledProcessError,SystemExit):
                 if active.exists() and active.read_text(encoding="ascii")==name:
                     active.unlink()

@@ -14,6 +14,7 @@ export function diagnosticLog(request,tr,lastFailedJob="",previousScreen="other"
     recordings:tr(saidGermanCopy["diagnostic-log.recordings_folder"],"Recordings folder"),text_export:tr(saidGermanCopy["diagnostic-log.text_export"],"Text export"),
     text_edit:tr(saidGermanCopy["diagnostic-log.dialogue"],"Dialogue"),bible:tr(saidGermanCopy["diagnostic-log.project_bible"],"Project Bible"),
     game_package:tr(saidGermanCopy["diagnostic-log.game_package"],"Game package"),game_scan:tr(saidGermanCopy["diagnostic-log.game_scan"],"Game scan"),
+    software_update:tr("SAID-Update","SAID update"),profile_update:tr("Profil-Update","Profile update"),
     mod_port:tr(saidGermanCopy["diagnostic-log.port_a_mod"],"Port a mod"),print:tr(saidGermanCopy["diagnostic-log.comics_and_books"],"Comics and books"),
     translate:tr(saidGermanCopy["diagnostic-log.translation"],"Translation"),ui:tr(saidGermanCopy["diagnostic-log.interface_issues"],"Interface issues")
   };

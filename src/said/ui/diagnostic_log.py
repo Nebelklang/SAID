@@ -60,6 +60,12 @@ def track(handler, data):
     action = data.get("action")
     if type(action) is not str:
         action = ""
+    if path == "/api/lifecycle" and action in ("check","prepare_install","prepare_auto","prepare_rollback",
+                                                "confirm_switch","set_auto_update","install","rollback"):
+        step = "verify" if action=="check" else "prepare" if action.startswith("prepare_") else "save" if action=="set_auto_update" else "publish"
+        return "software_update",step
+    if path == "/api/profile-sync" and action in ("install","update","rollback","set_auto","off"):
+        return "profile_update", "save" if action in ("set_auto","off") else "publish"
     if path == "/api/project-external" and action in ("pick","path","preview","group"):
         return "external_import", "analyze" if action in ("preview","group") else "select"
     if path == "/api/project-portable" and action in ("download","restore","preview","upload"):

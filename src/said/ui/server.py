@@ -1263,9 +1263,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Missing request bytes")
             data = objects(json.loads(body), "Request")
             from .diagnostic_log import begin as log_begin
+            log_begin(self,data)
             if self.path == "/api/lifecycle" and getattr(self.server, "lifecycle", None):
                 return self.server.lifecycle.handle(self, data)
-            log_begin(self,data)
             if self.path == "/api/diagnostics":
                 from .diagnostic_log import handle as diagnose
                 diagnose(self, data)

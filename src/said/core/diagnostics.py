@@ -12,7 +12,7 @@ from uuid import uuid4
 _KINDS = ("drama3_benchmark", "drama3", "parakeet", "whisper",
           "mod_port", "project_import", "sound_studio", "print", "translate", "ui", "asr_benchmark", "parakeet_benchmark", "ocr_benchmark",
           "external_import", "portable", "chat", "texture", "project_plan", "recordings",
-          "text_export", "text_edit", "bible", "game_package", "game_scan")
+          "text_export", "text_edit", "bible", "game_package", "game_scan", "software_update", "profile_update")
 _STEPS = ("measure", "infer", "validate", "save", "analyze", "encode", "interpret", "verify",
           "translate", "ocr", "upscale", "mix", "export", "prepare", "convert", "load", "publish",
           "select", "import", "separate", "generate", "render", "navigate", "review")

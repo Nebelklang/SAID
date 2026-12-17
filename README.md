@@ -241,6 +241,8 @@ updates enter a trusted Ed25519 public key (64 hex characters). The source
 must publish a detached binary SHA256SUMS.sig. Do not copy an untrusted
 key from the same download. A checksum alone allows manual installation.
 Automatic checking is opt-in and runs when the local server starts.
+After installing from a signed source, the checkbox saves your preference
+immediately. **Update now** checks the same source on demand.
 Rollback pauses automation. A profile update never edits the project Bible.
 
 In German dialogue editing expand **Address**. Select a line, project

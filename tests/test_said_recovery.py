@@ -735,3 +735,272 @@ def test_space_checked_after_setup_and_candidate_reused(tmp_path,monkeypatch):
     assert len(attempts)==1 and owner.prepared is None
     assert owner.handle(handler,{"action":"install"})[1]==507
     assert len(attempts)==2
+
+
+def test_deferred_update_requires_consent_and_preserves_backup_budget(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from said.ui.lifecycle import Lifecycle
+
+    monkeypatch.setenv("SAID_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(updates, "auto_supported", lambda: True)
+    monkeypatch.setattr(updates, "enabled", lambda: True)
+    monkeypatch.setattr(updates, "prepare", lambda _: ("release-test", "pin"))
+    monkeypatch.setattr(updates, "check_prepared", lambda *args: None)
+    plan = project_snapshots.BackupBudget()
+    projects = SimpleNamespace(locations=SimpleNamespace(backup_plan=lambda:plan))
+    server = SimpleNamespace(device=False, browser_projects=projects)
+    handler = SimpleNamespace(server=server,client_address=("127.0.0.1",1),json=lambda *a:a)
+    owner = Lifecycle(server,None)
+    owner.offer = "1.2.3"
+    calls = []
+    owner.switch = lambda target,budget,**kw:calls.append((target,kw))
+    def send(action,**kw):
+        return owner.handle(handler,dict(action=action,**kw))
+    assert send("update_settings")[0] == {"auto":False,"supported":True}
+    assert send("prepare_auto",version=owner.offer)[1]==409
+    assert send("set_auto_update",auto=True)[0]["auto"]
+    assert updates.auto_enabled()
+    first=send("prepare_auto",version=owner.offer)[0]["ticket"]
+    assert send("set_auto_update",auto=False)[0]["auto"] is False
+    assert send("confirm_switch",ticket=first)[1]==409 and not calls
+    assert send("set_auto_update",auto=True)[0]["auto"]
+    plan.excluded=("offline",)
+    assert send("prepare_auto",version=owner.offer)==({"deferred":True},)
+    plan.excluded=()
+    ticket=send("prepare_auto",version=owner.offer)[0]["ticket"]
+    assert send("confirm_switch",ticket=ticket)==({"closing":True},)
+    assert calls==[("release-test",{"deferred":True})]
+    assert send("confirm_switch",ticket=ticket)[1]==409
+
+
+def test_signed_deferred_update_rejects_modified_archive(tmp_path,monkeypatch):
+    import runpy
+    from pathlib import Path
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    key=Ed25519PrivateKey.generate()
+    monkeypatch.setenv("SAID_UPDATE_PUBLIC_KEY",key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw).hex())
+    blob=package(BASE,BASE)
+    sig=key.sign(blob)
+    url="https://updates.example/test.zip"
+    monkeypatch.setattr(updates,"fetch",lambda address,limit:sig if address==url+".sig" else blob)
+    assert updates.signed(url)==blob
+    name="release-next"
+    dest=tmp_path/name
+    updates.unpack(blob,dest,"1.2.3")
+    monkeypatch.setenv("SAID_SETUP_HOME",str(tmp_path))
+    monkeypatch.setenv("SAID_SETUP_SIGNAL","next")
+    monkeypatch.setenv("SAID_SETUP_PINNED","1")
+    pin=updates.prepared_pin(name)
+    updates.publish(name,pin,deferred=True)
+    signal=tmp_path/"next"
+    assert signal.read_text().endswith("\ndeferred")
+    launcher=runpy.run_path(str(Path(__file__).resolve().parents[1]/"setup_said.py"))
+    assert launcher["checked_release"](tmp_path,signal)==(name,pin)
+    blob+=b"invalid"
+    with pytest.raises((ValueError,RuntimeError)):
+        updates.signed(url)
+
+
+def test_update_webui_preferences_and_diagnostics(tmp_path, monkeypatch):
+    import os
+    import threading
+    from pathlib import Path
+    from said.core import diagnostics
+    from said.ui import updates
+    from said.ui.lifecycle import Lifecycle
+    from said.ui.server import make_server
+
+    pw = pytest.importorskip("playwright.sync_api")
+    if os.name!="nt" or not any((Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").is_file()
+                               for k in ("ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA") if k in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    monkeypatch.setenv("SAID_DIAGNOSTICS","1")
+    monkeypatch.setattr(updates,"auto_supported",lambda:True)
+    monkeypatch.setattr(updates,"enabled",lambda:True)
+    monkeypatch.setattr(updates,"check",lambda:"9.9.9")
+    def unavailable():
+        raise OSError("private C:/Users/Example/private.wav")
+    with make_server({},0) as server,pw.sync_playwright() as driver:
+        server.browser_projects=BrowserProjects(tmp_path,server.workspaces,server.games)
+        server.lifecycle=Lifecycle(server,None)
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        browser=driver.chromium.launch(channel="msedge",headless=True)
+        try:
+            page=browser.new_page(viewport={"width":390,"height":844})
+            page.goto(server.url+"/?boot="+server.boot)
+            page.locator("#help").click()
+            auto=page.locator("#auto-said-update")
+            pw.expect(auto).to_be_enabled()
+            with page.expect_response("**/api/lifecycle") as response:
+                auto.check()
+            assert response.value.json()["auto"]
+            pw.expect(page.locator("#check-release")).to_be_enabled()
+            assert updates.auto_enabled()
+            pw.expect(page.get_by_text("9.9.9",exact=False)).to_be_visible()
+            # A fresh browser receives the saved preference from the local server.
+            page.reload()
+            page.locator("#help").click()
+            pw.expect(page.locator("#auto-said-update")).to_be_checked()
+            pw.expect(page.locator("#check-release")).to_be_enabled()
+            with page.expect_response("**/api/lifecycle") as response:
+                page.locator("#auto-said-update").uncheck()
+            assert not response.value.json()["auto"]
+            pw.expect(page.locator("#auto-said-update")).not_to_be_checked()
+            assert not updates.auto_enabled()
+            monkeypatch.setattr(updates,"check",unavailable)
+            with page.expect_response("**/api/lifecycle") as response:
+                page.locator("#check-release").click()
+            assert response.value.status==503
+            job_id=response.value.headers["x-said-diagnostic-id"]
+            import time
+            for _ in range(50):
+                if diagnostics.detail(job_id)["events"][-1]["event"]=="error":
+                    break
+                time.sleep(.02)
+            jobs=diagnostics.overview()["jobs"]
+            assert any(row["kind"]=="software_update" and row["event"]=="error" for row in jobs)
+            dump=str([diagnostics.detail(row["job_id"]) for row in jobs])
+            assert "private.wav" not in dump and "C:/Users" not in dump
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(8)
+
+
+def test_launcher_retains_verified_prior_version_after_bad_start(tmp_path, monkeypatch):
+    from pathlib import Path
+    import os
+    import runpy
+    import subprocess
+    import sys
+
+    home=tmp_path/"local"
+    source=tmp_path/"source"
+    source.mkdir()
+    original_script=Path(__file__).resolve().parents[1]/"setup_said.py"
+    source.joinpath("setup_said.py").write_bytes(original_script.read_bytes())
+    original_manifest=b"synthetic launcher root"
+    source.joinpath("MANIFEST.sha256").write_bytes(original_manifest)
+    base=home/"SAID-Runtime"/hashlib.sha256(original_manifest).hexdigest()[:16]
+    base.mkdir(parents=True)
+    active=base/"current.txt"
+    name="release-next"
+    release=base/name
+    release.mkdir()
+    entry=release/"setup_said.py"
+    entry.write_text("raise SystemExit(19)")
+    manifest=hashlib.sha256(entry.read_bytes()).hexdigest()+"  setup_said.py\n"
+    release.joinpath("MANIFEST.sha256").write_text(manifest,encoding="utf-8",newline="\n")
+    base.joinpath(name+".sha256").write_text(hashlib.sha256(manifest.encode()).hexdigest(),encoding="ascii")
+    active.write_text(name)
+    monkeypatch.setenv("LOCALAPPDATA",str(home))
+    monkeypatch.setattr(sys,"version_info",(3,12,0))
+    launched=[]
+    def run(args,**kw):
+        launched.append((args,kw))
+        if args[3]==str(entry):
+            raise subprocess.CalledProcessError(19,args)
+        assert args[3]==str(source/"setup_said.py")
+        assert kw["env"]["SAID_UPDATE_RECOVERY"]=="1"
+        return subprocess.CompletedProcess(args,0)
+    monkeypatch.setattr(subprocess,"run",run)
+    cwd=Path.cwd()
+    try:
+        assert runpy.run_path(str(source/"setup_said.py"))["main"](["--no-open"])==0
+        assert not active.exists() and list(base.glob("previous-*"))[0].read_text()==name
+        assert entry.read_text()=="raise SystemExit(19)" and len(launched)==2
+        # A tampered candidate is rejected even before executing it.
+        active.write_text(name)
+        entry.write_text("tampered")
+        launched.clear()
+        assert runpy.run_path(str(source/"setup_said.py"))["main"](["--no-open"])==0
+        assert len(launched)==1 and not active.exists()
+        active.write_bytes(b"\xffcorrupt")
+        launched.clear()
+        assert runpy.run_path(str(source/"setup_said.py"))["main"](["--no-open"])==0
+        assert len(launched)==1 and not active.exists()
+        assert any(p.read_bytes()==b"\xffcorrupt" for p in base.glob("previous-*"))
+    finally:
+        os.chdir(cwd)
+
+
+def test_prepare_signed_update_checks_setup_before_switch(tmp_path,monkeypatch):
+    import sys
+    from urllib.error import HTTPError
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    key=Ed25519PrivateKey.generate()
+    monkeypatch.setenv("SAID_UPDATE_PUBLIC_KEY",key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw).hex())
+    source=tmp_path/"current"
+    source.mkdir()
+    updates.unpack(package(BASE,BASE),source,"1.2.3")
+    candidates=tmp_path/"candidates"
+    candidates.mkdir()
+    monkeypatch.setenv("SAID_SETUP_SOURCE",str(source))
+    monkeypatch.setenv("SAID_SETUP_HOME",str(candidates))
+    monkeypatch.setenv("SAID_SETUP_FEATURES","text")
+    monkeypatch.setenv("SAID_SETUP_SIGNAL","next")
+    monkeypatch.setenv("SAID_SETUP_PYTHON",sys.executable)
+    monkeypatch.setattr(updates,"enabled",lambda:True)
+    content={**BASE,"pyproject.toml":b'[project]\nversion="9.9.9"',
+             "setup_said.py":b"import sys, os\nassert sys.argv[1:]==['--check','--features','text']\nassert os.environ['SAID_SETUP_APPROVED']=='1'\n"}
+    content["new/location"]=content.pop("old/test")
+    blob=package(content,content)
+    def fetch(url,limit):
+        if "-from-" in url:
+            raise HTTPError(url,404,"Missing delta",None,None)
+        assert url.startswith("https://github.com/")
+        return key.sign(blob) if url.endswith(".sig") else blob
+    monkeypatch.setattr(updates,"fetch",fetch)
+    name,pin=updates.prepare("9.9.9")
+    assert not (candidates/"next").exists()
+    assert (candidates/name/"new/location").read_bytes()==BASE["old/test"]
+    assert (source/"old/test").read_bytes()==BASE["old/test"]
+    updates.check_prepared(name,pin)
+    content["setup_said.py"]=b"raise SystemExit(4)"
+    blob=package(content,content)
+    import subprocess
+    with pytest.raises(subprocess.CalledProcessError):
+        updates.prepare("9.9.9")
+    assert list(candidates.iterdir())==[candidates/name]
+    assert (source/"old/test").read_bytes()==BASE["old/test"]
+
+
+def test_update_recovery_persists_pause_after_temporary_write_error(tmp_path,monkeypatch):
+    from said.core import jobs
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    monkeypatch.setattr(updates,"auto_supported",lambda:True)
+    updates.set_auto(True)
+    monkeypatch.setenv("SAID_UPDATE_RECOVERY","1")
+    write=jobs.write_receipt
+    def busy(*args,**kwargs):
+        raise OSError("Temporary sharing violation")
+    monkeypatch.setattr(jobs,"write_receipt",busy)
+    assert not updates.auto_enabled()
+    assert not updates.auto_enabled()
+    monkeypatch.setattr(jobs,"write_receipt",write)
+    assert not updates.auto_enabled()
+    assert not updates.auto_enabled()
+
+
+def test_async_update_publish_failure_is_logged(tmp_path,monkeypatch):
+    import threading
+    from types import SimpleNamespace
+    from said.core import diagnostics
+    from said.ui.lifecycle import Lifecycle
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    monkeypatch.setenv("SAID_DIAGNOSTICS","1")
+    stopped=threading.Event()
+    owner=Lifecycle(SimpleNamespace(shutdown=stopped.set),None)
+    owner.drain=lambda:None
+    def fail(*args,**kwargs):
+        raise OSError("private C:/Users/Example/private.wav")
+    monkeypatch.setattr(updates,"publish",fail)
+    owner._finish("release-test","pin")
+    assert stopped.wait(4)
+    row=next(row for row in diagnostics.overview()["jobs"] if row["kind"]=="software_update")
+    assert row["event"]=="error"
+    assert "private.wav" not in str(diagnostics.detail(row["job_id"]))

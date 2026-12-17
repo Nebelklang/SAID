@@ -533,3 +533,64 @@ packs.PackStore(source=sys.argv[1]).update()
     assert _cli(data, "update")["release"] == second
     assert len(list(versions.iterdir())) == 2
     assert _cli(data, "rollback")["release"] == first
+
+
+def test_profile_preferences_are_independent_of_install(tmp_path, monkeypatch):
+    from said.ui import profile_sync
+    from said.core.jobs import write_receipt
+    from types import SimpleNamespace
+    monkeypatch.setattr(profile_sync, "store_path", lambda: tmp_path/"packs")
+    actions = []
+    monkeypatch.setattr(profile_sync, "PackStore", lambda **kw:SimpleNamespace(
+        list=lambda:dict(packs=[dict(id="title:demo")],rollback=True,release="current"),
+        update=lambda:actions.append("update") or dict(changed=False),
+        rollback=lambda:actions.append("rollback")))
+    with pytest.raises(ValueError):
+        profile_sync.sync({"action":"set_auto","auto":True})
+    write_receipt(tmp_path/"profile-sync.json",{"source":"https://raw.githubusercontent.com/Nebelklang/said-profiles/main","key":"a"*64,"auto":False})
+    assert profile_sync.status()["configured"]
+    profile_sync.sync({"action":"set_auto","auto":True})
+    assert profile_sync.status()["enabled"] and not actions
+    profile_sync.startup()
+    assert actions==["update"]
+    profile_sync.sync({"action":"set_auto","auto":False})
+    profile_sync.startup()
+    assert actions==["update"]
+    profile_sync.sync({"action":"update"})
+    assert actions==["update","update"] and not profile_sync.status()["enabled"]
+    profile_sync.sync({"action":"set_auto","auto":True})
+    profile_sync.sync({"action":"rollback"})
+    assert actions[-1]=="rollback" and not profile_sync.status()["enabled"]
+
+
+def test_signed_profiles_update_rollback_and_failure_log(tmp_path,monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from said.ui import profile_sync, disc_session
+    from said.core import diagnostics
+    signer=Ed25519PrivateKey.generate()
+    key=signer.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw).hex()
+    source=tmp_path/"source"
+    data=tmp_path/"data"
+    monkeypatch.setenv("SAID_DATA_DIR",str(data))
+    monkeypatch.setenv("SAID_DIAGNOSTICS","1")
+    monkeypatch.setattr(disc_session,"choose",lambda _:str(source))
+    def publish(number):
+        pin=write_release(source,number)
+        (source/"SHA256SUMS.sig").write_bytes(signer.sign((source/"SHA256SUMS").read_bytes()))
+        return pin
+    initial=publish(1)
+    profile_sync.sync(dict(action="install",source="folder",key=key,pin="",ids=TITLE,auto=True))
+    assert profile_sync.status()["release"]==initial
+    newer=publish(2)
+    profile_sync.startup()
+    assert profile_sync.status()["release"]==newer
+    publish(3)
+    (source/"SHA256SUMS.sig").write_bytes(bytes(64))
+    profile_sync.startup()
+    assert profile_sync.status()["release"]==newer and profile_sync.status()["result"]=="failed"
+    events=diagnostics.overview()["jobs"]
+    assert any(row["kind"]=="profile_update" and row["event"]=="error" for row in events)
+    profile_sync.sync({"action":"rollback"})
+    assert profile_sync.status()["release"]==initial and not profile_sync.status()["enabled"]
+    assert packs.PackStore().verify()["release"]==initial

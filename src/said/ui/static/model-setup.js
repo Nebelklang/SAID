@@ -915,7 +915,11 @@ export function modelSetupView({t, request, session, demo}) {
     const fields=el("fieldset",{className:"stack"});
     const undo=button(l(saidGermanCopy["model-setup.roll_back"],"Roll back"),()=>run("rollback"));
     const panel=el("details",{className:"profile-sync"},el("summary",{},"SAID Profiles"),feedback,fields);
-    let loaded=false;
+    let loaded=false,configured=false;
+    const update=button(l("Jetzt aktualisieren","Update now"),()=>run("update"),{disabled:true});
+    auto.onchange=()=>{
+      if(configured)run("set_auto");
+    };
     async function run(action){
       fields.disabled=true;
       feedback.textContent=l(saidGermanCopy["model-setup.checking_profiles_"],"Checking profiles …");
@@ -926,13 +930,17 @@ export function modelSetupView({t, request, session, demo}) {
           return;
         }
         auto.checked=result.enabled;key.value=result.key||"";
+        configured=result.configured===true;
+        update.disabled=!configured;
         if(result.source?.startsWith("https://"))source.value=result.source;
         undo.disabled=!result.rollback;
         if(result.items.length)ids.value=result.items.join(" ");
         if(result.enabled)pin.value="";
         feedback.textContent=result.items.length+" "+l(saidGermanCopy["model-setup.installed_2"],"installed")+" · "+(result.enabled?l(saidGermanCopy["model-setup.automatic"],"Automatic"):l(saidGermanCopy["model-setup.manual"],"Manual"))+" · "+result.release.slice(0,12)+(result.result==="failed"?l(saidGermanCopy["model-setup._last_check_failed"]," · Last check failed"):"");
         loaded=true;
-      }catch{feedback.textContent=l(saidGermanCopy["model-setup.check_source_signature_or_checksum_and_installed_pro"],"Check source, signature or checksum and installed profiles.");}
+      }catch{
+        if(action==="set_auto")auto.checked=!auto.checked;
+        feedback.textContent=l(saidGermanCopy["model-setup.check_source_signature_or_checksum_and_installed_pro"],"Check source, signature or checksum and installed profiles.");}
       finally{fields.disabled=false;}
     }
     panel.ontoggle=()=>{if(panel.open&&!loaded)run("status");};
@@ -940,7 +948,7 @@ export function modelSetupView({t, request, session, demo}) {
       el("label",{},l(saidGermanCopy["model-setup.source"],"Source"),source),el("label",{},l(saidGermanCopy["model-setup.profile_ids"],"Profile IDs"),ids),
       el("label",{},"SHA-256 · SHA256SUMS",pin),el("label",{},l(saidGermanCopy["model-setup.ed25519_public_key"],"Ed25519 public key"),key),
       el("label",{},auto,l(saidGermanCopy["model-setup.check_and_install_signed_updates_at_startup"],"Check and install signed updates at startup")),
-      button(l(saidGermanCopy["model-setup.install_profiles"],"Install profiles"),()=>run("install")),button(l(saidGermanCopy["model-setup.pause_updates"],"Pause updates"),()=>run("off")),undo);
+      button(l(saidGermanCopy["model-setup.install_profiles"],"Install profiles"),()=>run("install")),update,undo);
     root.prepend(panel);
   }
   const variant=el("select",{"aria-label":l(saidGermanCopy["model-setup.drama_3_variant"],"Drama 3 variant"),onchange:describe});

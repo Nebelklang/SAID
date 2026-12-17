@@ -132,6 +132,13 @@ from the library. Browser drafts and arbitrary inference jobs cannot
 be restored automatically. Closing a tab only disconnects that tab.
 
 **Check for updates** contacts the public release list on demand.
+With a trusted signing key and a compatible Windows launcher, enable
+**Automatic SAID updates** to check when the interface opens. When you
+shut down SAID from Help, available signed updates are prepared and
+verified. SAID starts the new version the next time you open it. If project
+backups need extra space or a library is disconnected, automatic
+installation waits for your manual approval. A failed launch returns to
+the previous version and pauses automatic updates.
 The Windows launcher can prepare a newer release in a separate folder
 after approval, run setup checks, drain work and reopen the interface.
 Keep your original installation. After an update from a launcher with

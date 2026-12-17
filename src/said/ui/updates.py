@@ -52,6 +52,31 @@ def check():
     return best if best!=__version__ else None
 
 
+def auto_enabled():
+    from said.core.packs import store_path
+    from .workspaces import document
+    if os.environ.get("SAID_UPDATE_RECOVERY")=="1":
+        try:
+            set_auto(False)
+        except (OSError,ValueError):
+            return False
+        os.environ.pop("SAID_UPDATE_RECOVERY",None)
+        return False
+    try:
+        return document(store_path().parent, "release-sync.json", {}).get("auto") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def set_auto(value):
+    from said.core.packs import store_path
+    from said.core.jobs import write_receipt
+    from .workspaces import local_path
+    if type(value) is not bool or value and not auto_supported():
+        raise ValueError("unsupported")
+    write_receipt(local_path(store_path().parent, "release-sync.json"), {"auto":value})
+
+
 def can_rollback():
     return bool(os.environ.get("SAID_SETUP_BACK") and os.environ.get("SAID_SETUP_SIGNAL")
                 and os.environ.get("SAID_SETUP_HOME"))
@@ -61,6 +86,10 @@ def enabled():
     return (os.name=="nt" and os.environ.get("SAID_SETUP_FEATURES") in ("text","speech","studio")
             and all(os.environ.get(k) for k in ("SAID_SETUP_HOME","SAID_SETUP_SOURCE","SAID_SETUP_PYTHON","SAID_SETUP_SIGNAL"))
             and re.fullmatch("[0-9a-fA-F]{64}", os.environ.get("SAID_UPDATE_PUBLIC_KEY","")) is not None)
+
+
+def auto_supported():
+    return enabled() and os.environ.get("SAID_SETUP_DEFERRED")=="1"
 
 
 def _reserved(part):
@@ -146,12 +175,16 @@ def check_prepared(name,pin):
     verify(Path(os.environ["SAID_SETUP_HOME"])/name)
 
 
-def publish(name, pin=None):
+def publish(name, pin=None, *, deferred=False):
     base = Path(os.environ["SAID_SETUP_HOME"])
+    if deferred and (name == "rollback" or os.environ.get("SAID_SETUP_PINNED") != "1"):
+        raise ValueError("Unsupported deferred update")
     if name != "rollback":
         check_prepared(name, pin)
         if os.environ.get("SAID_SETUP_PINNED") == "1":
             name += "\n" + pin
+            if deferred:
+                name += "\ndeferred"
     signal = base / os.environ["SAID_SETUP_SIGNAL"]
     tmp = signal.with_suffix(".tmp")
     with tmp.open("x", encoding="ascii") as out:

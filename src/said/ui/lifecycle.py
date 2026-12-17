@@ -95,7 +95,7 @@ class Lifecycle:
         while self.setup.benchmarks.running:
             time.sleep(.2)
 
-    def switch(self, target, budget=None):
+    def switch(self, target, budget=None, *, deferred=False):
         # The current lifecycle POST owns one pending slot. Keep it open until
         # the checkpoint succeeds so a full disk leaves the current UI usable.
         with self.lock:
@@ -125,7 +125,10 @@ class Lifecycle:
             with self.lock:
                 self.closing = False
             raise
-        self._finish(target, pin)
+        if deferred:
+            self._finish(target, pin, deferred=True)
+        else:
+            self._finish(target, pin)
 
     def stop(self):
         with self.lock:
@@ -134,13 +137,26 @@ class Lifecycle:
             self.closing = True
         self._finish(None)
 
-    def _finish(self, switch, pin=None):
+    def _finish(self, switch, pin=None, *, deferred=False):
         def finish():
+            from said.core import diagnostics
             try:
-                self.drain()
-                if switch:
-                    from . import updates
-                    updates.publish(switch, pin)
+                with diagnostics.job("software_update" if switch else None) as run:
+                    if switch:
+                        run.step("prepare")
+                    self.drain()
+                    if switch:
+                        from . import updates
+                        run.step("publish")
+                        if deferred:
+                            updates.publish(switch, pin, deferred=True)
+                        else:
+                            updates.publish(switch, pin)
+            except (OSError,ValueError,RuntimeError):
+                # The launcher keeps its current version when publishing fails.
+                # The diagnostic context has already recorded a safe error code.
+                if not switch:
+                    raise
             finally:
                 self.server.shutdown()
         threading.Thread(target=finish, daemon=True).start()
@@ -186,7 +202,23 @@ class Lifecycle:
                 return handler.json({"error":"unavailable"}, 409)
             return handler.json({"queued":True})
         from .project_snapshots import AUTO_BYTES, BackupBudget
-        staged = data.get("action") in ("prepare_install", "prepare_rollback")
+        if data.get("action") in ("update_settings","set_auto_update"):
+            if not self.update_lock.acquire(False):
+                return handler.json({"error":"busy"},409)
+            try:
+                if data["action"]=="set_auto_update":
+                    if set(data)!={"action","auto"}:
+                        return handler.json({"error":"invalid_action"},400)
+                    updates.set_auto(data["auto"])
+                elif set(data)!={"action"}:
+                    return handler.json({"error":"invalid_action"},400)
+                return handler.json({"auto":updates.auto_enabled(),"supported":updates.auto_supported()})
+            except (OSError,ValueError):
+                return handler.json({"error":"update_failed"},503)
+            finally:
+                self.update_lock.release()
+        deferred = data.get("action") == "prepare_auto"
+        staged = deferred or data.get("action") in ("prepare_install", "prepare_rollback")
         confirming = data.get("action") == "confirm_switch"
         if confirming:
             if set(data) != {"action","ticket"} or not isinstance(data["ticket"],str):
@@ -195,7 +227,7 @@ class Lifecycle:
             data = {"action":"confirm_switch"}
         if staged:
             version = data.get("version")
-            data = dict(data, action=data["action"].removeprefix("prepare_"))
+            data = dict(data, action="install" if deferred else data["action"].removeprefix("prepare_"))
             data.pop("version",None)
         consent = data.get("offline_ticket")
         if "offline_ticket" in data:
@@ -226,7 +258,7 @@ class Lifecycle:
                 if not saved or token != saved[0] or time.monotonic() >= saved[1]:
                     return handler.json({"error":"expired"},409)
                 self.switch_ticket = None
-                _,_,target,candidate,limit,plan = saved
+                _,_,target,candidate,limit,plan,deferred = saved
                 if target == "rollback":
                     if not updates.can_rollback():
                         return handler.json({"error":"unavailable"},409)
@@ -234,8 +266,13 @@ class Lifecycle:
                     if not updates.enabled() or self.prepared != candidate or self.offer != candidate[0]:
                         return handler.json({"error":"expired"},409)
                     updates.check_prepared(target,candidate[2])
+                if deferred and not (updates.auto_supported() and updates.auto_enabled()):
+                    return handler.json({"error":"expired"},409)
                 plan.check_space()
-                self.switch(target,BackupBudget.for_switch(limit,plan))
+                if deferred:
+                    self.switch(target,BackupBudget.for_switch(limit,plan),deferred=True)
+                else:
+                    self.switch(target,BackupBudget.for_switch(limit,plan))
                 return handler.json({"closing":True})
             if action == "check":
                 self.switch_ticket = None
@@ -244,6 +281,8 @@ class Lifecycle:
                 return handler.json({"version":self.offer, "installable":bool(self.offer and updates.enabled())})
             if ((action == "install" and self.offer and updates.enabled())
                     or (action == "rollback" and updates.can_rollback())):
+                if deferred and not (updates.auto_supported() and updates.auto_enabled()):
+                    return handler.json({"error":"unavailable"},409)
                 if staged and action == "install" and version != self.offer:
                     return handler.json({"error":"expired"},409)
                 self.switch_ticket = None
@@ -262,6 +301,8 @@ class Lifecycle:
                         raise CheckpointFailed from exc
                     offline = len(getattr(plan,"excluded",()))
                     if plan.total > AUTO_BYTES or offline:
+                        if deferred:
+                            return handler.json({"deferred":True})
                         import secrets
                         ticket = secrets.token_hex(24) if offline else None
                         self.backup_offer = (action,self.offer,plan.total,plan,ticket,time.monotonic()+300)
@@ -286,7 +327,7 @@ class Lifecycle:
                 if staged:
                     import secrets
                     ticket = secrets.token_hex(24)
-                    self.switch_ticket = (ticket,time.monotonic()+120,target,self.prepared,limit,plan)
+                    self.switch_ticket = (ticket,time.monotonic()+120,target,self.prepared,limit,plan,deferred)
                     return handler.json({"closing":False,"ticket":ticket})
                 self.switch(target,BackupBudget.for_switch(limit,plan))
                 return handler.json({"closing":True})

@@ -42,7 +42,8 @@ Which tools do you need? You can change this later.
 
 
 def checked_release(base, signal):
-    name, separator, pin = signal.read_text(encoding="ascii").partition("\n")
+    raw = signal.read_text(encoding="ascii").removesuffix("\ndeferred")
+    name, separator, pin = raw.partition("\n")
     if (not separator or not name.startswith("release-") or not name[8:].replace("_","").isalnum()
             or (base/name).resolve()!=base/name
             or hashlib.sha256((base/name/"MANIFEST.sha256").read_bytes()).hexdigest()!=pin):
@@ -68,6 +69,20 @@ def main(argv=None):
     stamp=hashlib.sha256((root/"MANIFEST.sha256").read_bytes()).hexdigest()[:16]
     base=Path(os.environ["LOCALAPPDATA"])/"SAID-Runtime"/stamp
     active=base/"current.txt"
+    def forget_active(name):
+        # Preserve the pointer for diagnosis while falling back to this
+        # verified launcher. Never remove a version's source or project data.
+        expected = name.encode("ascii") if isinstance(name,str) else name
+        if active.exists() and active.read_bytes()==expected:
+            active.replace(base/("previous-"+secrets.token_hex(16)))
+
+    def fallback(name, forwarded):
+        forget_active(name)
+        print("Update failed. Starting the previous version.", flush=True)
+        env = dict(os.environ, SAID_UPDATE_RECOVERY="1")
+        return subprocess.run([sys.executable,"-I","-B",str(root/"setup_said.py"),*forwarded],
+                              check=True,env=env).returncode
+
     def launch(name, forwarded):
         if not name.startswith("release-") or not name[8:].replace("_","").isalnum():
             raise SystemExit("Invalid installation. Use --original.")
@@ -76,14 +91,15 @@ def main(argv=None):
             raise SystemExit("Missing installation. Use --original.")
         manifest=entry.parent/"MANIFEST.sha256"
         receipt=base/(name+".sha256")
-        if receipt.exists():
-            if hashlib.sha256(manifest.read_bytes()).hexdigest()!=receipt.read_text(encoding="ascii"):
-                raise SystemExit("Changed manifest. Use --original.")
-            for row in manifest.read_text(encoding="utf-8").splitlines():
-                path=entry.parent/row[66:]
-                if (path.resolve()!=path or not path.is_relative_to(entry.parent)
-                        or hashlib.sha256(path.read_bytes()).hexdigest()!=row[:64]):
-                    raise SystemExit("Changed installation. Use --original.")
+        if not receipt.is_file():
+            raise SystemExit("Missing update verification. Use --original.")
+        if hashlib.sha256(manifest.read_bytes()).hexdigest()!=receipt.read_text(encoding="ascii"):
+            raise SystemExit("Changed manifest. Use --original.")
+        for row in manifest.read_text(encoding="utf-8").splitlines():
+            path=entry.parent/row[66:]
+            if (path.resolve()!=path or not path.is_relative_to(entry.parent)
+                    or hashlib.sha256(path.read_bytes()).hexdigest()!=row[:64]):
+                raise SystemExit("Changed installation. Use --original.")
         rollback=base/("back-"+secrets.token_hex(16))
         child=dict(os.environ,SAID_SETUP_BACK=str(rollback))
         subprocess.run([sys.executable,"-I","-B",str(entry),*forwarded],check=True,env=child)
@@ -92,9 +108,16 @@ def main(argv=None):
                 raise SystemExit("Installation changed. Restart SAID.")
             active.replace(base/("previous-"+secrets.token_hex(16)))
             rollback.unlink()
-            return main(['--no-open'] if args.no_open else [])
+            os.environ["SAID_UPDATE_RECOVERY"]="1"
+            return main(argv)
     if active.exists() and not args.original and not args.check:
-        return launch(active.read_text(encoding="ascii"), argv)
+        selected = active.read_bytes()
+        try:
+            return launch(selected.decode("ascii"), argv)
+        except (OSError,ValueError,subprocess.CalledProcessError,SystemExit) as exc:
+            if isinstance(exc,subprocess.CalledProcessError) and exc.returncode in (130,-2,-1073741510,3221225786):
+                raise
+            return fallback(selected,argv)
     selection=base/"features.txt"
     de=german_ui()
     saved=selection.read_text().strip() if selection.exists() else None
@@ -175,7 +198,7 @@ def main(argv=None):
         signal=base/("next-"+secrets.token_hex(16))
         if not args.offline and not args.original and not wheels.is_dir():
             env.update(SAID_SETUP_HOME=str(base),SAID_SETUP_SOURCE=str(root),SAID_SETUP_PYTHON=sys.executable,
-                       SAID_SETUP_FEATURES=features,SAID_SETUP_SIGNAL=signal.name,SAID_SETUP_PINNED="1")
+                       SAID_SETUP_FEATURES=features,SAID_SETUP_SIGNAL=signal.name,SAID_SETUP_PINNED="1", SAID_SETUP_DEFERRED="1")
         run("said","ui","serve",*(["--no-open"] if args.no_open else []))
         if signal.exists():
             name=signal.read_text(encoding="ascii")
@@ -186,6 +209,7 @@ def main(argv=None):
                 with back.open("x",encoding="ascii") as marker:
                     marker.write(root.name)
                 return
+            deferred = name.endswith("\ndeferred")
             name,pin=checked_release(base,signal)
             with (base/(name+".sha256")).open("x",encoding="ascii") as receipt:
                 receipt.write(pin)
@@ -196,12 +220,14 @@ def main(argv=None):
                 marker.flush()
                 os.fsync(marker.fileno())
             signal.replace(active)
+            if deferred:
+                return
             try:
                 launch(name, ["--features", features] + (["--no-open"] if args.no_open else []))
-            except (OSError,subprocess.CalledProcessError,SystemExit):
-                if active.exists() and active.read_text(encoding="ascii")==name:
-                    active.unlink()
-                raise SystemExit("Update failed. Restart to return to the previous version.")
+            except (OSError,ValueError,subprocess.CalledProcessError,SystemExit) as exc:
+                if isinstance(exc,subprocess.CalledProcessError) and exc.returncode in (130,-2,-1073741510,3221225786):
+                    raise
+                return fallback(name,["--features",features]+(["--no-open"] if args.no_open else []))
 
 
 if __name__=="__main__":

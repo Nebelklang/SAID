@@ -20,7 +20,8 @@ def status():
     return {"enabled":bool(state.get("auto")), "result":state.get("result",""),
             "release":listing.get("release",""),"items":[p["id"] for p in listing["packs"]],
             "source":state["source"] if state.get("source","").startswith("https://") else "","key":state.get("key",""),
-            "rollback":listing.get("rollback",False),"checked":state.get("checked",0)}
+            "rollback":listing.get("rollback",False),"checked":state.get("checked",0),
+            "configured":bool(state.get("source") and state.get("key") and listing["packs"])}
 
 
 def sync(data):
@@ -28,9 +29,20 @@ def sync(data):
         state = settings()
         path = local_path(store_path().parent,_file)
         action = data.get("action")
-        if action=="startup":
-            if not state.get("auto") or not state.get("key"):
+        if action in ("startup","update"):
+            if action=="startup" and not state.get("auto"):
                 return
+            if not state.get("source") or not state.get("key"):
+                if action=="update":
+                    raise ValueError("No signed profile source")
+                return
+        elif action=="set_auto":
+            if type(data.get("auto")) is not bool:
+                raise ValueError("Invalid preference")
+            if data["auto"] and not (state.get("source") and state.get("key") and PackStore().list()["packs"]):
+                raise ValueError("No signed profile source")
+            write_receipt(path,{"auto":data["auto"],"result":"scheduled" if data["auto"] else "paused"})
+            return
         elif action=="off":
             write_receipt(path,{"auto":False,"result":"paused"})
             return
@@ -81,18 +93,23 @@ def sync(data):
 def startup():
     try:
         if settings().get("auto"):
-            sync({"action":"startup"})
+            from ..core import diagnostics
+            with diagnostics.job("profile_update") as run:
+                run.step("verify")
+                sync({"action":"startup"})
+                if settings().get("result")=="failed":
+                    run.failure("transport")
     except (OSError,ValueError,TypeError,KeyError):
         return
 
 
 def handle(handler,data):
     projects=handler.server.browser_projects
-    if not projects or projects.read_only or handler.server.retiring.is_set():
+    if not projects or projects.read_only or getattr(handler.server,"device",False) or handler.server.retiring.is_set():
         return handler.deny()
     try:
         if data.get("action")!="status":
-            if data.get("action") not in ("install","rollback","off"):
+            if data.get("action") not in ("install","rollback","off","set_auto","update"):
                 raise ValueError
             response = sync(data)
             if response is not None:

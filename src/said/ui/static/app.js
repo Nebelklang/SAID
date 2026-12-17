@@ -2958,9 +2958,9 @@ async function navigate() {
 }
 
 // Only offer internal destinations. Navigation never submits a project or a render.
-function openBenchmark(){
+function openModelPanel(selector){
   const focus=()=>{
-    const panel=main.querySelector(".model-benchmark");
+    const panel=main.querySelector(selector);
     if(!panel) return;
     panel.open=true;
     panel.querySelector("summary").focus({preventScroll:true});
@@ -2970,6 +2970,8 @@ function openBenchmark(){
   addEventListener("hashchange",()=>{if(route.view==="models") focus();},{once:true});
   location.hash=link("models");
 }
+
+function openBenchmark(){openModelPanel(".model-benchmark");}
 
 function quickAccess() {
   if(switchingLanguage)return;
@@ -3443,7 +3445,33 @@ async function boot() {
     const install=button(bilingual(saidGermanCopy["app.install_and_restart"],"Install and restart"),()=>manage("install"),{hidden:true});
     const back=button(bilingual("Vorherige Version starten","Start previous version"),()=>manage("rollback"),{id:"rollback-said",hidden:!session.rollback});
     const quit=button(bilingual(saidGermanCopy["app.shut_down_said"],"Shut down SAID"),()=>manage("shutdown"),{id:"quit-said"});
+    const auto=el("input",{type:"checkbox",id:"auto-said-update",disabled:true});
+    const autoText=el("small",{},bilingual(
+      "Bei jedem Start prüfen und verfügbare Updates beim Beenden installieren.",
+      "Check at startup and install available updates when shutting down."));
     let offeredVersion=null;
+    let installable=false;
+    async function loadUpdateSettings(){
+      try{
+        const result=await request("/api/lifecycle",{action:"update_settings"});
+        auto.checked=result.auto;
+        auto.disabled=!result.supported;
+        if(!result.supported)autoText.textContent=bilingual(
+          "Automatisches Installieren benötigt einen vertrauenswürdigen Signaturschlüssel.",
+          "Automatic installation requires a trusted signing key.");
+        if(result.supported&&result.auto)await manage("check");
+      }catch{auto.disabled=true;}
+    }
+    auto.onchange=async()=>{
+      auto.disabled=true;
+      const wanted=auto.checked;
+      try{
+        const result=await request("/api/lifecycle",{action:"set_auto_update",auto:wanted});
+        auto.checked=result.auto;
+        if(result.auto)await manage("check");
+      }catch{auto.checked=!wanted;status.textContent=bilingual("Einstellung konnte nicht gespeichert werden.","Could not save setting.");}
+      finally{auto.disabled=false;}
+    };
     async function manage(action){
       const protect=async()=>{
         if(!await draftsPending())return false;
@@ -3460,12 +3488,18 @@ async function boot() {
         action==="install"?bilingual(saidGermanCopy["app.download_the_update_and_dependencies_and_restart_"],"Download the update and dependencies and restart?"):
           bilingual(saidGermanCopy["app.shut_down_said_now_"],"Shut down SAID now?"))))return;
       check.disabled=back.disabled=install.disabled=quit.disabled=true;
-      status.textContent=action==="install"?bilingual(saidGermanCopy["app.preparing_update_"],"Preparing update …"):bilingual(saidGermanCopy["app.please_wait_"],"Please wait …");
+      const automatic=action==="shutdown"&&auto.checked&&offeredVersion&&installable;
+      status.textContent=action==="install"||automatic?bilingual(saidGermanCopy["app.preparing_update_"],"Preparing update …"):bilingual(saidGermanCopy["app.please_wait_"],"Please wait …");
       try{
         if(action!=="check" && await protect())return;
-        const intent=action==="install"?{action:"prepare_install",version:offeredVersion}:
+        const intent=automatic?{action:"prepare_auto",version:offeredVersion}:
+          action==="install"?{action:"prepare_install",version:offeredVersion}:
           action==="rollback"?{action:"prepare_rollback"}:{action};
         let result=await request("/api/lifecycle",intent);
+        if(automatic&&result.deferred){
+          if(await protect())return;
+          result=await request("/api/lifecycle",{action:"shutdown"});
+        }
         while(Number.isSafeInteger(result.backup_bytes) && (result.backup_bytes>0 || result.offline_ticket)){
           const mib=Math.ceil(result.backup_bytes/1048576);
           const size=mib>=1024?(mib/1024).toFixed(2)+" GiB":mib+" MiB";
@@ -3495,13 +3529,18 @@ async function boot() {
           return;
         }
         offeredVersion=result.version;
-        install.hidden=!result.installable;
+        installable=!!result.installable;
+        install.hidden=!installable;
         status.textContent=result.version?bilingual(saidGermanCopy["app.new_version_available"],"New version available")+" · "+result.version+
           (result.installable?"":bilingual(saidGermanCopy["app._manual_installation_required"]," · Manual installation required")):
           bilingual(saidGermanCopy["app.no_newer_version_found_"],"No newer version found.");
       }catch(error){
         install.hidden=true;
-        status.textContent=error.body?.error==="backup_library"?bilingual(
+        installable=false;
+        if(automatic)status.textContent=bilingual(
+          "Update konnte nicht vorbereitet werden. Du kannst SAID erneut beenden.",
+          "Update preparation failed. You can shut down SAID again.");
+        else status.textContent=error.body?.error==="backup_library"?bilingual(
           "SAID bleibt geöffnet. Prüfe unter Arbeitsbereiche die Speicherorte, verbinde fehlende Laufwerke und starte SAID neu. Bei beschädigter Speicherortliste die Sicherung der Liste wiederherstellen.",
           "SAID stays open. Check storage locations in Workspaces, reconnect missing drives and restart SAID. If the location list is damaged, restore its backup."):
           error.body?.error==="backup_changed"?bilingual(
@@ -3515,7 +3554,13 @@ async function boot() {
         check.disabled=back.disabled=install.disabled=quit.disabled=false;
       }
     }
-    dom("shortcuts").append(el("hr"),el("h3",{},"SAID "+session.said_version),check,install,back,quit,status);
+    const profiles=button(bilingual("SAID Profiles – Updates","SAID Profiles updates"),()=>{
+      dom("shortcuts").close();
+      openModelPanel(".profile-sync");
+    });
+    dom("shortcuts").append(el("hr"),el("h3",{},"SAID "+session.said_version),check,install,back,
+      el("label",{className:"row"},auto,bilingual("Automatische SAID-Updates","Automatic SAID updates")),autoText,profiles,quit,status);
+    loadUpdateSettings();
   }
   dom("close-help").onclick = () => dom("shortcuts").close();
   dom("shortcut-toggle").checked = remembered("shortcuts") !== "off";

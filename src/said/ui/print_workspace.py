@@ -125,6 +125,10 @@ _CONTENT = ("edits", "direction", "bible", "pending")
 _STATE = (*_CONTENT, "cursor", "resume")
 
 
+def _ensure_history(db):
+    db.execute("CREATE TABLE IF NOT EXISTS print_history(id TEXT,slot INTEGER,version INTEGER,cursor INTEGER,plates TEXT,state TEXT,PRIMARY KEY(id,slot))")
+
+
 def _checkpoint(db, previous, doc):
     if all(previous.get(k) == doc.get(k) for k in _CONTENT):
         return
@@ -158,6 +162,18 @@ def action(projects, data, *, binary=False, raw_input=None):
     locations = getattr(projects,"locations",None)
     op = data["action"]
     root = home
+    if op in ("backup_catalog","backup_recover"):
+        from .project_snapshots import print_catalog
+        def library(key):
+            if key=="home":
+                return home
+            if not locations or locations.failed or key not in locations.roots:
+                raise ValueError("Unavailable library")
+            return locations.checked(key)
+        source = library(data["library"])
+        if op=="backup_catalog":
+            return print_catalog(source,data.get("offset",0))
+        return _action(projects,data,library(data["destination"]),backup_root=source)
     if locations and op=="import":
         key = data.get("location") or locations.default
         if key not in locations.roots or locations.failed:
@@ -176,9 +192,24 @@ def action(projects, data, *, binary=False, raw_input=None):
             except (OSError,ValueError):
                 continue
         if op=="list":
-            result = _action(projects,data,home)
-            for current in roots[1:]:
-                result["items"].extend(_action(projects,data,current)["items"])
+            result = None
+            unavailable = 0
+            for current in roots:
+                try:
+                    shelf = _action(projects,data,current)
+                except sqlite3.DatabaseError as exc:
+                    if getattr(exc,"sqlite_errorcode",0) & 255 not in (sqlite3.SQLITE_NOTADB,sqlite3.SQLITE_CORRUPT):
+                        raise
+                    unavailable += 1
+                    continue
+                if result is None:
+                    result = shelf
+                else:
+                    result["items"].extend(shelf["items"])
+            if result is None:
+                raise ValueError("Unreadable print library")
+            if unavailable:
+                result["unavailable"] = unavailable
             return result
         if len(roots)>1:
             found = []
@@ -186,17 +217,21 @@ def action(projects, data, *, binary=False, raw_input=None):
                 path = local_path(current,"print.sqlite3")
                 if not path.is_file():
                     continue
-                with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
-                    db.execute("PRAGMA trusted_schema=OFF")
-                    if db.execute("SELECT 1 FROM drafts WHERE id=?",(data["id"],)).fetchone():
-                        found.append(current)
+                try:
+                    with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+                        db.execute("PRAGMA trusted_schema=OFF")
+                        if db.execute("SELECT 1 FROM drafts WHERE id=?",(data["id"],)).fetchone():
+                            found.append(current)
+                except sqlite3.DatabaseError as exc:
+                    if getattr(exc,"sqlite_errorcode",0) & 255 not in (sqlite3.SQLITE_NOTADB,sqlite3.SQLITE_CORRUPT):
+                        raise
             if len(found)!=1:
                 raise ValueError("Unavailable or ambiguous draft")
             root = found[0]
     return _action(projects,data,root,binary=binary,raw_input=raw_input)
 
 
-def _action(projects, data, root, *, binary=False, raw_input=None):
+def _action(projects, data, root, *, binary=False, raw_input=None, backup_root=None):
     def asset(raw, extension=None, report=None):
         if binary:
             return raw, extension, report
@@ -227,8 +262,13 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
             "CREATE TABLE IF NOT EXISTS pages(id TEXT, number INTEGER, data BLOB, PRIMARY KEY(id,number))"
         )
         op = data["action"]
-        if op in ("list", "import"):
+        if op in ("list", "import", "backup_copy", "backup_recover"):
             db.execute("CREATE TABLE IF NOT EXISTS shelf_media(id TEXT PRIMARY KEY, medium TEXT NOT NULL)")
+        if op == "backup_recover" and backup_root is not None:
+            from .project_snapshots import restore_print
+            db.execute("BEGIN IMMEDIATE")
+            _ensure_history(db)
+            return restore_print(db,backup_root,data["key"],data["pin"])
         if op == "unload":
             projects._print_translator = (None, None)
             return {"status": "released"}
@@ -312,7 +352,7 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
                 doc["direction"] = "rtl"
             return insert(doc, pages, plate)
         key = data["id"]
-        if op == "edition_apply":
+        if op in ("edition_apply", "backup_copy"):
             db.execute("BEGIN IMMEDIATE")
         if op in ("book_project", "comic_project"):
             db.execute("BEGIN")
@@ -344,11 +384,17 @@ def _action(projects, data, root, *, binary=False, raw_input=None):
         if data["version"] != version:
             raise Conflict
 
+        if op in ("backup_list", "backup_copy"):
+            from .project_snapshots import print_history, restore_print
+            studio.check(not doc.get("parent"))
+            if op=="backup_list":
+                return {"items":print_history(root,key)}
+            _ensure_history(db)
+            return restore_print(db,root,key,data["pin"])
+
         tracking = op in ("paragraph", "save", "confirm", "restore", "edition_apply")
         if tracking or op == "history":
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS print_history(id TEXT,slot INTEGER,version INTEGER,cursor INTEGER,plates TEXT,state TEXT,PRIMARY KEY(id,slot))"
-            )
+            _ensure_history(db)
             if tracking:
                 previous = {**doc, "edits": doc["edits"].copy()}
                 if "pending" in doc:

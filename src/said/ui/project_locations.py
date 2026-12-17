@@ -115,9 +115,16 @@ class Locations:
                 if folder.is_dir() and self.identity(folder):
                     yield folder
 
+    def _print_roots(self):
+        for key in self.roots:
+            if key not in self.offline:
+                yield self.base.parent if key=="home" else self.checked(key)
+
     def backup_plan(self):
-        from .project_snapshots import BackupBudget
+        from .project_snapshots import BackupBudget, checkpoint_print
         plan = BackupBudget()
+        for root in self._print_roots():
+            checkpoint_print(root, plan, publish=False)
         for folder in self._available_projects():
             plan.estimate(folder)
         plan.check_space()
@@ -128,14 +135,16 @@ class Locations:
         return self.backup_plan().total
 
     def checkpoint(self, budget=None):
-        from .project_snapshots import snapshot, _generation
+        from .project_snapshots import snapshot, _generation, checkpoint_print, print_generation
+        books = {root: checkpoint_print(root,budget) for root in self._print_roots()}
         folders = tuple(self._available_projects())
         generations = {}
         for folder in folders:
             snapshot(folder, budget, generations=generations)
         # Another process can edit an earlier project during a long backup.
         # Avoid a third complete read of large recordings.
-        if (set(folders) != set(self._available_projects()) or
+        if (books != {root: print_generation(root) for root in self._print_roots()} or
+                set(folders) != set(self._available_projects()) or
                 any(_generation(folder) != generations[folder] for folder in folders)):
             raise ValueError("Changed project during backup")
 

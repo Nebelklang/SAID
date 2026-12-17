@@ -1,6 +1,7 @@
 """Local owner actions and graceful shutdown of the WebUI."""
 import os
 import subprocess
+import sqlite3
 import sys
 import threading
 import time
@@ -105,7 +106,7 @@ class Lifecycle:
             if projects:
                 try:
                     projects.locations.checkpoint(budget)
-                except ValueError as exc:
+                except (ValueError, sqlite3.Error) as exc:
                     raise CheckpointFailed from exc
             pin = None
             if target != "rollback":
@@ -244,7 +245,10 @@ class Lifecycle:
                 if "backup_bytes" in data and offered and offered[:3]==(action,self.offer,limit):
                     plan = offered[3]
                 else:
-                    plan = projects.locations.backup_plan() if projects else BackupBudget()
+                    try:
+                        plan = projects.locations.backup_plan() if projects else BackupBudget()
+                    except (ValueError, sqlite3.Error) as exc:
+                        raise CheckpointFailed from exc
                     if plan.total > AUTO_BYTES:
                         self.backup_offer = (action,self.offer,plan.total,plan)
                         return handler.json({"closing":False,"backup_bytes":plan.total})

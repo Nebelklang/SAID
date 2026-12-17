@@ -196,7 +196,16 @@ export function printStudio(session,request,initial,kind,types) {
   const versions=new Map();
   async function list(id){(await prepareList(id))();}
   async function prepareList(id){
-    const {items,local_mt,fonts,font_options,font_revision}=await api("list");
+    const {items,local_mt,fonts,font_options,font_revision,unavailable}=await api("list");
+    const rescue=root.querySelector(".print-backup-library");
+    if(rescue){
+      rescue.querySelector(".shelf-warning")?.remove();
+      if(unavailable){
+        rescue.open=true;
+        rescue.querySelector("summary").after(el("p",{className:"shelf-warning",role:"alert"},
+          copy("Eine Bibliothek ist beschädigt. Andere Werke bleiben verfügbar.","A library is damaged. Other works are still available.")));
+      }
+    }
     fontOptions=font_options||{};fontRevision=font_revision;
     extraFonts=fonts||{};
     localMT=local_mt;
@@ -297,6 +306,29 @@ export function printStudio(session,request,initial,kind,types) {
   function syncChapter(chapters){
     const current=doc.epub?.[doc.cursor];
     if(current)chapters.selectedIndex=Array.from(chapters.options).findIndex(o=>o.textContent===current.path);
+  }
+  function updateCopies(){
+    const choices=el("div",{className:"stack"});
+    return el("details",{className:"print-update-copies"},
+      el("summary",{},copy("Sicherungen vor Updates","Pre-update backups")),
+      el("small",{},copy("Eine Kopie öffnet das ganze Werk mit seinen gespeicherten Bildern. Dein aktuelles Werk bleibt erhalten.",
+        "Open a separate copy of the complete work with its saved images. Your current work stays intact.")),
+      button(copy("Sicherungen anzeigen","List backups"),()=>run(async()=>{
+        await save();
+        const {items}=await api("backup_list",identity());
+        choices.replaceChildren();
+        if(!items.length)choices.append(el("small",{},copy("Für dieses Werk gibt es noch keine Update-Sicherung.","No pre-update backup yet for this work.")));
+        for(const {pin,time} of items){
+          const date=new Date(time*1000).toLocaleString(document.documentElement.lang);
+          choices.append(bar(date,button(copy("Als Kopie öffnen","Open as copy"),()=>run(async()=>{
+            if(!confirm(tr("Eine eigene Kopie in dieser Bibliothek anlegen? Dafür wird zusätzlicher Speicher benötigt.",
+              "Create a separate copy in this library? This uses additional storage.")))return;
+            await save();
+            const next=await api("backup_copy",{...identity(),pin});
+            if(root.isConnected)location.hash="#/print/"+next.id;
+          }))));
+        }
+      })),choices);
   }
   function historyPanel(pages){
     const entries=el("div");
@@ -509,7 +541,7 @@ export function printStudio(session,request,initial,kind,types) {
       !pictorial&&bar(field(copy(saidGermanCopy["print-studio.reading_direction"],"Reading direction"),direction),button(copy(saidGermanCopy["print-studio.previous"],"Previous"),()=>go(numberOf(doc.cursor)-1)),
         field(pages?copy(saidGermanCopy["print-studio.page"],"Page"):doc.epub?copy(saidGermanCopy["print-studio.passage"],"Passage"):copy(saidGermanCopy["print-studio.line"],"Line"),position),()=>tr(saidGermanCopy["print-studio.of_"],"of ")+count,button(copy(saidGermanCopy["print-studio.go_to"],"Go to"),()=>go(Number(position.value))),
         button(copy(saidGermanCopy["print-studio.next"],"Next"),()=>go(numberOf(doc.cursor)+1))),
-      pages&&letteringPanel(),!pictorial&&historyPanel(pages),!pictorial&&repeatList(go),!pages&&!pictorial&&findText(go),doc.epub&&!pictorial&&headingReview(true),doc.epub&&!pictorial&&field(copy(saidGermanCopy["print-studio.chapter"],"Chapter"),chapters),controls,proof,localMT&&!pictorial&&batchReview(),bookDetails(),chapterLanguages(),
+      pages&&letteringPanel(),!doc.parent&&updateCopies(),!pictorial&&historyPanel(pages),!pictorial&&repeatList(go),!pages&&!pictorial&&findText(go),doc.epub&&!pictorial&&headingReview(true),doc.epub&&!pictorial&&field(copy(saidGermanCopy["print-studio.chapter"],"Chapter"),chapters),controls,proof,localMT&&!pictorial&&batchReview(),bookDetails(),chapterLanguages(),
       el("details",{},el("summary",{},copy(saidGermanCopy["print-studio.canon_and_localized_terms"],"Canon and localized terms")),
         bar(field(copy(saidGermanCopy["print-studio.said_project"],"SAID project"),bible),term,button(copy(saidGermanCopy["print-studio.check_sources"],"Check sources"),()=>run(()=>lookup(term.value)))),refs),
       el("details",{},el("summary",{},copy(saidGermanCopy["print-studio.source"],"Source")),"SHA-256 · "+doc.sha256)].filter(Boolean));
@@ -2945,7 +2977,42 @@ export function printStudio(session,request,initial,kind,types) {
   }
   // The library may be slow. Only the draft picker depends on its response.
   // Import still queues behind list() in dispatch, so writes never overlap.
+  function backupLibrary(){
+    const choices=el("div",{className:"stack"});
+    const available=(session.locations?.roots||[{id:"home",name:"SAID"}]).filter(r=>!r.offline);
+    const select=()=>el("select",{},available.map(r=>option(r.id,r.name)));
+    const from=select(),to=select();
+    from.onchange=()=>{to.value=from.value;choices.replaceChildren();};
+    function browse(offset){
+      return run(async()=>{
+        const library=from.value;
+        const {items,more,failed}=await api("backup_catalog",{library,offset});
+        choices.replaceChildren();
+        if(failed)choices.append(el("small",{role:"alert"},copy("Einige Sicherungen sind nicht lesbar.","Some backups could not be read.")));
+        if(!items.length&&!failed)choices.append(el("small",{},copy("Keine Sicherungen gefunden.","No backups found.")));
+        for(const item of items){
+          const date=new Date(item.time*1000).toLocaleString(document.documentElement.lang);
+          choices.append(bar(el("strong",{},item.name),date,
+            button(copy("Kopie wiederherstellen","Recover a copy"),()=>run(async()=>{
+              if(!confirm(tr("Eine zusätzliche Kopie in der Zielbibliothek anlegen?","Create an additional copy in the destination library?")))return;
+              await save();
+              const next=await api("backup_recover",{library,destination:to.value,key:item.key,pin:item.pin});
+              if(root.isConnected)location.hash="#/print/"+next.id;
+            }))));
+        }
+        if(offset)choices.append(button(copy("Zurück","Previous"),()=>browse(offset-25)));
+        if(more)choices.append(button(copy("Weiter","Next"),()=>browse(offset+25)));
+      });
+    }
+    return el("details",{className:"print-backup-library"},
+      el("summary",{},copy("Werk aus Sicherung retten","Recover a backed-up work")),
+      el("small",{},copy("Auch ohne das ursprüngliche Werk. Bei einer beschädigten Bibliothek wähle ein anderes Ziel.",
+        "Works even if the original is gone. For a damaged library, choose another destination.")),
+      available.length>1&&bar(field(copy("Sicherungen aus","Backups from"),from),field(copy("Kopie speichern in","Save copy in"),to)),
+      button(copy("Sicherungen suchen","Find backups"),()=>browse(0)),choices);
+  }
   const draftBar=library.parentElement;
+  draftBar.after(backupLibrary());
   draftBar.inert=true;
   message(status,copy(saidGermanCopy["print-studio.loading_drafts_you_can_already_choose_a_file_"],"Loading drafts. You can already choose a file."));
   list(initial).then(async()=>{

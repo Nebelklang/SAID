@@ -198,6 +198,77 @@ def test_corrupt_backup_stops_switch_without_touching_project(tmp_path, monkeypa
     assert not owner.closing and source.read_bytes() == raw
 
 
+@pytest.mark.parametrize("external", [False, True])
+def test_print_snapshots_share_objects_and_restore_a_copy(tmp_path, external):
+    import sqlite3
+    from said.ui import print_workspace as ui
+    projects = BrowserProjects(tmp_path, {}, None)
+    root = tmp_path
+    location = "home"
+    if external:
+        other = tmp_path / "other"
+        other.mkdir()
+        location = projects.locations.pick(str(other))["selected"]
+        root = projects.locations.checked(location)
+
+    def call(op, doc, **kw):
+        return ui.action(projects,dict(doc,action=op,**kw))
+    def create():
+        return ui.action(projects, dict(action="import",name="Scene.txt",medium="book",
+                                        location=location),raw_input=b"Hello")
+    doc = create()
+    sibling = create()
+    doc.update(call("save",doc,edits={"0":"Hallo"}))
+    estimate = projects.locations.backup_bytes()
+    assert estimate > 0
+    before = sum(p.stat().st_size for p in (root/".said-history").rglob("*") if p.is_file())
+    budget = project_snapshots.BackupBudget(estimate)
+    projects.locations.checkpoint(budget)
+    actual = sum(p.stat().st_size for p in (root/".said-history").rglob("*") if p.is_file())
+    assert actual-before == budget.total == estimate
+    projects.locations.checkpoint(project_snapshots.BackupBudget(0))
+    assert projects.locations.backup_bytes()==0
+    pin, = call("backup_list",doc)["items"]
+    doc.update(call("save",doc,edits={"0":"Guten Morgen"}))
+    copy = call("backup_copy",doc,pin=pin["pin"])
+    assert copy["id"]!=doc["id"] and copy["edits"]=={"0":"Hallo"}
+    assert call("open",doc)["edits"]=={"0":"Guten Morgen"}
+    assert call("open",sibling)["edits"]=={}
+    assert len(call("history",copy)["items"])==1
+    vault = root/".said-history"
+    files = project_snapshots._read_manifest(vault, "print-"+doc["id"],pin["pin"])
+    key = files[doc["id"]+"/history/0"]
+    (vault/"objects"/key[:2]/key).write_bytes(b"bad")
+    with pytest.raises(ValueError):
+        call("backup_copy",doc,pin=pin["pin"])
+    with sqlite3.connect(root/"print.sqlite3") as db:
+        assert db.execute("SELECT COUNT(*) FROM drafts").fetchone()[0]==3
+        assert db.execute("SELECT COUNT(*) FROM shelf_media").fetchone()[0]==3
+
+
+def test_rescue_from_corrupt_print_database(tmp_path, monkeypatch):
+    from said.ui import print_workspace as ui
+    projects = BrowserProjects(tmp_path, {}, None)
+    destination = tmp_path / "second"
+    destination.mkdir()
+    other = projects.locations.pick(str(destination))["selected"]
+    doc = ui.action(projects,dict(action="import",name="Scene.txt",medium="book"),raw_input=b"Hello")
+    ui.action(projects,dict(doc,action="save",edits={"0":"Hallo"}))
+    projects.locations.checkpoint()
+    path = tmp_path/"print.sqlite3"
+    damaged = b"corrupt"*200
+    path.write_bytes(damaged)
+    entries = ui.action(projects,dict(action="backup_catalog",library="home"))
+    item, = entries["items"]
+    assert item["name"]=="Scene.txt" and not entries["failed"]
+    result = ui.action(projects,dict(action="backup_recover",library="home",destination=other,
+                                     key=item["key"],pin=item["pin"]))
+    assert result["id"]!=doc["id"] and result["edits"]=={"0":"Hallo"}
+    assert ui.action(projects,dict(action="open",id=result["id"]))==result
+    assert ui.action(projects,dict(action="list"))["unavailable"]==1
+    assert path.read_bytes()==damaged
+
+
 def test_full_disk_does_not_close_ui():
     from types import SimpleNamespace
     from said.ui.lifecycle import Lifecycle

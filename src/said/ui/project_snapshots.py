@@ -248,6 +248,25 @@ def _owner(folder):
 PAGED_SCHEMA = "said.project.snapshot.v3"
 
 
+def _save_bytes(vault, relative, raw, budget, publish):
+    path = local_path(vault, relative)
+    if budget:
+        budget.charge(path, len(raw))
+    if not publish:
+        return
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        def write(tmp):
+            with tmp.open("xb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+        try:
+            atomic_new(path, write)
+        except FileExistsError:
+            pass
+
+
 def _manifest(vault, owner, stored, budget, *, publish):
     """Plan and publish the same bytes. Publish the root only after every page verifies."""
     from .workspaces import DOCUMENT_LIMIT
@@ -258,22 +277,7 @@ def _manifest(vault, owner, stored, budget, *, publish):
     def save(relative, raw):
         if len(raw) > DOCUMENT_LIMIT:
             raise ValueError("Snapshot index too large")
-        path = local_path(vault, relative)
-        if budget:
-            budget.charge(path, len(raw))
-        if not publish:
-            return
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            def write(tmp):
-                with tmp.open("xb") as stream:
-                    stream.write(raw)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            try:
-                atomic_new(path, write)
-            except FileExistsError:
-                pass
+        _save_bytes(vault, relative, raw, budget, publish)
 
     schema = CHUNK_SCHEMA if any(isinstance(v,dict) for v in stored.values()) else SCHEMA
     record = {"schema":schema,"project":owner,"files":stored}
@@ -309,6 +313,218 @@ def _manifest(vault, owner, stored, budget, *, publish):
     return pin
 
 
+_PRINT_OBJECT_LIMIT = 128 << 20  # Per object, independent of total library size.
+
+
+def _print_owner(key):
+    if not isinstance(key, str) or len(key)!=32 or uuid.UUID(key).hex != key:
+        raise ValueError("Invalid print ID")
+    return "print-" + key
+
+
+def _print_object(vault, digest):
+    if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
+        raise ValueError("Invalid print object")
+    return local_path(vault,"objects/"+digest[:2]+"/"+digest)
+
+
+def print_generation(root):
+    from ..review.files import _identity
+    state = []
+    for suffix in ("", "-wal", "-journal"):
+        path = local_path(root, "print.sqlite3"+suffix)
+        if path.exists():
+            meta = path.stat()
+            if not path.is_file() or meta.st_nlink!=1:
+                raise ValueError("Invalid print database")
+            state.append((suffix,_identity(meta)))
+    return state
+
+
+def _check_print_pages(doc, files):
+    def require(number, expected):
+        actual = files.get(doc["id"]+"/page/"+str(number))
+        if not actual or expected is not None and actual!=expected:
+            raise ValueError("Missing or damaged print page")
+
+    if "epub" in doc:
+        require(0,doc["sha256"])
+        artwork = list(doc.get("artwork",{}))
+        for path, replacement in doc.get("replacements",{}).items():
+            require(artwork.index(path)+1,replacement["sha256"])
+    elif doc["pages"]:
+        pins = doc.get("page_sha256")
+        if pins is not None and len(pins)!=len(doc["pages"]):
+            raise ValueError("Missing print page hashes")
+        for i in range(len(doc["pages"])):
+            # Legacy CBZ imports have only a digest of the original archive.
+            require(i,pins[i] if pins else None if doc["name"].lower().endswith(".cbz") else doc["sha256"])
+    for i, digest in doc.get("plates",{}).items():
+        require(-1-int(i),digest)
+
+
+def checkpoint_print(root, budget=None, *, publish=True):
+    """One SQLite read transaction per library. Each page is an independent immutable object."""
+    import sqlite3
+    from contextlib import closing
+    before = print_generation(root)
+    if not before:
+        return before
+    if before[0][0]:
+        raise ValueError("Missing print database")
+    vault = local_path(root,".said-history")
+    cost = budget.total if budget else 0
+    def put(raw):
+        if len(raw)>_PRINT_OBJECT_LIMIT:
+            raise ValueError("Print object exceeds recovery limit")
+        digest = hashlib.sha256(raw).hexdigest()
+        path = _print_object(vault,digest)
+        _save_bytes(vault, path.relative_to(vault).as_posix(), raw, budget, publish)
+        if publish and hash_file(plain(path)) != digest:
+            raise ValueError("Damaged print backup")
+        return digest
+
+    path = local_path(root,"print.sqlite3")
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        seen = set()
+        for key, in db.execute("SELECT id FROM drafts WHERE json_extract(body,'$.parent') IS NULL"):
+            owner = _print_owner(key)
+            medium = db.execute("SELECT medium FROM shelf_media WHERE id=?",(key,)).fetchone() if "shelf_media" in tables else None
+            meta = {"schema":"said.print.backup.v1","id":key,"medium":medium[0] if medium else None,"documents":[]}
+            files = {}
+            def collect(item, resource=None):
+                _print_owner(item)
+                if item in seen:
+                    raise ValueError("Repeated print document")
+                seen.add(item)
+                row = db.execute("SELECT version,body FROM drafts WHERE id=?",(item,)).fetchone()
+                if not row:
+                    raise ValueError("Missing print document")
+                version, body = row
+                doc = json.loads(body)
+                if (doc["id"]!=item or doc["version"]!=version or
+                        (resource is not None and (doc.get("parent")!=key or doc.get("resource")!=resource or doc.get("children")))):
+                    raise ValueError("Changed print document")
+                # JSON object order determines the numbering of embedded EPUB artwork.
+                files[item+"/body"] = put(body.encode())
+                if item==key:
+                    meta.update(name=doc["name"],version=version)
+                meta["documents"].append(item)
+                for n, raw in db.execute("SELECT number,data FROM pages WHERE id=?",(item,)):
+                    files[item+"/page/"+str(n)] = put(raw)
+                _check_print_pages(doc, files)
+                if "print_history" in tables:
+                    for history in db.execute("SELECT slot,version,cursor,plates,state FROM print_history WHERE id=?",(item,)):
+                        files[item+"/history/"+str(history[0])] = put(json.dumps(history,ensure_ascii=False).encode())
+                for name, child in doc.get("children",{}).items():
+                    collect(child,name)
+            collect(key)
+            files["start.json"] = put(json.dumps(meta,ensure_ascii=False).encode())
+            pin = _manifest(vault,owner,files,budget,publish=publish)
+            if publish and _read_manifest(vault,owner,pin)!=files:
+                raise ValueError("Invalid print manifest")
+        if len(seen)!=db.execute("SELECT count(*) FROM drafts").fetchone()[0]:
+            raise ValueError("Unlinked print document")
+    if before!=print_generation(root):
+        raise ValueError("Changed print database")
+    if budget and not publish:
+        device = root.stat().st_dev
+        _,used = budget.volumes.get(device,(root,0))
+        budget.volumes[device] = root,used+budget.total-cost
+    return before
+
+
+def _print_read(vault, digest, limit=_PRINT_OBJECT_LIMIT):
+    from ..review.files import read_stable_bytes
+    raw = read_stable_bytes(_print_object(vault,digest),limit=limit)
+    if hashlib.sha256(raw).hexdigest()!=digest:
+        raise ValueError("Damaged print object")
+    return raw
+
+
+def print_history(root, key):
+    vault = local_path(root,".said-history")
+    return _history(vault,_print_owner(key))
+
+
+def print_catalog(root, offset):
+    if type(offset) is not int or offset<0:
+        raise ValueError("Invalid backup page")
+    vault = local_path(root,".said-history")
+    candidates = []
+    failed = 0
+    if vault.is_dir():
+        for directory in vault.glob("print-*"):
+            try:
+                key = directory.name[6:]
+                for item in print_history(root,key):
+                    candidates.append((item["time"],key,item["pin"]))
+            except (OSError,ValueError):
+                failed += 1
+    candidates.sort(reverse=True)
+    items = []
+    for time, key, pin in candidates[offset:offset+25]:
+        try:
+            files = _read_manifest(vault,_print_owner(key),pin)
+            record = json.loads(_print_read(vault,files["start.json"],1<<20))
+            if record["id"]!=key or record["schema"]!="said.print.backup.v1":
+                raise ValueError
+            items.append(dict(key=key,pin=pin,time=time,name=record.get("name",key),version=record.get("version")))
+        except (OSError, ValueError, TypeError, KeyError):
+            failed += 1
+    return dict(items=items,failed=failed,more=offset+25<len(candidates))
+
+
+def restore_print(db, root, key, pin):
+    """The caller owns one transaction. Never replace an existing ID."""
+    from said import print_studio as studio
+    vault = local_path(root,".said-history")
+    files = _read_manifest(vault,_print_owner(key),pin)
+    meta = json.loads(_print_read(vault,files.pop("start.json")))
+    ids = meta["documents"]
+    if (meta["schema"]!="said.print.backup.v1" or meta["id"]!=key or not isinstance(ids,list)
+            or not ids or ids[0]!=key or len(set(ids))!=len(ids)):
+        raise ValueError("Invalid book inventory")
+    mapped = {}
+    for old in ids:
+        _print_owner(old)
+        mapped[old] = uuid.uuid4().hex
+    for old, new in mapped.items():
+        doc = json.loads(_print_read(vault,files.pop(old+"/body")))
+        studio.check(doc["id"]==old and type(doc["version"]) is int and doc["version"]>0)
+        _check_print_pages(doc, files)
+        doc["id"] = new
+        if old==key:
+            children = doc.get("children",{})
+            studio.check(not doc.get("parent") and len(children)==len(ids)-1 and set(children.values())==set(ids[1:]))
+            if children:
+                doc["children"] = {path:mapped[i] for path,i in children.items()}
+            doc["name"] = "Copy - " + doc["name"][-173:]
+            parent = doc
+        else:
+            studio.check(doc["parent"]==key and children[doc["resource"]]==old and not doc.get("children"))
+            doc["parent"] = mapped[key]
+        studio.validate(doc)
+        db.execute("INSERT INTO drafts VALUES(?,?,?,?)",(new,doc["name"],doc["version"],json.dumps(doc)))
+    if meta["medium"]:
+        studio.check(meta["medium"] in ("comic","manga","picturebook","book"))
+        db.execute("INSERT INTO shelf_media VALUES(?,?)",(mapped[key],meta["medium"]))
+    for label, digest in files.items():
+        old, kind, number = label.split("/")
+        index = int(number)
+        if kind=="page":
+            db.execute("INSERT INTO pages VALUES(?,?,?)",(mapped[old],index,_print_read(vault,digest)))
+        else:
+            studio.check(kind=="history" and 0<=index<12)
+            history = json.loads(_print_read(vault,digest))
+            studio.check(len(history)==5 and history[0]==index)
+            db.execute("INSERT INTO print_history VALUES(?,?,?,?,?,?)",(mapped[old],*history))
+    return parent
+
+
 def snapshot(folder, budget=None, *, generations=None):
     vault = local_path(folder.parent, ".said-history")
     entries = _files(folder)
@@ -326,14 +542,17 @@ def snapshot(folder, budget=None, *, generations=None):
 
 
 def read_snapshot(folder,pin):
+    return _read_manifest(local_path(folder.parent, ".said-history"), _owner(folder), pin)
+
+
+def _read_manifest(vault, owner, pin):
     if not isinstance(pin,str) or len(pin)!=64 or any(c not in "0123456789abcdef" for c in pin):
         raise ValueError
-    vault = local_path(folder.parent, ".said-history")
-    record = document(vault, _owner(folder)+"/"+pin+".said")
+    record = document(vault, owner+"/"+pin+".said")
     if not isinstance(record,dict):
         raise ValueError
     record.pop("written_at",None)
-    if hash_json(record)!=pin or record.get("project")!=_owner(folder):
+    if hash_json(record)!=pin or record.get("project")!=owner:
         raise ValueError
     if record.get("schema") == PAGED_SCHEMA:
         from .workspaces import DOCUMENT_LIMIT
@@ -361,7 +580,11 @@ def read_snapshot(folder,pin):
 
 
 def history(folder):
-    directory = local_path(folder.parent, ".said-history/"+_owner(folder))
+    return _history(local_path(folder.parent, ".said-history"), _owner(folder))
+
+
+def _history(vault, owner):
+    directory = local_path(vault, owner)
     if not directory.is_dir():
         return []
     import re

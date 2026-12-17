@@ -49,6 +49,10 @@ function stateFor(ws,scope){
   return state;
 }
 
+export function dialogueBackup(ws,edits){
+  return {id:ws.id,label:ws.label,source:sourceKey(ws),dialogue:Object.fromEntries(edits)};
+}
+
 export function textDrafts(ws,scope){
   return canEditText(ws)?stateFor(ws,scope).edits:null;
 }
@@ -191,8 +195,74 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
   const tools=el("div",{className:"row"},field(l(saidGermanCopy["text-editor.search_dialogue"],"Search dialogue"),query),recordingField,search,clear,prev,next);
   const badge=el("small",{className:"draft-count"});
   const backup=button(l(saidGermanCopy["text-editor.save_drafts"],"Save drafts"),()=>{
-    downloadJSON("said-dialogue-"+ws.id+".json",JSON.stringify({id:ws.id,label:ws.label,dialogue:Object.fromEntries(state.edits)},null,2));
+    downloadJSON("said-dialogue-"+ws.id+".json",JSON.stringify(dialogueBackup(ws,state.edits),null,2));
   },{className:"save-drafts"});
+  const recovery=el("details",{className:"draft-recovery"},el("summary",{},l("Entwürfe laden","Load drafts")));
+  const picker=el("input",{type:"file",accept:".json","aria-label":l("Textsicherung","Text backup")});
+  const result=el("div",{role:"status"});
+  recovery.append(el("small",{},l("Eigene JSON-Sicherung wählen. Nur passende Zeilen werden als Entwurf ergänzt.",
+    "Choose your JSON backup. Only matching lines will be added as drafts.")),picker,result);
+  picker.onchange=async()=>{
+    const file=picker.files[0];
+    if(!file)return;
+    picker.disabled=true;
+    result.textContent=l("Zeilen werden geprüft …","Checking lines …");
+    try{
+      if(file.size>32*1024*1024)throw Error();
+      const saved=JSON.parse(await file.text());
+      const matches=(Array.isArray(saved)?saved:[saved]).filter(x=>x?.id===ws.id && x.dialogue &&
+        typeof x.dialogue==="object" && !Array.isArray(x.dialogue) && x.source===state.source);
+      if(matches.length!==1)throw Error();
+      const entries=Object.entries(matches[0].dialogue);
+      if(!entries.length || entries.some(([id,d])=>!id || typeof d?.source!=="string" ||
+          typeof d.base!=="string" || typeof d.text!=="string" || d.text.length>16000))throw Error();
+      async function reviewFile(){
+        const additions=[];
+        let revision;
+        for(let i=0;i<entries.length;i+=128){
+          if(!panel.isConnected)throw Error();
+          const block=entries.slice(i,i+128);
+          const data=await request(path,{action:"draft_review",ids:block.map(([id])=>id)});
+          if(i && revision!==data.revision)throw Error("stale");
+          revision=data.revision;
+          const rows=new Map(data.items.map(r=>[r.id,r]));
+          for(const [id,{text,source,base}] of block){
+            const r=rows.get(id);
+            if(r && r.source===source && r.text===base && text!==r.text &&
+               !state.edits.has(id) && !state.undo.has(id))additions.push([id,{text,source,base}]);
+          }
+        }
+        return {revision,additions};
+      }
+      const preview=await reviewFile();
+      const count=preview.additions.length;
+      result.textContent=count+l(" passend, "," matching, ")+(entries.length-count)+l(" übersprungen. Geänderte oder bereits bearbeitete Zeilen bleiben erhalten.",
+        " skipped. Changed or edited lines are preserved.");
+      if(count){
+        const accept=button(l("Als Entwürfe laden","Load as drafts"),async()=>{
+          if(busy)return;
+          accept.disabled=picker.disabled=true;
+          try{
+            const checked=await reviewFile();
+            if(!panel.isConnected || busy || checked.revision!==preview.revision ||
+                JSON.stringify(checked.additions)!==JSON.stringify(preview.additions) ||
+                checked.additions.some(([id])=>state.edits.has(id)||state.undo.has(id)))throw Error();
+            for(const [id,draft] of checked.additions)state.edits.set(id,draft);
+            update();
+            result.textContent=l("Geladen. Jede Zeile vor dem Speichern prüfen.","Loaded. Review each line before saving.");
+            query.value="";
+            await load(0,checked.additions[0][0]);
+          }catch{result.textContent=l("Stand geändert. Sicherung erneut prüfen.","Changes detected. Check the backup again.");}
+          finally{picker.disabled=false;}
+        });
+        result.append(accept);
+      }
+    }catch(error){
+      result.textContent=error.message==="stale"?l("Quelle geändert. Projekt erneut öffnen.","Source changed. Reopen the project."):
+        l("Sicherung nicht lesbar oder für ein anderes Projekt. JSON bis 32 MiB wählen.",
+          "Cannot read this backup or it belongs to another project. Choose JSON up to 32 MiB.");
+    }finally{picker.value="";picker.disabled=false;}
+  };
   const draftHint=el("small",{className:"draft-hint"});
   const review=button(l(saidGermanCopy["text-editor.first_draft"],"First draft"),()=>visitText(ws,state.edits.keys().next().value));
   const banner=el("div",{className:"row"},draftHint,review,backup);
@@ -857,7 +927,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       button(l("Erneut prüfen","Check again"),()=>load(state.offset))));
   const panel=el("details",{className:"stack text-editor"},
     el("summary",{},icon("text"),el("span",{},title),el("small",{},ws.source_locale+" → "+ws.target_locale),badge),
-    sourcePanel,banner,setup,batch,tools,local,status,list);
+    sourcePanel,banner,setup,batch,tools,recovery,local,status,list);
   panel.addEventListener("toggle",()=>{if(!panel.open){drafting=false;stop();}});
   const observer=new MutationObserver(()=>{
     if(!panel.isConnected){stop();observer.disconnect();}
@@ -1032,7 +1102,17 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
     const draft=state.edits.get(item.id);
     const changedSource=draft && draft.source!==item.source;
     const input=el("textarea",{value:changedSource?item.text:draft?.text??item.text,rows:2,maxLength:16000});
-    input.readOnly=!!item.preserve_target;
+    input.readOnly=!!item.preserve_target || !!changedSource;
+    const previousSource=changedSource?el("div",{className:"stack draft-source-conflict"},
+      el("strong",{},l("Vorherige Quelle","Previous source")),el("span",{},draft.source),
+      el("strong",{},l("Bisheriger Entwurf","Previous draft")),el("span",{},draft.text),
+      button(l("Alten Entwurf verwerfen","Discard previous draft"),async()=>{
+        if(busy || state.edits.get(item.id)!==draft || !confirm(l("Alten Entwurf endgültig verwerfen? Sichere ihn bei Bedarf zuerst.",
+          "Permanently discard the previous draft? Back it up first if needed.")))return;
+        state.edits.delete(item.id);
+        update();
+        await load(state.offset,item.id);
+      })):null;
     const markers=inlineCodes(item,input);
     const note=el("small",{role:"status"});
     const save=button(l(saidGermanCopy["text-editor.check"],"Check"),submit,{className:"primary"});
@@ -1153,7 +1233,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         sample.hidden=!item.text || !unchanged || !!changedSource;
         if(sample.hidden)sample.invalidate();
       }
-      save.disabled=!input.value.trim() || (unchanged && !page.bible) || (item.preserve_target && input.value!==item.reference);
+      save.disabled=!!changedSource || !input.value.trim() || (unchanged && !page.bible) || (item.preserve_target && input.value!==item.reference);
       if(unchanged && item.text && page.bible)save.textContent=item.reviewed?
         l(saidGermanCopy["text-editor.bible_confirmed_details"],"Bible confirmed · Details"):l(saidGermanCopy["text-editor.check_bible"],"Check Bible");
       const current=state.edits.get(item.id);
@@ -1168,6 +1248,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       }
     }
     input.oninput=()=>{
+      if(changedSource)return;
       state.undo.delete(item.id);
       if(input.value===item.text)state.edits.delete(item.id);
       else state.edits.set(item.id,{text:input.value,
@@ -1264,7 +1345,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         el("small",{},"NLLB-200 · "+item.local_draft+" → de · CC BY-NC 4.0 · "+
           l(saidGermanCopy["text-editor.noncommercial_only_check_names_register_and_meaning_"],"Noncommercial only. Check names, register and meaning.")),
         translate,localResult),
-      field(l(saidGermanCopy["text-editor.translation"],"Translation"),input),compare,note,sample,
+      field(l(saidGermanCopy["text-editor.translation"],"Translation"),input),previousSource,compare,note,sample,
       el("div",{className:"row"},save,reset,undo,!item.preserve_target && button([icon("assistant"),l(saidGermanCopy["text-editor.ai_suggestion"],"AI suggestion")],()=>agent({input,source:item.source}))));
   }
   panel.workspace=ws.id;

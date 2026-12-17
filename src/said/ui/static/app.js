@@ -10,7 +10,7 @@ import {dash2Panel} from "./dash2.js";
 import {projectStart,printTypes,mediaMarkers,projectAudition,hasProjectTake,recordingDesk} from "./project-start.js";
 import {bibleView, bibleMatches, bibleDrafts} from "./bible.js";
 import {gamesView} from "./games.js";
-import {textEditor,canEditText,dialogueMatches,textDrafts,visitText} from "./text-editor.js";
+import {textEditor,dialogueBackup,canEditText,dialogueMatches,textDrafts,visitText} from "./text-editor.js";
 import {addonManager} from "./addon-manager.js";
 import {capabilityView} from "./capabilities.js";
 import {projectStorage} from "./project-storage.js";
@@ -115,7 +115,7 @@ function textBackup(){
     const edits=textDrafts(ws,session.draft_scope);
     const bible=bibleDrafts(ws.id,true);
     if(bible.length)demos.push({id:ws.id,label:ws.label,bible});
-    if(edits?.size)demos.push({id:ws.id,label:ws.label,dialogue:Object.fromEntries(edits)});
+    if(edits?.size)demos.push(dialogueBackup(ws,edits));
   }
   return demos;
 }
@@ -630,7 +630,7 @@ async function refreshProgress(headerOnly = false) {
     }
   } catch (error) {
     if (update === progressUpdate && !headerOnly && route.view === "progress" && id === route.project) {
-      updateTextExport?.(null);
+      updateTextExport?.({action:"retry"});
       main.querySelector(".project-meter")?.paint([]);
       dom("progress-detail").textContent = t(error.message);
     }
@@ -2509,7 +2509,12 @@ function progressShell() {
     el("div", {className: "production-board"},
       el("div", {className: "production-main stack"},
         project && !route.card && canEditText(ws) &&
-          textEditor(request,base(ws.id)+"/text-editor",ws,bilingual,openAgent,()=>refreshProgress(),session.draft_scope,
+          textEditor(request,base(ws.id)+"/text-editor",ws,bilingual,openAgent,()=>{
+            // Retire both download links before exposing the new saved revision.
+            if(route.project!==ws.id || route.view!=="progress")return;
+            updateTextExport?.({action:"retry"});
+            return refreshProgress();
+          },session.draft_scope,
             session.sound_studio && ws.import_format==="fcproj" ? recordingDesk(ws,request,t):null,
             session.mod_port && ws.import_format==="fcproj" ? preparePortTake:null,
             ws.sandbox?null:session),

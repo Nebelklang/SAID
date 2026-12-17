@@ -161,6 +161,22 @@ def handle(handler, ws, data):
     root = ws.root
     try:
         from ..core.address_policy import policy,update
+        if data.get("action") == "draft_review":
+            ids = data.get("ids")
+            if (not isinstance(ids,list) or not 1 <= len(ids) <= 128 or
+                    not all(isinstance(k,str) and k for k in ids) or len(set(ids)) != len(ids)):
+                return handler.json({"error":"invalid_body"},400)
+            with project_lock(root,"web-text-list",write_status=False,thread_wait=_EDITOR_WAIT):
+                if not job.status(root)["source_fresh"]:
+                    return handler.json({"error":"stale"},409)
+                values = read_state(root,"translations")["translations"]
+                wanted = set(ids)
+                projects = getattr(handler.server,"browser_projects",None)
+                protected = getattr(projects,"unchanged_targets",{}).get(ws.id,())
+                items = [dict(id=r["id"],source=r["source"],text=values.get(r["id"],{}).get("text",""))
+                         for r in read_state(root,"inventory")["entries"]
+                         if r["id"] in wanted and r["id"] not in protected]
+                return handler.json({"items":items, "revision":job.export_revision(root)})
         if data.get("action") == "speech_preview":
             return _line_preview(handler, ws, data)
         if data.get("action") == "subtitle_drafts":

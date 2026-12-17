@@ -1244,6 +1244,14 @@ remain in the original workspace. Check each language. Keep the original
 project if you need that history. Saved notes and reviewer names can be
 inside a backup even though audio is excluded.
 
+For unfinished dialogue or subtitle translations, use **Save drafts** in
+the text editor. Keep the JSON private. In the same project open **Load
+drafts**, select the file and review the counts before loading. SAID
+skips changed source lines, changed translations, protected targets and
+lines with local edits or undo history. Each imported draft still needs
+review and saving. Older backups without a language and source binding
+remain readable as text for manual recovery.
+
 1. Save any open drafts. Under **Project folders** choose **Back up text project**.
    Check the source, languages and saved translation counts. An unexpected
    count means stop and find the missing edits.

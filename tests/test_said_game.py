@@ -1,5 +1,6 @@
 """Structural templates are safe declarations, not installed-build evidence."""
 import copy
+import json
 import io
 import wave
 import struct
@@ -159,6 +160,57 @@ def test_game_folder_browser(tmp_path, monkeypatch, menus):
             batch = editor.locator(".subtitle-drafts")
             batch.locator("summary").click(timeout=5000)
             line = editor.locator("article").first
+            line.locator("textarea").fill("Meine Sicherung")
+            with page.expect_download() as downloaded:
+                editor.locator(".save-drafts").click()
+            data = json.loads(downloaded.value.path().read_bytes())
+            other = context.new_page()
+            other.goto(page.url)
+            restored = other.locator(".text-editor")
+            restored.locator(":scope > summary").click(timeout=6000)
+            details = restored.locator(".draft-recovery")
+            details.locator("summary").click()
+            def upload(value):
+                details.locator("input").set_input_files(dict(name="backup.json",mimeType="application/json",
+                                                               buffer=json.dumps(value).encode()))
+            upload(dict(data,source="other"))
+            pw.expect(details).to_contain_text("anderes Projekt")
+            upload([data])
+            accept = details.get_by_text("Als Entwürfe laden",exact=True)
+            pw.expect(accept).to_be_visible()
+            field = restored.locator("article textarea").first
+            field.fill("Nicht überschreiben")
+            accept.press("Enter")
+            pw.expect(details).to_contain_text("Stand geändert")
+            pw.expect(field).to_have_value("Nicht überschreiben")
+            field.fill("")
+            upload(data)
+            accept.press("Enter")
+            pw.expect(field).to_have_value("Meine Sicherung")
+            pw.expect(field).to_be_focused()
+            other.evaluate("""()=>{
+              const key=Object.keys(sessionStorage).find(k=>k.startsWith('said-dialogue-v2:'));
+              const saved=JSON.parse(sessionStorage.getItem(key));
+              saved.edits[0][1].source='Earlier wording';
+              sessionStorage.setItem(key,JSON.stringify(saved));
+            }""")
+            def allow_reload(dialog):
+                dialog.accept()
+            other.on("dialog",allow_reload)
+            other.reload()
+            other.remove_listener("dialog",allow_reload)
+            restored.locator(":scope > summary").click(timeout=6000)
+            conflict = restored.locator(".draft-source-conflict")
+            pw.expect(conflict).to_contain_text("Meine Sicherung")
+            pw.expect(field).not_to_be_editable()
+            other.once("dialog",lambda d:d.dismiss())
+            conflict.get_by_role("button").click()
+            pw.expect(conflict).to_contain_text("Earlier wording")
+            other.once("dialog",lambda d:d.accept())
+            conflict.get_by_role("button").click()
+            pw.expect(field).to_be_editable()
+            other.close()
+            line.locator("textarea").fill("")
             try:
                 batch.get_by_text("Fehlende Spieltexte übersetzen" if menus else "Fehlende Untertitel übersetzen", exact=True).click(timeout=5000)
                 assert entered.wait(5)

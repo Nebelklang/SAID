@@ -694,7 +694,11 @@ model. Save edits before trying again. Editing the line clears the old preview.
 Choose **Edit in take editor** to work on a separate AI voice copy.
 SAID rechecks the saved line first. An existing edit stays in the tab until
 you discard it. Before reloading, choose **Save raw AI take** and **Save edits**.
-Keep both files with matching IDs. The editor can also export a mixed WAV,
+Keep both files with matching IDs. Under **Reopen saved edits**, select
+the cut and WAVs together or add WAVs later. SAID checks their contents.
+Compare the take with the current translation before using it. If saved
+voice processing fails, retry it or explicitly remove processing before
+exporting. The editor can also export a mixed WAV,
 but opening it does not replace a project take or assign a character voice.
 Use plain speech up to 400 characters without placeholders. Listen for a clipped
 ending at the eight-second limit. This temporary preview uses no character

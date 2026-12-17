@@ -11,6 +11,68 @@ from said.native import meaning_anchors, prosody_transfer, runtime, sources
 from said.core import model_readiness as ready
 
 
+def test_take_reopens_with_reference_during_processing_failure(tmp_path,monkeypatch):
+    import os
+    import threading
+    from said.ui.project_create import BrowserProjects
+    from said.ui.server import make_server
+    from said.ui.sound_studio import SoundStudio
+    if os.name!="nt" or not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+                               for key in ("ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    pw = pytest.importorskip("playwright.sync_api")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    wav = tmp_path/"take.wav"
+    with wave.open(str(wav),"wb") as stream:
+        stream.setparams((1,2,44100,0,"NONE","NONE"))
+        stream.writeframes(bytes(44100))
+    with make_server({},0) as server, pw.sync_playwright() as driver:
+        server.browser_projects = BrowserProjects(tmp_path,server.workspaces,server.games)
+        server.sound_studio = SoundStudio(tmp_path)
+        browser = driver.chromium.launch(channel="msedge",headless=True)
+        worker = threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            context = browser.new_context()
+            def create():
+                page = context.new_page()
+                page.set_default_timeout(6000)
+                page.goto(server.url+("/?boot="+server.boot if server.boot else "/"))
+                page.evaluate("location.hash='#/projects'")
+                page.locator("button[value=game]").first.click()
+                page.locator(".local-take-open").first.click()
+                return page,page.locator("dialog.local-take-editor")
+            def saved():
+                with page.expect_download() as ev:
+                    dlg.get_by_text("Schnitt speichern",exact=True).click()
+                return json.loads(ev.value.path().read_bytes()[68:])
+            page,dlg = create()
+            dlg.get_by_label("Vertonung · WAV",exact=True).set_input_files(wav)
+            dlg.get_by_text("Take öffnen",exact=True).click()
+            data = saved()
+            data.update(format="said.take.3",voice=dict(active=True,automatic=False,match=True,
+                reference=data["inputs"][1],model="lava",room=True,texture=False,adaptive=False))
+            raw = json.dumps(data).encode()
+            cut = tmp_path/"test.saidtake"
+            cut.write_bytes(len(raw).to_bytes(4,"little")+hashlib.sha256(raw).hexdigest().encode()+raw)
+            page.close()
+            page,dlg = create()
+            page.route("**/api/sound-studio",lambda r:r.fulfill(status=503,json={"error":"failed"})
+                       if "voice_status" in (r.request.post_data or "") else r.continue_())
+            rec = dlg.locator(".take-reopen")
+            rec.locator("summary").click()
+            rec.locator("input").first.set_input_files([wav,cut])
+            rec.get_by_text("Schnitt öffnen",exact=True).click()
+            pw.expect(dlg).to_contain_text("Schnitt geladen")
+            assert saved()["voice"]==data["voice"]
+            dlg.get_by_text("Ganzen Take speichern",exact=True).click()
+            pw.expect(dlg).to_contain_text("Stimmverarbeitung zuerst abschließen")
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(5)
+
+
 def test_saved_local_gguf_rechecked_and_replaced(tmp_path, monkeypatch):
     from said.core.model_setup import ModelSetup
     path = tmp_path / "setup.json"

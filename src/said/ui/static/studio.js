@@ -1620,13 +1620,20 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
   const neural=el("select",{className:"voice-restoration"},
     el("option",{value:"off"},l(saidGermanCopy["studio.no_restoration"],"No restoration")),lavaChoice,mossChoice);
   const roleFile=el("input",{type:"file",accept:".wav,audio/wav"});
+  let pendingRecipe=null;
+  function needsFinish(){
+    return !!pendingRecipe || (autoVoice && (!polish || autoFailed));
+  }
   function voiceRecipe(){
+    if(pendingRecipe)return {...pendingRecipe};
     if(!polish && voiceOrigin!=="ai" && !autoVoice)return null;
     return {active:!!polish || autoVoice,automatic:autoVoice,match:match.checked,room:space.checked,
       texture:warmth.checked,adaptive:adapt.checked,model:neural.value,reference:polish?.reference??null};
   }
   function restoreRecipe(v){
+    pendingRecipe=v?.active && !wasFinished ? {...v}:null;
     if(!v || wasFinished)return;
+    if(pendingRecipe)discardVoice.hidden=false;
     autoVoice=v.active && v.automatic && ["unknown","ai"].includes(voiceOrigin);
     if(!v.reference)roleFile.value="";
     match.checked=v.match;
@@ -1639,10 +1646,12 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
   const option=(box,title)=>el("label",{className:"inline"},box,title);
   const processVoice=button(l(saidGermanCopy["studio.process_voice"],"Process voice"),finishVoice,{className:"primary"});
   const discardVoice=button(l(saidGermanCopy["studio.remove_processing"],"Remove processing"),()=>{
+    pendingRecipe=null;
     autoVoice=autoFailed=false;
     discardVoice.hidden=true;
     aiTake.checked=false;
     clearFinish();
+    finishStatus.textContent=l(saidGermanCopy["studio.processing_removed"],"Processing removed");
     processVoice.focus();
   },{hidden:true});
   const beforeVoice=button(l(saidGermanCopy["studio.before"],"Before"),()=>play("P"),{disabled:true,"aria-pressed":"false"});
@@ -1699,7 +1708,7 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
   const sceneRun=button(l(saidGermanCopy["studio.build_spatial_preview"],"Build spatial preview"),async()=>{
     if(sceneRun.disabled || !currentTake())return;
     invalidateScene();
-    if(pendingFinish || (autoVoice && (!polish || autoFailed))){
+    if(pendingFinish || needsFinish()){
       sceneInfo.textContent=l(saidGermanCopy["studio.finish_voice_processing_first_"],"Finish voice processing first.");
       return;
     }
@@ -1902,6 +1911,7 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
       const buffer=await voiceBuffer(data,clean);
       if(!valid())return;
       sound.stop();
+      pendingRecipe=null;
       autoFailed=false;
       if(autoVoice)Object.assign(data.report,{automatic:true,origin:voiceOrigin==="ai"?"receipt":"declared",input_file_sha256:inputHashes[1]});
       polish={key,buffer,clean,report:data.report,reference,ref};
@@ -1915,7 +1925,7 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
           l(saidGermanCopy["studio._no_usable_cutoff_skipped_model"]," · No usable cutoff, skipped model"):"")+" · "+
         data.report.sibilant_frames+l(saidGermanCopy["studio._sibilant_frames"]," sibilant frames");
     }catch(error){
-      if(valid() && autoVoice){autoFailed=true;discardVoice.hidden=false;}
+      if(valid() && (pendingRecipe || autoVoice)){autoFailed=true;discardVoice.hidden=false;}
       if(valid())finishStatus.textContent=error.message==="voice_reference"?
         l(saidGermanCopy["studio.choose_an_isolated_voice_wav_at_24_khz_or_higher_up_"],
           "Choose an isolated voice WAV at 24 kHz or higher up to 60 seconds, or turn off matching."):
@@ -1938,7 +1948,7 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
   async function saveTake(selection,transfer=false) {
     if(!standalone || !custom || !currentTake() || !mix || adding || modal?.open) return;
     if(pendingFinish){exportStatus.textContent=l(saidGermanCopy["studio.wait_for_voice_processing_"],"Wait for voice processing.");return;}
-    if(autoVoice && (!polish || autoFailed)){
+    if(needsFinish()){
       voiceBox.open=true;
       exportStatus.textContent=l(saidGermanCopy["studio.complete_voice_processing_first_"],"Complete voice processing first.");
       return;
@@ -2479,7 +2489,7 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
     const file = (label, accept) => el("input", {type: "file", accept, "aria-label": label});
     const picture = file("Video", "video/mp4,video/webm");
     const source = file("O-Ton", "audio/wav");
-    const translated = file(saidGermanCopy["studio.control_20"], "audio/wav");
+    const translated = file(standalone?l(saidGermanCopy["studio.dub_wav"],"Dub · WAV"):saidGermanCopy["studio.control_20"], "audio/wav");
     const other = file("Alternative Einsprechung", "audio/wav");
     const feedback = el("small", {role: "status"});
     const loadLocal=button(standalone?l(saidGermanCopy["studio.open_take"],"Open take"):saidGermanCopy["studio.control_21"],()=>load([picture,source,translated,other].map(input=>input.files[0])));
@@ -2612,16 +2622,18 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
         heading.scrollIntoView({block:"start"});
         if(autoInput) await fillGaps({...autoInput,video:movie?probe:null},audio[1]);
         if((autoVoice || initial?.voice?.active) && currentTake()){
+          const ticket=finishGeneration;
           voiceBox.open=true;
           try{
             const ready=await request("/api/sound-studio",{action:"voice_status"});
-            if(!currentTake())return;
+            if(!currentTake() || ticket!==finishGeneration)return;
             lavaChoice.disabled=!ready.lava;
             mossChoice.disabled=!ready.moss;
             neural.value=initial?.voice?.model??(ready.lava?"lava":"off");
             await finishVoice();
             if(!ready.lava && !initial?.voice && polish)finishStatus.textContent+=l(saidGermanCopy["studio._lavasr_missing_no_high_frequency_restoration"]," · LavaSR missing, no high-frequency restoration");
           }catch{
+            if(!currentTake() || ticket!==finishGeneration)return;
             autoFailed=true;
             discardVoice.hidden=false;
             finishStatus.textContent=l(saidGermanCopy["studio.automatic_processing_unavailable_retry_"],"Automatic processing unavailable. Retry.");
@@ -2649,7 +2661,8 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
       }
     }
     function reopenDraft() {
-      const draft=file(l(saidGermanCopy["studio.edit_file"],"Edit file"),".saidtake");
+      const draft=file(l(saidGermanCopy["studio.edit_file"],"Edit file"),".saidtake,.wav");
+      draft.multiple=true;
       const wavs=file(l(saidGermanCopy["studio.voice_files"],"Voice files"),".wav");
       wavs.multiple=wavs.hidden=true;
       const addFiles=button(l(saidGermanCopy["studio.add_voice_files"],"Add voice files"),()=>wavs.click());
@@ -2678,24 +2691,34 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
         if(!busy) feedback.textContent="";
         status.textContent="";
         show();
-        const f=draft.files[0];
-        if(!f) return;
+        const batch=Array.from(draft.files);
+        if(!batch.length)return;
+        const edits=batch.filter(f=>f.name.toLowerCase().endsWith(".saidtake"));
+        if(edits.length!==1 || batch.length>5){
+          status.textContent=l("Eine .saidtake-Datei und bis zu vier WAVs auswählen.","Select one .saidtake file and up to four WAVs.");
+          return;
+        }
+        const f=edits[0];
         try {
           const ids=await draftRoles(f);
           if(!currentTake() || ticket!==serial) return;
           chosen=f;
           roles=ids;
-          addFiles.disabled=wavs.disabled=false;
-          show();
+          if(batch.length>1)await matchFiles(batch.filter(file=>file!==f));
+          else{
+            addFiles.disabled=wavs.disabled=false;
+            show();
+          }
         } catch {
           if(ticket===serial) status.textContent=l(saidGermanCopy["studio.invalid_edit_file_"],"Invalid edit file.");
         }
       };
-      wavs.onchange=async()=>{
-        const ticket=++serial, batch=Array.from(wavs.files);
-        fileRevision++;
+      wavs.onchange=()=>matchFiles(Array.from(wavs.files));
+      async function matchFiles(batch){
         wavs.value="";
-        if(!roles || !batch.length) return;
+        if(!roles || !batch.length)return;
+        const ticket=++serial;
+        fileRevision++;
         if(!busy) feedback.textContent="";
         addFiles.disabled=wavs.disabled=open.disabled=true;
         status.textContent=l(saidGermanCopy["studio.checking_wav_files_"],"Checking WAV files …");
@@ -2717,8 +2740,8 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
         }
       };
       return el("details",{className:"take-reopen"},el("summary",{},l(saidGermanCopy["studio.reopen_saved_edits"],"Reopen saved edits")),
-        el("small",{},l(saidGermanCopy["studio.choose_the_saidtake_file_then_the_wavs_separately_or"],
-          "Choose the .saidtake file, then the WAVs separately or together. SAID matches roles by file contents. Video remains optional.")),
+        el("small",{},l("Schnittdatei und WAVs gemeinsam auswählen oder WAVs nachreichen. SAID prüft den Inhalt. Vergleiche den Wortlaut mit der aktuellen Übersetzung.",
+          "Select the edit file and WAVs together or add WAVs later. SAID checks file contents. Compare the recording with the current translation.")),
         field(l(saidGermanCopy["studio.edit_file"],"Edit file"),draft),addFiles,wavs,list,status,open);
     }
     function bookmarkedReference(){

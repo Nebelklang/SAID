@@ -1196,6 +1196,10 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         const revision=page.revision;
         if(!item.text || data.text!==item.text || state.edits.has(item.id))throw Error("stale");
         if(data.text.length>400)throw Error("invalid_preview");
+        if(data.reference?.scene && item.interval){
+          const duration=Math.round(item.interval.end_ms-item.interval.start_ms);
+          if(duration>=50 && duration<=30000)data.reference.window_ms=duration;
+        }
         const result=await request(path,{...data,action:"speech_preview",revision,id:item.id});
         if(page?.revision!==revision)throw Error("stale");
         if(desk)result.openTake=async(trigger,blob,active)=>{
@@ -1208,6 +1212,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
           trigger.disabled=false;
           return desk.attach(trigger,blob,identity,label,blob,true,true);
         };
+        if(item.interval)result.window_ms=item.interval.end_ms-item.interval.start_ms;
         return result;
       },input):null;
     let checked=null,context=null;
@@ -1331,7 +1336,13 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       }
       finally{busy=false;list.inert=tools.inert=footer.inert=false;if(save.isConnected && !save.disabled)save.focus({preventScroll:true});if(focusTarget)queueMicrotask(panel.jump);}
     }
-    return el("article",{className:"stack"},el("small",{},item.id),el("strong",{},item.source),personal(item),
+    return el("article",{className:"stack"},el("small",{},item.id),
+      item.interval && el("strong",{className:"cue-interval"},[
+        item.interval.manual?l("Eigene Zeile","Your line"):item.interval.estimated?l("Erkannt","Estimated"):l("Vorlage","Source"),
+        item.interval.speaker,at(item.interval.start_ms)+" – "+at(item.interval.end_ms)].filter(Boolean).join(" · ")),
+      el("strong",{},item.source),personal(item),
+      item.interval && ws.source_locale===ws.target_locale && !item.text && !draft &&
+        button(l("Originaltext als Entwurf","Use source as draft"),()=>insert(item.source)),
       unitNotes(item),markers,recordings(item,caption),
       item.preserve_target && el("div",{className:"xliff-preserve"},l(
         saidGermanCopy["text-editor.additional_xliff_status_you_can_review_this_translat"],
@@ -1342,6 +1353,13 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       item.reference!=null && el("aside",{className:"stack external-reference"},
         el("small",{},l(saidGermanCopy["text-editor.previous_translation_unchecked"],"Previous translation · unchecked")),
         el("span",{dir:"auto"},item.reference),
+        item.revision_flags?.length>0 && el("small",{className:"revision-note"},
+          l("Gespeicherte Fassung","Saved version")+" · "+item.revision_flags.map(code=>({
+            same_as_reference:l("Wortlaut wie bisher","Same wording as before"),
+            same_as_source:l("Wortlaut wie im Original","Same wording as source"),
+            minor_reference_edit:l("Nur kleine Änderungen","Minor edits only"),
+            color_codes_changed:l("Farbcodes weichen vom Original ab","Color codes differ from source")
+          })[code]).join(" · ")) ,
         !!item.reference_issues?.length && el("ul",{className:"agent-warning reference-issues"},
           item.reference_issues.map(code=>el("li",{},modIssueLabel(code,l)))),
         !item.text && !!item.reference.trim() && copy),

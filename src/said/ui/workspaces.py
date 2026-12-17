@@ -300,7 +300,8 @@ class Workspace:
                 **({"subtitle": subtitle} if subtitle else {}),
                 **({"cover": True} if self.cover else {}),
                 **({"steam_app_id": self.steam_app_id} if self.steam_app_id and os.getenv("SAID_STEAM_LIBRARYCACHE")
-                   and not self.start else {}),
+                   and (not self.start or (start.get("medium") == "game" and
+                        all(start.get(k) == self.start.get(k) for k in ("work","game","edition")))) else {}),
                 **({"scene_register": True} if self.scene_register and self.kind == "project" else {}),
                 **({"source_name": source_name} if source_name else {})}
 

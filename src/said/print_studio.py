@@ -438,10 +438,14 @@ def validate(doc):
                     "source",
                     "target",
                     "font",
+                    "speaker",
                     "recognizer",
                     "confidence",
                 }
             )
+            if "speaker" in row:
+                check(isinstance(row["speaker"], str) and len(row["speaker"]) <= 64
+                      and all(c.isprintable() for c in row["speaker"]))
             if "recognizer" in row:
                 check(row["recognizer"] in ("pp-ocrv6", "pp-ocrv6-vertical"))
             if "confidence" in row:
@@ -513,6 +517,7 @@ def validate(doc):
                         "paper",
                         "background",
                         "inset",
+                        "speaker",
                         "recognizer",
                         "confidence",
                     }

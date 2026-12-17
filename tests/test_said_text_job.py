@@ -304,3 +304,22 @@ def test_import_main_does_not_run_cli():
         capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
     assert result.stdout == 'imported\n'
+
+
+def test_complete_retranslation(tmp_path):
+    source, old = tmp_path / "source.json", tmp_path / "old.json"
+    previous = "Dies ist eine sehr lange Zeile aus der alten Version des Spiels."
+    source.write_text(json.dumps({"a":"Start", "b":"<color=red>Red</color>", "c":"Go", "d":"Long line", "e":"End"}))
+    old.write_text(json.dumps({"c":"Los", "d":previous}))
+    root = tmp_path / "job"
+    jobs.create_job(root, source, "json", "en", "de", old)
+    jobs.accept(root, {"a":"Start", "b":"<color=blue>Rot</color>", "c":"Los!", "d":previous.replace("Spiels","Spiel")}, "editor")
+    report = jobs.checked_state(root, retranslate=True)
+    assert report["coverage"]["missing"] == 1
+    assert report["retranslation_review"] == {"a":["same_as_source"], "b":["color_codes_changed"],
+                                               "c":["same_as_reference"], "d":["minor_reference_edit"]}
+    jobs.accept(root, {"e":"Ende"}, "editor")
+    assert jobs.checked_state(root, require_complete=True)["ok"]
+    assert jobs.checked_state(root, retranslate=True)["check_id"] is None
+    jobs.accept(root, {"a":"Anfang","b":"<color=red>Rot</color>", "c":"Weiter", "d":"Eine lange Zeile"}, "editor")
+    assert jobs.checked_state(root, retranslate=True)["check_id"]

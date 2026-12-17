@@ -436,6 +436,32 @@ def _choices(doc, cursor, index, source, language, mapping):
     }
 
 
+def _reading_context(doc, cursor):
+    """Use only saved readings. Never infer a speaker from a bubble position."""
+    if not doc["pages"]:
+        return []
+    rtl = doc.get("direction") in ("rtl", "vertical")
+    ordered = []
+    for page in range(max(0, cursor-1), min(len(doc["pages"]), cursor+2)):
+        if str(page) in doc.get("pending", {}):
+            continue
+        rows = doc["edits"].get(str(page), [])
+        remaining = sorted(enumerate(rows), key=lambda pair: pair[1].get("y", 0))
+        offset = 0
+        while offset < len(remaining):
+            first = remaining[offset][1]
+            cutoff = first.get("y", 0) + max(1, first.get("h", 1) // 2)
+            start = offset
+            while offset < len(remaining) and remaining[offset][1].get("y", 0) < cutoff:
+                offset += 1
+            band = remaining[start:offset]
+            for i, r in sorted(band, key=lambda pair: pair[1].get("x", 0), reverse=rtl):
+                if r.get("source", "").strip():
+                    ordered.append(dict(page=page+1, index=i, source=r["source"],
+                                        target=r.get("target", ""), speaker=r.get("speaker", "")))
+    return ordered
+
+
 def _translate(doc, translator, language, requested, *, batch=False):
     if language not in SOURCES:
         raise ValueError("Unsupported source")
@@ -455,6 +481,8 @@ def _translate(doc, translator, language, requested, *, batch=False):
             pending, source_language=SOURCES[language], target_language="deu_Latn"
         )
     results = []
+    readings = _reading_context(doc, requested[0][0]) if requested else []
+    positions = {(r["page"]-1, r["index"]): n for n, r in enumerate(readings)}
     for cursor, index, source, parts in requested:
         item = _choices(doc, cursor, index, source, language, mapping)
         if batch and len(source) > SHORT_PASSAGE:
@@ -469,6 +497,15 @@ def _translate(doc, translator, language, requested, *, batch=False):
             if combined != item["choices"][0]:
                 item["sentence_count"] = len(parts)
                 item["choices"].insert(0, combined)
+        pos = positions.get((cursor, index))
+        if pos is not None:
+            item["reading_context"] = readings[max(0, pos-3):pos+4]
+            role = readings[pos]["speaker"].strip()
+            matches = {r["target"].strip() for r in readings
+                       if role and r["speaker"].strip() == role and r["source"].strip() == source
+                       and r["target"].strip() and (r["page"]-1, r["index"]) != (cursor, index)}
+            if len(matches) == 1:
+                item["role_wording"] = matches.pop()
         results.append(item)
     return results
 

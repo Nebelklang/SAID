@@ -152,8 +152,11 @@ def test_game_folder_browser(tmp_path, monkeypatch, menus):
             panel = page.locator(".disc-import")
             pick = panel.locator(".disc-source button")
             pick.click()
-            panel.get_by_role("button", name="Auswahl im Ordner nutzen").click(timeout=5000)
-            pw.expect(panel).to_contain_text("Ordner direkt genutzt")
+            # Import runs asynchronously after the folder selection is acknowledged.
+            with page.expect_response("**/api/project-external") as preview:
+                panel.get_by_role("button", name="Auswahl im Ordner nutzen").click(timeout=5000)
+                pw.expect(panel).to_contain_text("Ordner direkt genutzt")
+            assert preview.value.ok
             external = page.locator(".external-import")
             pw.expect(external).to_contain_text("Hello")
             pw.expect(page.locator(".start-steps")).to_contain_text("Vorschau prüfen")
@@ -558,3 +561,93 @@ def test_key_with_format_hint_is_rejected_inside_structure_hash_note():
     assert not result["ok"]
     note["note"] = "Structure fingerprint (hex): " + "0123456789abcdef" * 4
     assert profiles.validate(profile)["ok"]
+
+
+def test_single_game_not_steam_library(tmp_path, monkeypatch):
+    from said.ui import disc_session
+
+    steam = tmp_path / "Steam"
+    common = steam / "steamapps" / "common"
+    game = common / "Example Game"
+    audio = game / "Content" / "Voices"
+    audio.mkdir(parents=True)
+    with wave.open(str(tmp_path / "line.wav"), "wb") as stream:
+        stream.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        stream.writeframes(bytes(320))
+    sample = (tmp_path / "line.wav").read_bytes()
+    for i in range(600):
+        (audio / f"{i}.WAV").write_bytes(sample)
+    session = disc_session.DiscSession(None, tmp_path / "output")
+    session.picker = True
+    (audio / "0.txt").write_text("Hello")
+    (audio / "0.de.txt").write_text("Hallo")
+    for folder in (game, common, common.parent, steam):
+        monkeypatch.setattr(disc_session, "choose", lambda kind: str(folder))
+        if folder == game:
+            result = session.action({"pick": "game"})
+            assert result["groups"][0]["id"] == "audio"
+            assert result["groups"][0]["files"] == 600
+            rev = result["revision"]
+            page = session.action({"revision": rev, "voices": 0})
+            assert page["total"] == 600 and len(page["rows"]) == 50
+            first = page["rows"][0]
+            assert (first["source"], first["target"]) == ("Hello", "Hallo")
+            assert session.action({"revision": rev, "voice": first["id"]})["wav"]
+            assert len(session.action({"revision": rev, "voices": 599})["rows"]) == 1
+            change = dict(revision=rev, line=first["id"], source="Hello", target="Guten Tag",
+                          version=0, prepare="")
+            assert session.action(change)["version"] == 1
+            reopened = disc_session.DiscSession(game, tmp_path / "output")
+            reopened.picker = True
+            rows = reopened.action({"revision": reopened.current.revision, "voices": 0})["rows"]
+            assert rows[0]["target"] == "Guten Tag"
+            with pytest.raises(ValueError, match="line_conflict"):
+                session.action(change)
+            for field, invalid in (("source", "a"*401), ("version", True), ("line", False), ("prepare", "bad")):
+                with pytest.raises(ValueError, match="invalid_disc_groups"):
+                    session.action({**change,field:invalid})
+            assert session.action({**change,"version":1,"prepare":"en"})["target"] == "Guten Tag"
+            assert session.action({"revision":rev,"voices":"release"}) == {"released":True}
+            assert session._asr is None and session._print_translator == (None,None)
+            with pytest.raises(ValueError):
+                session.action({"revision":rev,"voices":"release"}, project=True)
+            with pytest.raises(ValueError,match="disc_changed"):
+                session.action({**change,"revision":"old","version":2})
+            assert session.action({"revision":rev,"voices":0})["rows"][0]["version"] == 2
+            for bad in ({"voices": -1}, {"voice": -1}, {"voices": True}, {"revision": "old", "voice": first["id"]}):
+                with pytest.raises(ValueError):
+                    session.action({"revision": rev, **bad})
+        else:
+            with pytest.raises(ValueError, match="steam_library"):
+                session.action({"pick": "game"})
+    selection = {"revision": result["revision"], "groups": ["audio"]}
+    assert session.action(selection)["reused"]
+    assert session.action(selection, project=True)["groups"] == ["audio"]
+    assert len(list(audio.glob("*.WAV"))) == 600
+    assert all(f.read_bytes() == sample for f in audio.glob("*.WAV"))
+    assert (audio / "0.txt").read_text() == "Hello"
+    assert (audio / "0.de.txt").read_text() == "Hallo"
+
+
+@pytest.mark.parametrize("folder", ["Example Game", "../outside", r"..\outside", "missing", "C:outside", "CON"])
+def test_steam_manifest(tmp_path, folder):
+    from said.ui.disc_session import DiscSession
+
+    apps = tmp_path / "steamapps"
+    game = apps / "common" / "Example Game"
+    game.mkdir(parents=True)
+    (game / "voices.archive").write_bytes(b"fixture")
+    manifest = apps / "appmanifest_123.acf"
+    body = '"AppState"\n{\n"appid" "123"\n"installdir" "' + folder + '"\n"nested"\n{\n"installdir" "ignore"\n}\n}'
+    manifest.write_text(body, encoding="utf-8-sig")
+    session = DiscSession(None, tmp_path / "output")
+    if folder == game.name:
+        disc = session.open(manifest)
+        assert disc.path == game and "archives" in disc.groups
+    else:
+        with pytest.raises(ValueError, match="steam_manifest"):
+            session.open(manifest)
+    for invalid in (body.replace('"123"', '"321"'), body[:-1], body[:-1] + '"installdir" "other"\n}'):
+        manifest.write_text(invalid, encoding="utf8")
+        with pytest.raises(ValueError, match="steam_manifest"):
+            session.open(manifest)

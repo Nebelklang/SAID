@@ -309,6 +309,16 @@ dialog > * + * { margin-block-start: .55rem }
 .spectrogram-figure small { white-space: nowrap; font-variant-numeric: tabular-nums }
 
 .alpha-start { inline-size: min(100%, 53rem) }
+.script-cue {
+  display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,2fr);
+  gap:.35rem .65rem; align-items:end; padding-block:.7rem; border-top:1px solid currentColor;
+}
+.script-cue > :nth-child(4) {grid-column:span 2}
+.script-cue input {width:100%; min-width:0}
+@media(max-width:650px){
+  .script-cue {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .script-cue > :nth-child(n+3) {grid-column:1/-1}
+}
 .alpha-start-fields, .alpha-start-preview {
   display: grid; align-items: end; gap: .45rem .6rem; min-inline-size: 0;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
@@ -2207,3 +2217,24 @@ body:has(#startup) .shell {display:block}
   .game-mix:has(.tracks:not([hidden])) .mix-bar input{padding:0;min-height:26px;height:26px}}
 @media(max-height:620px) and (min-width:600px){.tracks{grid-column:1/-1}}
 
+
+.browser-start fieldset:has(> .game-voice-batch[open]:not([hidden])) > fieldset,
+.browser-start:has(.game-voice-batch[open]:not([hidden])) .start-steps {display:none!important}
+.game-voice-batch summary {font-weight:650;cursor:pointer;padding:.65rem}
+.game-voice-batch[open] {padding:.75rem}
+.game-voice-batch[open]>:is(small,label,button,progress,p):not([hidden]) {display:block;margin:.75rem 0}
+.game-voice-batch[open]>label {font-weight:600}
+.game-voice-batch input {width:100%;min-width:0;margin-top:.4rem;font-weight:400}
+.game-voice-batch[open]>button:not([hidden]) {width:100%}
+.game-voice-batch[open]>button:nth-of-type(2) {background:var(--primary,#125749);color:white}
+.game-voice-batch [role=status] {overflow-wrap:anywhere}
+
+.game-dialogues {padding:.75rem;border-inline-start:3px solid #38aa91}
+.game-dialogues select {min-width:0;flex:1}
+.game-dialogues audio {width:100%}
+.voice-focus:has(> .disc-import:not([hidden]) .game-dialogues:not(.expanded) fieldset) > :not(.disc-import),
+.voice-focus .disc-import :has(> .game-dialogues:not(.expanded) fieldset) > :not(.game-dialogues) {display:none!important}
+.voice-focus .game-dialogues {min-width:0;border:0;padding:0}
+.game-dialogues fieldset {min-inline-size:0;border:0;padding:0;margin:0}
+.game-dialogues .voice-more {background:transparent;color:var(--mint);justify-self:start}
+.game-dialogues fieldset > button:last-child {background:#115643;color:white}

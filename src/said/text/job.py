@@ -682,13 +682,57 @@ def _check_id(job, config):
                     export_revision(job), _answers(job), personal])
 
 
-def checked_state(job, *, require_complete=False):
+def retranslation_flags(source, target, old):
+    import re
+    from difflib import SequenceMatcher
+    colors = re.compile(r"</?color(?:[ =][^<>]*|\([^<>]*\))?>|<#[0-9a-f]{6,8}>|\[(?:[0-9a-f]{6,8}|-)\]", re.I)
+
+    def wording(value):
+        return " ".join(re.findall(r"\w+", colors.sub("", value).casefold()))
+
+    reasons = []
+    if colors.findall(source) != colors.findall(target):
+        reasons.append("color_codes_changed")
+    new = wording(target)
+    if new and new == wording(source):
+        reasons.append("same_as_source")
+    if old and new:
+        previous = wording(old)
+        if previous == new:
+            reasons.append("same_as_reference")
+        elif 40 <= len(previous) <= 1500 and len(new) <= 1500 and SequenceMatcher(
+                None, previous, new).ratio() >= 0.94:
+            reasons.append("minor_reference_edit")
+    return reasons
+
+
+def _retranslation_review(job, report):
+    accepted = read_state(job, "translations").get("translations", {})
+    flagged = {}
+    for row in _rows(job):
+        key = row["id"]
+        if key not in accepted:
+            continue
+        target = accepted[key]["text"]
+        source, old = row["source"], row.get("reference")
+        reasons = retranslation_flags(source, target, old)
+        if reasons:
+            flagged[key] = reasons
+    report["retranslation_review"] = flagged
+    if flagged:
+        report["ok"] = False
+        report["errors"].append(f"{len(flagged)} entries need review. Keep verified names intact.")
+
+
+def checked_state(job, *, require_complete=False, retranslate=False):
     """Guide a client without treating a successful partial validation as delivery."""
     from said.core.bible import STATE as BIBLE_STATE
     job = Path(job)
     _config(job)  # Do not create a directory for an unknown job.
     with project_lock(job, 'text-check', write_status=False, thread_wait=2.0):
-        report = check(job, require_complete=require_complete)
+        report = check(job, require_complete=require_complete or retranslate)
+        if retranslate:
+            _retranslation_review(job, report)
         check_id = None
         if not report['source_fresh']:
             action = 'review_source'
@@ -698,9 +742,11 @@ def checked_state(job, *, require_complete=False):
             action = 'review_translations'
         elif report['coverage']['missing']:
             action = 'complete_translations'
+        elif report.get('retranslation_review'):
+            action = 'review_translations'
         elif not report['ok'] or not report['coverage']['total']:
             action = 'review_job'
-        elif not require_complete:
+        elif not (require_complete or retranslate):
             action = 'check_complete'
         else:
             try:

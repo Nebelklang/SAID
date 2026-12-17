@@ -238,6 +238,12 @@ def test_preview_checks_output_and_uses_selected_model(tmp_path, monkeypatch):
     def run(cmd, **kwargs):
         assert cmd[cmd.index("--model")+1] == str(model)
         assert cmd[cmd.index("--max-tokens")+1] == "43"
+        if "--voice-ref" in cmd:
+            assert cmd[cmd.index("--text-chunk-size")+1] == "128"
+            assert cmd[cmd.index("--text-chunk-mode")+1] == "endline"
+            assert cmd[cmd.index("--text")+1].endswith("[language: de] [audio tokens: 26]")
+        else:
+            assert "--text-chunk-mode" not in cmd
         with wave.open(cmd[cmd.index("--out")+1],"wb") as w:
             w.setparams((1,2,44100,0,"NONE",""))
             w.writeframes(b"\0\1"*2048)
@@ -246,6 +252,11 @@ def test_preview_checks_output_and_uses_selected_model(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.subprocess,"run",run)
     result = runtime.render(model,"Hello",seconds=2,root=tmp_path)
     assert result["samples"] == 2048 and result["variant"] == "q3" and result["review_required"]
+    import base64
+    reference = dict(scene=True,words="Hello",pcm=base64.b64encode(b"\1\0"*16000).decode())
+    reference["target_locale"] = "de"
+    monkeypatch.setattr(runtime,"scene_direction",lambda ref,line:(line,{"window_ms":1000,"delivery":"unmeasured"}))
+    assert runtime.render(model,"Hallo",seconds=2,root=tmp_path,reference=reference)["frames"] == 1
     assert not list(tmp_path.glob("voice-*"))
 
 
@@ -335,4 +346,229 @@ def test_local_layout_ignores_filename(tmp_path, speech, monkeypatch):
         path.write_bytes(bad)
         with pytest.raises(ValueError, match="unknown_drama_model"):
             runtime.identify(path, _verified=verified)
+
+
+
+def test_voice_reference_is_bounded_local_pcm(tmp_path):
+    import base64
+    pcm = b"\x01\x00" * 16000
+    payload = dict(words="Hello", pcm=base64.b64encode(pcm).decode())
+    assert runtime.reference_args(None, tmp_path) == []
+    args = runtime.reference_args(payload, tmp_path)
+    assert args == ["--voice-ref", str(tmp_path / "reference.wav"), "--reference-text", "Hello"]
+    with wave.open(args[1]) as f:
+        assert (f.getframerate(), f.getnchannels(), f.readframes(16000)) == (16000, 1, pcm)
+    for change in ({"pcm":"!"}, {"words":"--bad"}, {"words":""}, {"path":"unsafe"},
+                   {"pcm":"A"*220004}, {"pcm":"A"*48000}):
+        with pytest.raises(ValueError, match="invalid_reference"):
+            runtime.reference_args(payload | change, tmp_path)
+
+
+def test_registered_game_art_does_not_follow_renamed_work(tmp_path, monkeypatch):
+    from said.ui.workspaces import Workspace, bible
+    start = dict(medium="game", work="Test", edition="First", game="demo")
+    ws = Workspace(tmp_path, start=start, steam_app_id="123")
+    monkeypatch.setenv("SAID_STEAM_LIBRARYCACHE", str(tmp_path))
+    monkeypatch.setattr(bible, "_current", lambda root: None)
+    assert ws.metadata()["steam_app_id"] == "123"
+    monkeypatch.setattr(bible, "_current", lambda root: {"content":{"production":{"work":"Other"}}})
+    assert "steam_app_id" not in ws.metadata()
+
+
+def test_direction_keeps_unrelated_reference_plain():
+    assert runtime.scene_direction({"scene":False}, "Stay here") == ("Stay here", {})
+
+
+def test_direction_requires_active_ending(monkeypatch):
+    import base64
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("parselmouth")
+    from said.native import prosody_transfer as pt
+    data = {"active":np.ones(200,bool),"level":np.zeros(200),"st":np.zeros(200)}
+    monkeypatch.setattr(pt,"tracks",lambda *a: data)
+    ref = {"scene":True,"pcm":base64.b64encode(bytes(64000))}
+    line = "Bleib bitte hier!"
+    assert runtime.scene_direction(ref,line)[0] == line
+    data["st"][140:] = np.nan
+    result, plan = runtime.scene_direction(ref,line)
+    assert result == "Bleib bitte <whisper>hier!</whisper>"
+    assert plan["window_ms"] == 2000
+    data["active"][145:] = False
+    assert runtime.scene_direction(ref,line)[0] == line
+
+
+def test_scene_selects_complete_take_before_short_fragment():
+    row = dict(samples=44100, rate=44100, render_seconds=2, window_ms=1000, reached_limit=True)
+    other = dict(row, samples=43000, reached_limit=False)
+    result = runtime.select_scene([row,other])
+    assert result["samples"] == 43000 and result["attempts"] == 2
+    assert row["samples"] == 44100
+
+
+def test_scene_transfer_uses_confirmed_phrase_only(monkeypatch):
+    import base64
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("parselmouth")
+    from said.native import prosody_transfer as pt
+    data = {"active":np.ones(200,bool),"level":np.zeros(200),"st":np.zeros(200)}
+    data["st"][140:] = np.nan
+    monkeypatch.setattr(pt,"tracks",lambda *a: data)
+    ref = {"scene":True,"pcm":base64.b64encode(bytes(64000)), "words":"The night is cold",
+           "anchor":["cold","sehr kalt"]}
+    text = "Es ist sehr kalt!"
+    spoken,plan = runtime.scene_direction(ref,text)
+    assert plan["anchor_used"] and spoken == "Es ist <whisper>sehr kalt!</whisper>"
+    assert runtime.scene_direction(ref, "Sehr kalt ist es hier")[1]["delivery"] == "ambiguous"
+
+
+def test_scene_duration_keeps_dry_audio():
+    import base64, io, math, struct
+    pytest.importorskip("parselmouth")
+    out = io.BytesIO()
+    with wave.open(out,"wb") as stream:
+        stream.setparams((1,2,44100,0,"NONE","NONE"))
+        stream.writeframes(b"".join(struct.pack("<h",int(9000*math.sin(i/50))) for i in range(48510)))
+    row = dict(audio=base64.b64encode(out.getvalue()).decode(), samples=48510, rate=44100,
+               window_ms=1000, reached_limit=False, render_seconds=2)
+    result = runtime.select_scene([row])
+    assert result["dry_audio"] == row["audio"]
+    with wave.open(io.BytesIO(base64.b64decode(result["audio"]))) as stream:
+        assert stream.getnframes() == 44100
+    assert "tempo" not in runtime.select_scene([dict(row, window_ms=500)])
+
+
+def test_heavy_fit_never_automatic(tmp_path):
+    import base64, io, math, struct
+    pytest.importorskip("parselmouth")
+    out = io.BytesIO()
+    with wave.open(out,"wb") as stream:
+        stream.setparams((1,2,44100,0,"NONE","NONE"))
+        stream.writeframes(b"".join(struct.pack("<h",int(9000*math.sin(i/50))) for i in range(66150)))
+    row = dict(audio=base64.b64encode(out.getvalue()).decode(), samples=66150, rate=44100,
+               window_ms=1000, reached_limit=False, render_seconds=2)
+    assert "tempo" not in runtime.select_scene([row])
+    guided = runtime.select_scene([row], {"scene": True})
+    assert "tempo" not in guided and guided["samples"] == 66150
+    assert guided["audio"] == row["audio"]
+    assert "tempo" not in runtime.select_scene([dict(row,reached_limit=True)], {"scene":True})
+
+
+def test_whisper_selection_penalizes_voiced_ending():
+    row = dict(rate=44100, samples=44100, window_ms=1000, reached_limit=False, render_seconds=2)
+    result = runtime.select_scene([dict(row,ending_distance=.8),dict(row,samples=42000,ending_distance=.1)])
+    assert result["samples"] == 42000
+
+
+def test_spoken_comparison_requires_both_meanings():
+    source = "Worse than my abuela, and she has cataracts."
+    draft = "Schlimmer als meine Oma und sie hat Katarakt."
+    assert meaning_anchors.spoken_german(source,draft) == "Schlimmer als Oma mit grauem Star."
+    for other in (source.replace("has","never had"), source.replace("she","he"),
+                  source.replace("cataracts","high blood pressure")):
+        assert meaning_anchors.spoken_german(other,draft) == draft
+
+
+def test_speech_tail_preserves_whisper_and_short_pauses():
+    pytest.importorskip("numpy")
+    raw = b"\x10\x04"*16000 + bytes(8000) + b"\x30\0"*1600
+    assert runtime.speech_end(raw+bytes(9600),16000) == len(raw)//2+1600
+    assert runtime.speech_end(raw+bytes(1600),16000) == len(raw)//2+800
+    assert runtime.speech_end(bytes(32000),16000) == 16000
+
+
+def test_remove_only_quiet_excess_preserves_original():
+    import base64, io
+    pytest.importorskip("numpy")
+    speech = b"\x34\x12"*8000
+    source = speech+bytes(3200)+speech
+    donor = speech+bytes(12800)+speech
+    out = io.BytesIO()
+    with wave.open(out,"wb") as w:
+        w.setparams((1,2,16000,0,"NONE","NONE"))
+        w.writeframes(donor)
+    row = dict(rate=16000,samples=len(donor)//2,window_ms=1120,reached_limit=False,
+               audio=base64.b64encode(out.getvalue()).decode())
+    result=runtime._fit_quiet(row,{"pcm":base64.b64encode(source)})
+    assert result["dry_audio"] == row["audio"]
+    with wave.open(io.BytesIO(base64.b64decode(result["audio"]))) as w:
+        assert w.readframes(w.getnframes()) == speech+bytes(3840)+speech
+
+
+def test_long_reference_only_for_scene(tmp_path):
+    import base64
+    payload = dict(words="Audio",pcm=base64.b64encode(b"\1\0"*160000).decode())
+    with pytest.raises(ValueError):
+        runtime.reference_args(payload,tmp_path)
+    assert runtime.reference_args(dict(payload,scene=True),tmp_path)[0]=="--voice-ref"
+
+
+def test_glossary_requires_unique_matching_endings():
+    from said.native.meaning_anchors import ending_pair
+    assert ending_pair("It's very cold.", "Es ist sehr kalt!") == ["very cold", "sehr kalt"]
+    assert ending_pair("Very cold!", "Die Kälte") is None
+    assert ending_pair("A heart attack", "Ein Herzinfarkt") == ["heart attack", "Herzinfarkt"]
+    assert ending_pair("A heart attack", "Ein Herzinfarkt gestern") is None
+    assert ending_pair("Very cold, very cold", "Sehr kalt!") is None
+
+
+def test_game_batch_without_video(tmp_path, monkeypatch):
+    import base64
+    import io
+    import os
+    import threading
+    import wave
+    from pathlib import Path
+    if os.name!="nt" or not any((Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").is_file()
+                              for k in ("ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA") if k in os.environ):
+        pytest.skip("Edge unavailable")
+    pw = pytest.importorskip("playwright.sync_api")
+    from said.ui.server import make_server
+    from said.ui.project_create import BrowserProjects
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    out = io.BytesIO()
+    with wave.open(out,"wb") as stream:
+        stream.setparams((1,2,16000,0,"NONE","NONE"))
+        stream.writeframes(b"\x01\x00"*16000)
+    wav = out.getvalue()
+    calls = []
+    def reply(route):
+        data = route.request.post_data_json
+        assert data["reference"]["scene"]
+        calls.append(data["text"])
+        route.fulfill(json=dict(audio=base64.b64encode(wav).decode(),samples=16000,rate=16000,window_ms=1000))
+    def session(route):
+        response = route.fetch()
+        route.fulfill(response=response,json={**response.json(),"model_setup":True})
+    with make_server({},0) as server,pw.sync_playwright() as driver:
+        server.browser_projects=BrowserProjects(tmp_path,server.workspaces,server.games)
+        browser=driver.chromium.launch(channel="msedge",headless=True)
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(viewport={"width":390,"height":844})
+            page.set_default_timeout(6000)
+            page.add_init_script("window.showDirectoryPicker=()=>navigator.storage.getDirectory()")
+            page.route("**/api/session",session)
+            page.route("**/api/drama-preview",reply)
+            page.goto(server.url+"/?boot="+server.boot+"#/projects")
+            page.locator(".start-types button[value=game]").click()
+            panel=page.locator(".game-voice-batch")
+            panel.locator(":scope > summary").click()
+            assert not page.locator(".browser-start button[type=submit]").first.is_visible()
+            panel.locator("input").first.set_input_files([dict(name=n,mimeType="audio/wav",buffer=wav)
+                                                         for n in ("A.wav","B.wav")])
+            for name in ("A.wav","B.wav"):
+                data = "Datei\tOriginal\tZiel\nA.wav\tHello\tHallo\n"+name+"\tYes\tJa"
+                panel.locator("input[type=file]").last.set_input_files(dict(name="x.tsv",mimeType="text/plain",buffer=data.encode()))
+                panel.locator("button").nth(1).click()
+                if name=="A.wav":
+                    assert not calls
+                    assert "3" in panel.locator("[role=status]").inner_text()
+            pw.expect(panel.locator("[role=status]")).to_contain_text("SAID-")
+            assert calls==["Hallo","Ja"]
+            assert page.evaluate("async()=>{let a=[];for await(let d of (await navigator.storage.getDirectory()).values())for await(let f of d.values())a.push(f.name);return a.sort()}")==["A.wav","B.wav"]
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(8)
 

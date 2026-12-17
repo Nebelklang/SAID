@@ -217,7 +217,7 @@ def media_tracks(path, *, with_chapters=False):
     """Inventory only. Container language tags never establish an original language."""
     fields = "stream=index,codec_type,codec_name,channels,sample_rate,time_base:stream_disposition=attached_pic:stream_tags=language,title"
     if with_chapters:
-        fields += ":chapter=time_base,start,end:chapter_tags=title"
+        fields += ":chapter=time_base,start,end:chapter_tags=title:format=duration"
     raw = _bounded_output([media_decoder(path, "ffprobe"), "-v", "error", "-of", "json", "-show_entries", fields,
                            *_container_input(path)], (2048 if with_chapters else 256) * 1024, 20)
     probe = json.loads(raw)
@@ -242,6 +242,14 @@ def media_tracks(path, *, with_chapters=False):
                        "format": formats.get(codec) if kind == "subtitle" else None})
     if not with_chapters:
         return tracks
+    try:
+        duration_ms = round(float(probe.get("format", {}).get("duration", 0))*1000)
+    except (ValueError,TypeError,OverflowError):
+        duration_ms = 0
+    if duration_ms > 0:
+        for track in tracks:
+            if track["type"]=="video":
+                track["duration_ms"] = duration_ms
     from fractions import Fraction
 
     chapters = []

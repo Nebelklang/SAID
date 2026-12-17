@@ -117,6 +117,7 @@ def build_parser(*, include_private=True):
     child.add_argument("--context-receipt", type=Path, help="Bind applied context receipts by unit ID")
     child = operation(text, "check", "Validate accepted entries and report missing translations", job=True)
     child.add_argument("--require-complete", action="store_true", help="Fail if any entry has no accepted translation")
+    child.add_argument("--retranslate", action="store_true", help="Require complete coverage and flag copied wording or altered color codes for review")
     child = operation(text, "export", "Export without overwriting an existing file", job=True)
     child.add_argument("--output", type=Path, required=True)
     child.add_argument("--require-complete", action="store_true",
@@ -619,7 +620,7 @@ def dispatch(args):
                 raise ValueError("Context receipts must be an object keyed by unit ID")
             return job.accept(args.job, _json(args.file), args.by, context_receipts=context_receipts)
         if args.command == "check":
-            return job.checked_state(args.job, require_complete=args.require_complete)
+            return job.checked_state(args.job, require_complete=args.require_complete or args.retranslate, retranslate=args.retranslate)
         if args.command == "export":
             return job.export(args.job, args.output, require_current_context=args.require_current_context,
                               require_ready=args.require_complete, check_id=args.check_id)

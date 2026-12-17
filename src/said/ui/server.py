@@ -1246,6 +1246,8 @@ class Handler(BaseHTTPRequestHandler):
             read_binary(self, size)
             return
         limit = 22 * 1024**2 if self.path == "/api/print" else MAX_BODY
+        if self.path == "/api/drama-preview" and not self.server.device:
+            limit = 672 * 1024
         if self.path == "/api/sound-studio" and self.server.sound_studio:
             limit = 64 * 1024**2
         if size is None or size > limit:
@@ -1368,10 +1370,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.deny()
                     return
                 try:
+                    if isinstance(data,dict) and ("voice" in data or "voices" in data or "line" in data) and (
+                            self.server.device or ("line" in data and (not self.server.model_setup or self.server.model_setup.read_only))):
+                        self.deny()
+                        return
                     self.json(self.server.disc.action(data))
                 except (OSError, ValueError, RuntimeError) as error:
                     code = str(error)
-                    known = {"disc_changed", "disc_busy", "insufficient_space", "invalid_disc_groups",
+                    known = {"voice_language", "line_conflict", "storage_error", "voice_length", "speech_setup", "no_speech", "steam_manifest", "steam_library", "disc_changed", "disc_busy", "insufficient_space", "invalid_disc_groups",
                              "disc_already_imported"}
                     self.json({"error": code if code in known else "disc_import_failed"}, 409)
                 return
@@ -1441,10 +1447,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not setup or setup.read_only or self.server.device:
                     return self.json({"error": "read_only"}, 403)
                 backend = data.get("backend","cpu")
-                if set(data) - {"text","backend"} or "text" not in data or backend not in ("cpu","vulkan"):
+                batch = data.get("batch")
+                if batch is not None and (not self.server.disc or not isinstance(batch,str)
+                        or not batch.isascii() or not batch.isdigit() or len(batch)>9 or not data.get("reference")):
+                    return self.json({"error":"invalid_preview"},400)
+                if set(data) - {"text","backend","reference","batch"} or "text" not in data or backend not in ("cpu","vulkan"):
                     return self.json({"error": "invalid_preview"}, 400)
                 from .text_editor import speech_preview
-                return speech_preview(self, setup, data["text"], backend)
+                return speech_preview(self, setup, data["text"], backend, reference=data.get("reference"), batch=batch)
             if self.path == "/api/model-setup":
                 if self.server.model_setup is None:
                     raise KeyError(self.path)

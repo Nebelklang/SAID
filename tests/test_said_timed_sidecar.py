@@ -136,6 +136,125 @@ def test_silent_guard_does_not_authorize_seek(monkeypatch, tmp_path):
                              audiobook._digest(silent)) == b"\x01\x00"
 
 
+@pytest.mark.parametrize("medium", ["film", "episode", "game"])
+def test_timed_video_script(tmp_path, monkeypatch, medium):
+    from said.ui.project_create import BrowserProjects
+    from said.ui.progress import media_subtitles
+    from said.dialogue import readers
+    from said.text import job
+    path = tmp_path / "example.mp4"
+    path.write_bytes(b"fixture")
+    tracks = [{"type":"video","index":0,"format":None,"duration_ms":9000},
+              {"type":"subtitle","index":1,"format":"srt","codec":"subrip"},
+              {"type":"audio","index":2,"format":None}]
+    monkeypatch.setattr(readers,"media_tracks",lambda *a,**kw:(tracks,[]))
+    projects = BrowserProjects(tmp_path,{},None)
+    projects.bind_media(path)
+    selection = dict(medium=medium,game="",work="Example",edition="",season="",episode="",evidence="")
+    plan = dict(goals=["voice","dub"],franchise="",series="")
+    def create(**kw):
+        return projects.create(dict(selection=selection,plan=plan,source="en",target="de",
+            additional_targets=["fr","ja"],track=dict(revision=projects.media["revision"],**kw)))
+    cue = dict(start_ms=1200,end_ms=4300,speaker="Ada",text="Here!")
+    for bad in (dict(start_ms=True),dict(end_ms=9500),dict(end_ms=1100),dict(text=" "),dict(text="x"*401)):
+        with pytest.raises(ValueError):
+            create(index=0,script=[dict(cue,**bad)])
+    assert not projects.workspaces
+    create(index=0,script=[cue,dict(cue,start_ms=800,text="Where?")])
+    assert sorted(job.config(w.root)["target_locale"] for w in projects.workspaces.values())==["de","fr","ja"]
+    for ws in BrowserProjects(tmp_path,{},None).workspaces.values():
+        raw, warnings = media_subtitles(ws,"srt")
+        assert warnings["overlap"]==1 and raw.index(b"Where?")<raw.index(b"Here!")
+        assert b"Ada" not in raw
+    monkeypatch.setattr(readers,"embedded_cues",lambda *a,**kw:[dict(start_ms=0,end_ms=700,text="Intro")])
+    result = create(index=1,script=[cue])
+    ws = projects.workspaces[result["workspace"]]
+    raw,_ = media_subtitles(ws,"vtt")
+    assert b"Intro" in raw and b"Here!" in raw
+    with pytest.raises(ValueError):
+        create(index=2,script=[cue])
+    path.write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        create(index=0,script=[cue])
+
+
+@pytest.mark.parametrize("width,medium",[(390,"episode"),(1280,"film")])
+def test_video_script_browser(tmp_path,monkeypatch,width,medium):
+    import os
+    import threading
+    from pathlib import Path
+    if os.name!="nt" or not any((Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").is_file()
+                              for k in ("ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA") if k in os.environ):
+        pytest.skip("Edge unavailable")
+    pw = pytest.importorskip("playwright.sync_api")
+    from said.ui import disc_session
+    from said.ui.server import make_server
+    from said.ui.project_create import BrowserProjects
+    from said.dialogue import readers
+    from said.text import job
+    path = tmp_path/"example.mp4"
+    path.write_bytes(b"fixture")
+    monkeypatch.setattr(disc_session,"choose",lambda kind:str(path))
+    monkeypatch.setattr(readers,"media_tracks",lambda *a,**kw:([dict(index=0,type="video",format=None,duration_ms=6000)],[]))
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    with make_server({},0) as server,pw.sync_playwright() as driver:
+        projects=server.browser_projects=BrowserProjects(tmp_path,server.workspaces,server.games)
+        server.disc=projects.disc=disc_session.DiscSession(None,tmp_path/"imports")
+        browser=driver.chromium.launch(channel="msedge",headless=True)
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":900})
+            page.set_default_timeout(10000)
+            errors=[]
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            page.goto(server.url+"/?boot="+server.boot)
+            page.evaluate("location.hash='#/projects'")
+            choose=page.locator("button[value="+medium+"]").first
+            voice=page.locator(".video-quick [value=voice]")
+            choose.click()
+            voice.click()
+            page.locator(".media-pick").click()
+            panel=page.locator(".video-script")
+            fields=panel.locator("input")
+            for n,value in enumerate(["0:01","4,3","Lea","Where are you?"]):
+                fields.nth(n).fill(value)
+            page.locator(".video-quick [value=both]").click()
+            pw.expect(fields.nth(3)).to_have_value("Where are you?")
+            page.reload()
+            choose.click()
+            voice.click()
+            pw.expect(fields.nth(3)).to_have_value("Where are you?")
+            for name,value in [("work","Example"),("source","en"),("target","de"),("additional_targets","fr, ja")]:
+                page.locator("[name="+name+"]").first.fill(value)
+            submit=page.locator("form:has([name=medium]) button[type=submit]").last
+            fields.nth(1).fill("12")
+            submit.click()
+            pw.expect(fields.nth(1)).to_be_focused()
+            assert not projects.workspaces
+            fields.nth(1).fill("4,3")
+            submit.click()
+            editor=page.locator(".text-editor")
+            editor.locator(":scope > summary").click()
+            line=editor.locator("article").first
+            pw.expect(line.locator(".cue-interval")).to_contain_text("Lea · 0:01.000")
+            line.locator("textarea").fill("Wo bist du?")
+            line.locator("button.primary").first.click()
+            line.get_by_text("Übersetzung speichern").click()
+            line.get_by_text("Im Projekt gespeichert.").wait_for()
+            page.reload()
+            editor.wait_for()
+            if not line.is_visible():
+                editor.locator(":scope > summary").click()
+            pw.expect(line.locator("textarea")).to_have_value("Wo bist du?")
+            assert sorted(job.config(w.root)["target_locale"] for w in projects.workspaces.values())==["de","fr","ja"]
+            assert not errors
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(timeout=5)
+
+
 def test_inventory_excludes_cover_without_renumbering_tracks(tmp_path, monkeypatch):
     from said.dialogue import readers
     def probe(args, *rest):

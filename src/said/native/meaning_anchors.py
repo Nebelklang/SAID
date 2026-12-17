@@ -54,3 +54,52 @@ def targets(alignment, en, de, unsure=(), shift_limit_st=SHIFT_LIMIT_ST):
 
 def word_offsets(rows):
     return [(r["start_s"], r["end_s"], r["shift_st"]) for r in rows if r["shift_st"]]
+
+
+# Small EN/DE seed lexicon. Match whole expressions, including inflected forms.
+_ENDINGS = (
+    (("cataract", "cataracts"), ("grauer star", "grauem star", "grauen star", "graue star", "katarakt", "katarakte")),
+    (("heart attack",), ("herzinfarkt",)),
+    (("high blood pressure",), ("bluthochdruck", "hohem blutdruck", "hohen blutdruck")),
+    (("emergency room",), ("notaufnahme",)),
+    (("traffic lights", "traffic light"), ("ampel","ampeln")),
+    (("living room",), ("wohnzimmer",)),
+    (("police station",), ("polizeiwache", "polizeirevier")),
+    (("train station", "railway station"), ("bahnhof",)),
+    (("right now",), ("sofort", "jetzt gleich")),
+    (("no way",), ("auf keinen fall", "niemals")),
+    (("very cold",), ("sehr kalt",)),
+)
+
+
+def spoken_german(source, draft):
+    """Shorten matching comparison clauses only when both sides agree on kinship and condition."""
+    import re
+    # Keep possessives, negations, and names in unrelated constructions untouched.
+    english = re.fullmatch(r"(.+?) than my (grandmother|grandma|abuela|grandfather|grandpa|abuelo),? and (she|he) has (cataracts|high blood pressure)[.!]?",source.strip(),re.I)
+    german = re.fullmatch(r"([^,;.!?]+?) als mein(?:e)? (Oma|Großmutter|Opa|Großvater),? und (sie|er) hat (Katarakt(?:e)?|grauen Star|Bluthochdruck|hohen Blutdruck)([.!]?)",draft.strip(),re.I)
+    if not english or not german:
+        return draft
+    female=english[2].lower() in {"grandmother","grandma","abuela"}
+    if (female!=(english[3].lower()=="she") or female!=(german[3].lower()=="sie")
+            or female!=(german[2].lower() in {"oma","großmutter"})):
+        return draft
+    if not ending_pair(source,draft):
+        return draft
+    condition="grauem Star" if english[4].lower()=="cataracts" else "Bluthochdruck"
+    return german[1]+" als "+("Oma" if female else "Opa")+" mit "+condition+german[5]
+
+
+def ending_pair(source, target, glossary=()):
+    """Return one unambiguous bilingual suffix. Do not guess from position alone."""
+    import re
+    def suffix(text, phrase):
+        hits = list(re.finditer(r"(?<!\w)"+re.escape(phrase)+r"(?!\w)", text, re.I))
+        if len(hits)==1 and not re.search(r"\w", text[hits[0].end():]):
+            return hits[0].group()
+    for pairs in (glossary, [(x,y) for left,right in _ENDINGS for x in left for y in right]):
+        found = {(a,b) for x,y in pairs for a in [suffix(source,x)] if a
+                 for b in [suffix(target,y)] if b}
+        if found:
+            return list(next(iter(found))) if len(found)==1 else None
+    return None

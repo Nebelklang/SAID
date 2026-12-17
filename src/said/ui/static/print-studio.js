@@ -843,6 +843,18 @@ export function printStudio(session,request,initial,kind,types) {
     language.addEventListener("change",()=>comparison.replaceChildren());
     return el("div",{},control,comparison);
   }
+  function readingContext(item){
+    if(!item.reading_context?.length)return null;
+    return el("details",{className:"reading-context"},el("summary",{},copy("Wer spricht davor und danach?","Who speaks before and after?")),
+      el("small",{},copy("Gespeicherte Texte in geschätzter Lesereihenfolge. Das lokale Modell übersetzt die Stelle einzeln.",
+        "Saved lines in estimated reading order. The local model translates each line separately.")),
+      item.role_wording&&el("strong",{},tr("Gleiche Rolle und gleicher Ausgangstext · ","Same speaker and source · ")+item.role_wording),
+      ...item.reading_context.map(r=>{
+        const active=r.page===item.cursor+1&&r.index===item.index;
+        return el("div",{},el(active?"strong":"span",{},(active?"▶ ":"")+tr("S. ","p. ")+r.page+" · "+(r.speaker||tr("Rolle offen","Unknown speaker"))+" · "+r.source),
+          r.target&&el("div",{},r.target));
+      }));
+  }
   function sentenceMode(data,number){
     if(!data.sentence_count)return "";
     return number?tr(saidGermanCopy["print-studio.translated_together_check_for_omissions"],"Translated together · Check for omissions"):data.sentence_count+tr(saidGermanCopy["print-studio._sentences_translated_separately_check_context"]," sentences translated separately · Check context");
@@ -903,7 +915,7 @@ export function printStudio(session,request,initial,kind,types) {
             target.value=item.choices[active];target.oninput();mark.checked=false;
           }},item.choices.map((t,i)=>option(t,sentenceMode(item,i).split(" · ")[0]||t)));
           const tag=()=>(item.index==null?(doc.epub?tr(saidGermanCopy["print-studio.passage_"],"Passage "):tr(saidGermanCopy["print-studio.line_"],"Line "))+numberOf(item.cursor):tr(saidGermanCopy["print-studio.region_"],"Region ")+(item.index+1));
-          const node=el("fieldset",{},el("legend",{},tag),el("p",{},item.source),el("p",{},item.engine==="effects"?copy(saidGermanCopy["print-studio.editorial_alternatives_check_context"],"Editorial alternatives · check context"):copy(saidGermanCopy["print-studio.local_model_draft_check_meaning"],"Local model draft · check meaning")),
+          const node=el("fieldset",{},el("legend",{},tag),el("p",{},item.source),readingContext(item),el("p",{},item.engine==="effects"?copy(saidGermanCopy["print-studio.editorial_alternatives_check_context"],"Editorial alternatives · check context"):copy(saidGermanCopy["print-studio.local_model_draft_check_meaning"],"Local model draft · check meaning")),
             item.segments&&el("details",{},el("summary",{},()=>item.segments.length+tr(saidGermanCopy["print-studio._sentences_translated_separately_compare"]," sentences translated separately · Compare")),
               el("p",{},copy(saidGermanCopy["print-studio.model_draft_before_your_edits_check_transitions_and_"],"Model draft before your edits. Check transitions and references throughout the paragraph.")),
               ...item.segments.map(([src,dst],i)=>el("div",{},el("strong",{},()=>tr(saidGermanCopy["print-studio.sentence_"],"Sentence ")+(i+1)),el("p",{},src),el("p",{},dst)))),
@@ -957,7 +969,7 @@ export function printStudio(session,request,initial,kind,types) {
     const results=el("div",{className:"source-choices"});
     const terms=el("div",{className:"source-terms"});
     const currentText=()=>index===undefined?doc.lines[2*doc.cursor]:(rows()[index]?.source||"");
-    const place=()=>JSON.stringify([doc.id,doc.cursor,index,doc.bible,language.value,currentText()]);
+    const place=()=>JSON.stringify([doc.id,doc.cursor,index,doc.bible,language.value,currentText(),doc.edits[doc.cursor]?.[index]?.speaker]);
     const language=translationLanguages();
     language.value=sourceLanguage;
     language.onchange=()=>{clearProof?.();sourceLanguage=language.value;results.replaceChildren();terms.replaceChildren();};
@@ -1009,7 +1021,7 @@ export function printStudio(session,request,initial,kind,types) {
         const multi=doc.epub?.[doc.cursor]?.parts.length>1;
         const note=data.engine==="effects"?copy(saidGermanCopy["print-studio.editorial_options_for_shouts_and_sound_effects_check"],"Editorial options for shouts and sound effects · check context"):data.engine==="translation"?
           copy(saidGermanCopy["print-studio.nllb_check_draft_names_and_canon"],"NLLB · check draft, names and canon"):copy(saidGermanCopy["print-studio.no_local_sound_effect_entry_for_this_passage_"],"No local sound effect entry for this passage.");
-        results.replaceChildren(el("p",{},note),...data.choices.map((value,number)=>{
+        results.replaceChildren(el("p",{},note),readingContext(data),...data.choices.map((value,number)=>{
           const accept=button(copy(saidGermanCopy["print-studio.use_as_target_text"],"Use as target text"),()=>{
             if(!results.isConnected || binding!==place()){
               results.replaceChildren(el("p",{},copy(saidGermanCopy["print-studio.source_text_changed_recalculate_"],"Source text changed. Recalculate.")));return;
@@ -2240,6 +2252,12 @@ export function printStudio(session,request,initial,kind,types) {
     }));
     adjust.classList.add("adjust-region");
     let before=null;
+    const speaker=el("input",{value:row.speaker||"",maxLength:64,oninput:e=>{
+      const name=e.target.value.trim();
+      if(name)row.speaker=name;else delete row.speaker;
+      controls.querySelectorAll(".print-suggestions,.source-choices").forEach(n=>n.replaceChildren());
+      change();
+    }});
     const input=(key,label,type="text")=>{
       if(type==="text"){
         const node=el("textarea",{rows:3,maxLength:256,value:row[key],dir:row.flow==="rtl"?"rtl":"auto"});
@@ -3109,6 +3127,7 @@ export function printStudio(session,request,initial,kind,types) {
     effects.open=openEffects===true;
     edit.append(bar(adjust,...["x","y","w","h"].map((k,i)=>input(k,["X","Y",copy(saidGermanCopy["print-studio.width"],"Width"),copy(saidGermanCopy["print-studio.height"],"Height")][i],"number"))),
       el("div",{className:"print-edit-error",role:"alert"}),
+      field(copy("Wer spricht? (optional)","Speaker (optional)"),speaker),
       bar(input("source",copy(saidGermanCopy["print-studio.source_text"],"Source text")),input("target",copy(saidGermanCopy["print-studio.target_text"],"Target text")),field(copy(saidGermanCopy["print-studio.text_direction"],"Text direction"),mode)),
       revisionPanel,button(copy("Seite neu rendern","Render page again"),()=>run(preview)),
       bar(analyze,pipette,button(copy(saidGermanCopy["print-studio.compare_fonts"],"Compare fonts"),()=>compare("faces")),button(copy(saidGermanCopy["print-studio.compare_line_breaks"],"Compare line breaks"),()=>compare("lines")),readLine,readVertical),...(donors.length?[transferPanel]:[]),translation(selected,()=>edit.querySelectorAll("textarea")[1],(second,language,match)=>compare("effects",undefined,second,null,language,match),()=>suggestions.replaceChildren()),letterPanel(),ownSound(),suggestions,effects,strokes.panel,repairNote,bar(repairLines,field(copy(saidGermanCopy["print-studio.background_2"],"Background"),background),field(copy(saidGermanCopy["print-studio.mask"],"Mask"),shape),field(copy(saidGermanCopy["print-studio.font"],"Font"),font),input("paper",copy(saidGermanCopy["print-studio.fill"],"Fill"),"color"),input("ink",copy(saidGermanCopy["print-studio.ink"],"Ink"),"color"),

@@ -19,7 +19,7 @@ GROUPS = {
     "video": (_said_display_copy['game.disc.message_2'], "bik bk2 pmf pss mpg mpeg m2v m2ts mp4 sfd pam psmf usm wmv mve"),
     "text": (_said_display_copy['game.disc.message_3'], "txt srt vtt ass xml csv tsv po xlf xliff resx json gxt gxt2 loc locres lng lang sub"),
     "textures": (_said_display_copy['game.disc.message_4'], "dds tm2 gim gtf png jpg jpeg bmp tga pvr txd xtx"),
-    "archives": (_said_display_copy['game.disc.message_5'], "pak arc cpk afs big dat idx bin img rpf pck pac psarc vfs wad zip cab"),
+    "archives": (_said_display_copy['game.disc.message_5'], "pak arc archive cpk afs big dat idx bin img rpf pck pac psarc vfs wad zip cab"),
 }
 EXT = {ext: group for group, (_, names) in GROUPS.items() for ext in names.split()}
 

@@ -324,9 +324,8 @@ def read_text_export(ws, version):
     return state, payload, extension
 
 
-def media_subtitles(ws, fmt, version=None):
+def media_payload(ws, version=None):
     """Use only the original timed source or the verified text export."""
-    from said.text.timed_sidecar import render
     from said.text.format_export import _path
 
     if (ws.review or not ws.media or not ws.start or ws.start.get("medium") not in ("film","episode","game")
@@ -342,7 +341,12 @@ def media_subtitles(ws, fmt, version=None):
         state, payload, extension = read_text_export(ws, version)
         if state != "fresh" or extension != "json":
             raise ValueError("Translation changed")
-    return render(payload, fmt)
+    return payload
+
+
+def media_subtitles(ws, fmt, version=None):
+    from said.text.timed_sidecar import render
+    return render(media_payload(ws,version), fmt)
 
 
 def write_text_export(ws, version):

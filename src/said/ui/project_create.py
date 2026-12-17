@@ -282,6 +282,47 @@ class BrowserProjects:
         if revision != (self.media["revision"] if self.media else None):
             raise ProjectInputError("mediaChanged")
 
+    def _video_script(self, choice, source, folder, rollback, plan, medium):
+        """Use explicit speech intervals without inferring silence from a soundtrack."""
+        backing = {k:v for k,v in choice.items() if k != "script"}
+        if (medium not in ("film","episode","game") or not plan or "voice" not in plan["goals"]
+                or set(backing) not in ({"index","revision"},{"index","revision","dialogue"},{"index","revision","dialogue","mixed"}) or type(choice["index"]) is not int
+                or not self.media or choice["revision"]!=self.media["revision"]
+                or self._media_revision()!=choice["revision"]):
+            raise ProjectInputError("mediaChanged")
+        tracks = self.media["tracks"]
+        video = next((t for t in tracks if t["type"]=="video"),None)
+        track = next((t for t in tracks if t["index"]==choice["index"]),None)
+        script = choice["script"]
+        if (not video or not track or track["type"] not in ("video","subtitle","audio")
+                or (track["type"]=="audio") != ("dialogue" in backing)
+                or ("mixed" in backing and "dialogue" not in backing)
+                or not isinstance(script,list) or not 1<=len(script)<=1000):
+            raise ProjectInputError("scriptInvalid")
+        limit = (track if track["type"]=="video" else video).get("duration_ms",359999999)
+        rows = []
+        for i, row in enumerate(script,1):
+            if (not isinstance(row,dict) or set(row)!={"start_ms","end_ms","speaker","text"}
+                    or any(type(row[k]) is not int for k in ("start_ms","end_ms"))
+                    or not 0<=row["start_ms"]<row["end_ms"]<=limit
+                    or not isinstance(row["text"],str) or not row["text"].strip()
+                    or len(row["text"])>400 or "-->" in row["text"] or not row["text"].isprintable()
+                    or not isinstance(row["speaker"],str) or len(row["speaker"])>80 or not row["speaker"].isprintable()):
+                raise ProjectInputError("scriptInvalid")
+            rows.append({**row,"text":row["text"].strip(),"speaker":row["speaker"].strip() or None,
+                         "id":f"voice/{track['index']}/{i}","settings":{},"source_cue_id":None})
+        metadata = {"name":self.media["name"],"revision":choice["revision"],"track":track,
+                    "timing":"manual"}
+        if track["type"]!="video":
+            raw, metadata = self._track_source(backing,source,folder,rollback,captions=track["type"]=="audio")
+            if raw is None:
+                return None, metadata
+            rows = json.loads(raw) + rows
+            metadata.setdefault("timing","embedded")
+        rows.sort(key=lambda r:r["start_ms"])
+        return json.dumps(rows,ensure_ascii=False).encode(), {
+            **metadata,"review_required":True}
+
     def _track_source(self, choice, source, folder, rollback, *, audiobook=False, captions=False):
         from said.dialogue.readers import embedded_cues
 
@@ -670,14 +711,23 @@ class BrowserProjects:
             from said.dialogue.readers import PROJECT_VIDEO
             captions = bool(plan and "subtitles" in plan["goals"]
                             and set(plan["goals"]) <= {"subtitles","translate"})
-            if medium == "game" and (not captions or not self.media_path
+            script = isinstance(data["track"],dict) and "script" in data["track"]
+            voice = bool(plan and "voice" in plan["goals"] and medium!="audiobook"
+                         and self.media and any(t["type"]=="video" for t in self.media["tracks"]))
+            game_voice = voice and not set(plan["goals"]) & {"text","texture"}
+            if medium == "game" and (not (captions or game_voice) or not self.media_path
                     or self.media_path.suffix.lower() not in PROJECT_VIDEO
                     or not any(t["type"]=="video" for t in (self.media or {}).get("tracks",[]))):
                 raise ProjectInputError("gameVideo")
-            raw, media = self._track_source(data["track"], source, folder, rollback,
-                                            audiobook=medium == "audiobook", captions=captions)
+            if script:
+                raw, media = self._video_script(data["track"],source,folder,rollback,plan,medium)
+            else:
+                raw, media = self._track_source(data["track"], source, folder, rollback,
+                                                audiobook=medium == "audiobook", captions=captions or voice)
             if raw is None:
                 return media
+            if voice:
+                media["voice_cues"] = len(data["track"].get("script",[]))
         else:
             raw = data["text"].encode("utf-8")
             if len(raw) > 120 * 1024:

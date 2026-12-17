@@ -110,7 +110,136 @@ def _vulkan_device(exe):
     return min(devices, key=lambda row: row[1]!=b"GPU")[0].decode("ascii")
 
 
-def render_selected(setup, text, *, backend="cpu"):
+def speech_end(raw, rate):
+    """Keep 100 ms beyond the last peak above -60 dBFS. Ignore short gaps."""
+    import numpy as np
+    x = np.frombuffer(raw, "<i2")
+    active = np.flatnonzero((x > 32) | (x < -32))
+    if not len(active) or active[-1] < rate * .25 or len(x)-active[-1] < rate*.22:
+        return len(x)
+    return int(active[-1])+1+rate//10
+
+
+def scene_direction(reference, spoken):
+    """Estimate a breathy ending only from an explicitly paired original line."""
+    if not reference or not reference.get("scene"):
+        return spoken, {}
+    raw = base64.b64decode(reference["pcm"], validate=True)
+    plan = {"window_ms": reference.get("window_ms",round(len(raw)/32)), "delivery": "unmeasured"}
+    try:
+        import numpy as np
+        import parselmouth
+        from .prosody_transfer import tracks
+        track = tracks(np.frombuffer(raw, "<i2") / 32768., 16000, parselmouth)
+    except (ImportError, ValueError, RuntimeError):
+        return spoken, plan
+    end = speech_end(raw,16000)
+    if end*2 < len(raw):
+        plan["slot_ms"] = plan["window_ms"]
+        plan["window_ms"] = min(plan["window_ms"],round(end/16))
+        track = tracks(np.frombuffer(raw, "<i2", count=end) / 32768.,16000,parselmouth)
+    voiced = np.isfinite(track["st"])
+    n = len(voiced)
+    tail = min(60, n//4)
+    plan["delivery"] = "neutral"
+    if (tail >= 35 and voiced[:n//2].mean() > .55 and voiced[-tail:].mean() < .08
+            and track["active"][-tail:].mean() > .8 and
+            np.median(track["level"][-tail:]) > -14):
+        words = list(re.finditer(r"[^\W\d_]+", spoken))
+        if len(words) >= 3 and " " in spoken:
+            start = words[-1].start()
+            from .meaning_anchors import ending_pair
+            anchor = reference.get("anchor")
+            if not anchor:
+                anchor = ending_pair(reference.get("words",""), spoken)
+                if anchor:
+                    plan["automatic_anchor"] = anchor
+            if anchor:
+                matches = []
+                for phrase, line_text in zip(anchor, (reference["words"], spoken)):
+                    hits = list(re.finditer(r"(?<!\w)"+re.escape(phrase.strip())+r"(?!\w)", line_text, re.I))
+                    if len(hits)!=1 or any(c.isalnum() for c in line_text[hits[0].end():]):
+                        return spoken, {**plan, "delivery":"ambiguous"}
+                    matches.append(hits[0])
+                start = matches[1].start()
+                plan["anchor_used"] = True
+            plan["delivery"] = "possible_whisper"
+            spoken = spoken[:start] + "<whisper>" + spoken[start:] + "</whisper>"
+    return spoken, plan
+
+
+def guide_delivery(reference, pcm, rate, output, plan):
+    """Keep the original candidate unless pitch and energy agree at least as well."""
+    if not plan or plan["delivery"] == "unmeasured":
+        return
+    plan["contour"] = "unchanged"
+    seconds = len(pcm)/(2*rate)
+    duration = len(base64.b64decode(reference["pcm"]))/32000
+    if not .75 <= seconds/duration <= 1.25:
+        plan["contour"] = "timing"
+        return
+    import numpy as np
+    import parselmouth
+    from . import prosody_transfer as pt
+    raw = base64.b64decode(reference["pcm"], validate=True)
+    src = np.frombuffer(raw, "<i2")/32768.
+    dry = np.frombuffer(pcm, "<i2")/32768.
+    groups = [(0., seconds)], [(0., duration)]
+    try:
+        original = pt.tracks(src, 16000, parselmouth)
+        donor = pt.tracks(dry, rate, parselmouth)
+        before = pt.contour_distance(donor, original, *groups)
+        curve = pt.contour_plan(donor, original, *groups, strength=.4)
+        wet = pt.apply_contour(dry, rate, curve, parselmouth)
+        if len(wet) != len(dry) or not np.isfinite(wet).all():
+            return
+        after = pt.contour_distance(pt.tracks(wet, rate, parselmouth), original, *groups)
+    except (ValueError, RuntimeError):
+        return
+    if any(before[k] is None or after[k] is None or after[k] > before[k] for k in before):
+        return
+    if after == before:
+        return
+    plan["contour"] = "line"
+    plan["dry_audio"] = base64.b64encode(output.read_bytes()).decode("ascii")
+    with wave.open(str(output), "wb") as stream:
+        stream.setparams((1,2,rate,0,"NONE","NONE"))
+        stream.writeframes(np.rint(wet*32767).astype("<i2").tobytes())
+
+
+def reference_args(reference, work):
+    if reference is None:
+        return []
+    if not isinstance(reference, dict) or set(reference)-{"scene","anchor","window_ms","target_locale"} != {"pcm", "words"} or type(reference.get("scene",False)) is not bool:
+        raise ValueError("invalid_reference")
+    if "target_locale" in reference and reference["target_locale"]!="de":
+        raise ValueError("invalid_reference")
+    if "window_ms" in reference and (type(reference["window_ms"]) is not int or
+            not 50 <= reference["window_ms"] <= 30000):
+        raise ValueError("invalid_reference")
+    anchor = reference.get("anchor")
+    if anchor is not None and (not isinstance(anchor,list) or len(anchor)!=2 or
+            not all(isinstance(s,str) and 0<len(s.strip())<=100 for s in anchor)):
+        raise ValueError("invalid_reference")
+    words, pcm = reference["words"], reference["pcm"]
+    if (not isinstance(words, str) or not words.strip() or len(words)>400
+            or words.lstrip().startswith("-") or any(c in words for c in "\0<>[]")
+            or not isinstance(pcm, str) or len(pcm)>(640000 if reference.get("scene") else 220000)):
+        raise ValueError("invalid_reference")
+    try:
+        raw = base64.b64decode(pcm, validate=True)
+    except ValueError as exc:
+        raise ValueError("invalid_reference") from exc
+    if not 32000 <= len(raw) <= (480000 if reference.get("scene") else 160000) or len(raw)%2 or not any(raw):
+        raise ValueError("invalid_reference")
+    path = Path(work)/"reference.wav"
+    with wave.open(str(path),"wb") as stream:
+        stream.setparams((1,2,16000,0,"NONE","NONE"))
+        stream.writeframes(raw)
+    return ["--voice-ref", str(path), "--reference-text", words.strip()]
+
+
+def render_selected(setup, text, *, backend="cpu", reference=None):
     """Snapshot the explicit selection, never fall back to a previously configured variant."""
     verified = None
     with setup.lock:
@@ -130,10 +259,126 @@ def render_selected(setup, text, *, backend="cpu"):
             model = None
     if not model:
         raise ValueError("model_not_ready")
-    return render(model, text, backend=backend, provider=provider, expected_sha256=digest, _verified=verified)
+    def attempt(seed):
+        duration = 8
+        if isinstance(reference,dict) and reference.get("scene") and isinstance(reference.get("pcm"),str):
+            duration = min(30, max(8, len(reference["pcm"])*.75/32000*1.35))
+        return render(model, text, backend=backend, seconds=duration, provider=provider, expected_sha256=digest,
+                      _verified=verified, reference=reference, seed=seed)
+    first = attempt(123)
+    if not reference or first.get("attempts") or not first.get("window_ms"):
+        return first
+    pool = [first]
+    if first["reached_limit"] or abs(first["samples"]/first["rate"] - first["window_ms"]/1000) > .08:
+        pool.append(attempt(347))
+    return select_scene(pool, reference)
 
 
-def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provider=None, expected_sha256=None, _verified=None):
+def ending_distance(path):
+    import parselmouth
+    import numpy as np
+    from .prosody_transfer import tracks
+    audio = parselmouth.Sound(str(path))
+    try:
+        measured = tracks(audio.values[0],audio.sampling_frequency,parselmouth)
+    except (ValueError,RuntimeError):
+        return 1.
+    active = np.flatnonzero(measured["active"])[-50:]
+    if len(active)<25:
+        return 1.
+    return float(np.mean(np.isfinite(measured["st"][active])))
+
+
+def _fit_quiet(row, reference):
+    """Remove only excess stillness. Preserve the dry render for later edits."""
+    import io
+    import numpy as np
+    if row["reached_limit"] or not row.get("audio"):
+        return row
+    rate = row["rate"]
+    target = round(row["window_ms"]*rate/1000)
+    if row["samples"]<=target:
+        return row
+    with wave.open(io.BytesIO(base64.b64decode(row["audio"]))) as stream:
+        raw = stream.readframes(row["samples"])
+    x = np.frombuffer(raw,"<i2")
+    end = max(target,speech_end(raw,rate))
+    x = x[:end]
+    # Keep pauses as long as those in the original, including breaths.
+    def gaps(samples, hz):
+        size = hz//100
+        levels = np.max(np.abs(samples[:len(samples)//size*size].reshape(-1,size).astype(float)),axis=1)
+        return [(int(a),int(b)) for a,b in np.flatnonzero(np.diff(np.r_[0,levels<=100,0])).reshape(-1,2)
+                if a>0 and b<len(levels)]
+    source = np.frombuffer(base64.b64decode(reference["pcm"]),"<i2")
+    keep = max([12]+[b-a for a,b in gaps(source,16000)])
+    for a,b in reversed(gaps(x,rate)):
+        remove = min(len(x)-target,(b-a-keep)*(rate//100))
+        if remove<=0:
+            continue
+        mid = ((a+b)*(rate//100)-remove)//2
+        fade = rate//200
+        weight = np.linspace(0,1,fade)
+        mix = x[mid:mid+fade]*(1-weight)+x[mid+remove:mid+remove+fade]*weight
+        x = np.concatenate((x[:mid],np.rint(mix).astype("<i2"),x[mid+remove+fade:]))
+    if len(x)==row["samples"]:
+        return row
+    out = io.BytesIO()
+    with wave.open(out,"wb") as stream:
+        stream.setparams((1,2,rate,0,"NONE","NONE"))
+        stream.writeframes(x.tobytes())
+    return dict(row,dry_audio=row["audio"],samples=len(x),quiet_removed=row["samples"]-len(x),
+                audio=base64.b64encode(out.getvalue()).decode("ascii"))
+
+
+def select_scene(pool, reference=None):
+    import io
+    if reference and reference.get("pcm"):
+        pool = [_fit_quiet(row,reference) for row in pool]
+    def score(row):
+        ratio = row["samples"]*1000/(row["rate"]*row["window_ms"])
+        penalty = row.get("ending_distance", 0)
+        return (row["reached_limit"], not .8 <= ratio <= 1.12, abs(1-ratio)+penalty)
+    selected = min(pool,key=score).copy()
+    selected["attempts"] = len(pool)
+    selected["render_seconds"] = sum(row["render_seconds"] for row in pool)
+    target = round(selected["window_ms"]*selected["rate"]/1000)
+    ratio = selected["samples"]/target
+    if selected["reached_limit"] or not 1 < ratio <= 1.12:
+        return selected
+    try:
+        import numpy as np
+        import parselmouth
+        with wave.open(io.BytesIO(base64.b64decode(selected["audio"]))) as stream:
+            samples = np.frombuffer(stream.readframes(stream.getnframes()),"<i2")/32768.
+        sound = parselmouth.Sound(samples,selected["rate"])
+        fit = sound.lengthen(minimum_pitch=70, maximum_pitch=500, factor=1/ratio)
+        wet = fit.values[0]
+    except (ImportError,RuntimeError,ValueError):
+        return selected
+    if abs(len(wet)-target)>2 or not np.isfinite(wet).all() or not np.any(wet):
+        return selected
+    wet = np.interp(np.linspace(0,len(wet)-1,target),np.arange(len(wet)),wet)
+    out = io.BytesIO()
+    with wave.open(out,"wb") as stream:
+        stream.setparams((1,2,selected["rate"],0,"NONE","NONE"))
+        stream.writeframes(np.rint(wet*32767/max(1.,np.max(np.abs(wet)))).astype("<i2").tobytes())
+    if reference and selected.get("contour") == "timing":
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)/"candidate.wav"
+            output.write_bytes(out.getvalue())
+            with wave.open(str(output),"rb") as stream:
+                pcm = stream.readframes(target)
+            plan = {"window_ms": selected["window_ms"],"delivery":selected["delivery"]}
+            guide_delivery(reference,pcm,selected["rate"],output,plan)
+            selected["contour"] = plan["contour"]
+            out = io.BytesIO(output.read_bytes())
+    selected.setdefault("dry_audio",selected["audio"])
+    selected.update(samples=target,tempo=ratio,audio=base64.b64encode(out.getvalue()).decode("ascii"))
+    return selected
+
+
+def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provider=None, expected_sha256=None, _verified=None, reference=None, seed=123):
     line = compile_line(text, seconds)
     if type(threads) is not int or not 1 <= threads <= 128:
         raise ValueError("invalid_threads")
@@ -178,10 +423,36 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
             else:
                 cmd = [str(exe), "--task", "tts", "--family", "fish_drama3", "--backend", backend,
                    "--mode", "offline", "--model", str(model), "--text", line["spoken"],
-                   "--max-tokens", str(line["frames"]), "--threads", str(threads), "--seed", "123",
+                   "--max-tokens", str(line["frames"]), "--threads", str(threads), "--seed", str(seed),
                    "--model-spec-override", str(spec), "--out-format", "pcm16", "--out", str(output)]
                 if backend == "vulkan":
                     cmd.extend(["--device", _vulkan_device(exe)])
+            plan = {}
+            if reference is not None:
+                if integrated:
+                    raise ValueError("invalid_reference")
+                cmd.extend(reference_args(reference, work))
+                spoken, plan = scene_direction(reference, line["spoken"])
+                if plan.get("anchor_used") and plan.get("automatic_anchor"):
+                    phrase = plan["automatic_anchor"][0]
+                    idx = cmd.index("--reference-text")+1
+                    cmd[idx] = cmd[idx].replace(phrase,"<whisper>"+phrase+"</whisper>",1)
+                if reference.get("target_locale")=="de" and plan.get("window_ms"):
+                    # The model's pacing hint is separate from the decoder safety ceiling.
+                    budget = round(plan["window_ms"]*44.1/2048)+4
+                    if 20<=budget<line["frames"] and len(spoken)<=90:
+                        plan["pacing_frames"]=budget
+                        spoken += f" [language: de] [audio tokens: {budget}]"
+                cmd[cmd.index("--text")+1] = spoken
+                # A short cue and its inline direction share a single frame budget.
+                if reference.get("scene") and len(spoken) <= 128 and "\n" not in spoken:
+                    cmd.extend(["--text-chunk-size", "128", "--text-chunk-mode", "endline"])
+            seeds = []
+            if (plan.get("delivery")=="possible_whisper" and 1000<=plan["window_ms"]<=4000
+                    and "--text-chunk-size" in cmd and backend=="cpu"):
+                seeds = [seed,71,983]
+                cmd.extend(["--request-option","batch_seeds="+",".join(map(str,seeds)),
+                            "--request-option","batch_out="+str(Path(work)/"candidate")])
             started = time.monotonic()
             try:
                 result = subprocess.run(cmd, cwd=SOURCE, capture_output=True, timeout=1800)
@@ -198,6 +469,38 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
                 if len(summaries) != 1:
                     raise RuntimeError("missing_native_receipt")
                 report = json.loads(summaries[0])
+                if seeds and report.get("schema")=="drama3_batch_v1":
+                    import numpy as np
+                    from scipy.io import wavfile
+                    if _identity(model)!=before:
+                        raise RuntimeError("model_changed")
+                    rows = report["data"]["takes"]
+                    pool = []
+                    if [t["seed"] for t in rows]!=seeds:
+                        raise RuntimeError("invalid_preview")
+                    for i,take in enumerate(rows,1):
+                        if any(take[k] for k in ("ended_early","stalled","reached_limit")):
+                            continue
+                        rate,x = wavfile.read(Path(work)/f"candidate{i}.wav")
+                        if (rate!=44100 or x.ndim!=1 or x.dtype!=np.float32 or not np.isfinite(x).all()
+                                or not np.any(x) or len(x)!=take["frames"]*2048 or len(x)>line["frames"]*2048):
+                            raise RuntimeError("invalid_preview")
+                        pcm=np.rint(np.clip(x,-1,1)*32767).astype("<i2").tobytes()
+                        with wave.open(str(output),"wb") as stream:
+                            stream.setparams((1,2,rate,0,"NONE","NONE"))
+                            stream.writeframes(pcm)
+                        detail=plan.copy()
+                        guide_delivery(reference,pcm,rate,output,detail)
+                        pool.append(dict(detail,seed=take["seed"],variant=key,model_sha256=item.sha256,
+                            backend=backend,frame_budget=line["frames"],frames=take["frames"],samples=len(x),
+                            rate=rate,render_seconds=0,review_required=True,reached_limit=False,
+                            engine="drama3-lowmem",ending_distance=ending_distance(output),
+                            audio=base64.b64encode(output.read_bytes()).decode("ascii")))
+                    if not pool:
+                        raise RuntimeError("incomplete_preview")
+                    chosen=select_scene(pool,reference)
+                    chosen.update(render_seconds=round(elapsed,4),candidate_frames=[t["frames"] for t in rows])
+                    return chosen
                 if report.get("schema") != "drama3_generation_v1" or report["data"]["failed_chunks"] != 0:
                     raise RuntimeError("incomplete_preview")
                 reached_limit = report["data"]["reached_limit"]
@@ -211,7 +514,11 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
                         or (not integrated and samples != frames * 2048) or samples > line["frames"] * 2048 or not any(pcm)
                         or len(pcm) != samples * wav.getnchannels() * wav.getsampwidth()):
                     raise RuntimeError("invalid_preview")
-            return {"variant": key, "model_sha256": item.sha256, "backend": backend,
+            if not reached_limit:
+                guide_delivery(reference, pcm, rate, output, plan)
+            if plan.get("delivery") == "possible_whisper":
+                plan["ending_distance"] = ending_distance(output)
+            return {**plan, "variant": key, "model_sha256": item.sha256, "backend": backend,
                     "frame_budget": line["frames"], "frames": frames, "samples": samples, "rate": rate,
                     "render_seconds": round(elapsed, 4), "review_required": True,
                     "reached_limit": reached_limit,

@@ -355,3 +355,27 @@ def test_ink_placement_preserves_mask_and_improves_overlap():
     x, y = (120-w)//2 + dx, (80-h)//2 + dy
     assert not (protected[y:y+h, x:x+w] & ink).any()
     assert (removed[y:y+h, x:x+w] & ink).sum() > 35*20
+
+
+@pytest.mark.parametrize("direction,expected", [("rtl", ["right","left"]), ("ltr", ["left","right"])])
+def test_context_across_pages(direction, expected):
+    from said.text.print_translation import suggest, review_batch
+    def line(text, x=10, speaker="A", target=""):
+        return dict(x=x, y=15, w=60, h=20, flow="ltr", source=text, target=target, speaker=speaker)
+    doc = dict(cursor=1, pages=["a","b","c","d"], lines=[], direction=direction,
+               edits={"0":[line("Where?",target="Wo?")],
+                      "1":[line("left"),line("right",150),dict(line("Where?"),y=80)],
+                      "2":[line("Where?",speaker="B",target="Wohin?")],
+                      "3":[line("outside")]})
+    first = suggest(doc,None,"en",index=2)
+    assert first["role_wording"] == "Wo?"
+    assert [r["source"] for r in first["reading_context"]] == ["Where?",*expected,"Where?","Where?"]
+    assert doc["edits"]["1"][2]["target"] == ""
+    doc["edits"]["2"][0]["speaker"] = "A"
+    assert "role_wording" not in suggest(doc,None,"en",index=2)
+    doc["pending"] = {"2": True}
+    doc["edits"]["1"][2]["speaker"] = ""
+    result = suggest(doc,None,"en",index=2)
+    assert "role_wording" not in result
+    assert {r["page"] for r in result["reading_context"]} == {1,2}
+    assert review_batch(doc,None,"en")["proposals"][2]["reading_context"] == result["reading_context"]

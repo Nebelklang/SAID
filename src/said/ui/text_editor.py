@@ -115,20 +115,20 @@ def _local_draft(handler, root, data):
     return handler.json({**result, **answers[0]})
 
 
-def speech_preview(handler, setup, text, backend, check=None):
+def speech_preview(handler, setup, text, backend, check=None, reference=None, batch=None):
     from ..native.runtime import render_selected
     try:
-        result = render_selected(setup, text, backend=backend)
+        result = render_selected(setup, text, backend=backend, **({"reference":reference} if reference is not None else {}))
     except (OSError, ValueError, RuntimeError) as exc:
         code = str(exc)
         return handler.json({"error": code if code in {
-            "unknown_drama_model", "drama_model_pin_mismatch", "cmake_required",
+            "invalid_reference", "unknown_drama_model", "drama_model_pin_mismatch", "cmake_required",
             "native_build_failed", "native_model_or_codec_error", "native_render_timeout",
             "invalid_spoken_text", "model_changed", "model_not_ready",
             "vulkan_unavailable", "unsupported_speech_backend", "upstream_hash_mismatch", "speech_runtime_changed"} else "preview_unavailable"}, 409)
     if check and not check():
         return handler.json({"error":"stale"},409)
-    if check:
+    if check or batch is not None:
         import base64
         import hashlib
         from ..core.wav_mark import mark_wav
@@ -138,6 +138,33 @@ def speech_preview(handler, setup, text, backend, check=None):
             model_sha256=result["model_sha256"],sample_rate=result["rate"],frame_budget=result["frame_budget"]))
         result = {**result,"audio":base64.b64encode(marked).decode("ascii"),
                   "audio_sha256":hashlib.sha256(marked).hexdigest()}
+    if batch is not None and not result.get("reached_limit"):
+        from pathlib import Path
+        from ..core.model_setup import _local_path
+        from ..core.provenance import hash_file
+        import os
+        import tempfile
+        try:
+            root = Path(_local_path(str(handler.server.disc.output / "Takes"), destination=True))
+            root.mkdir(parents=True, exist_ok=True)
+            name = batch+"-"+result["audio_sha256"]+".wav"
+            dest = root / name
+            with tempfile.NamedTemporaryFile(dir=root,delete=False) as f:
+                temp = Path(f.name)
+                f.write(marked)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                try:
+                    os.link(temp,dest)
+                except FileExistsError:
+                    if dest.is_symlink() or hash_file(dest)!=result["audio_sha256"]:
+                        raise ValueError("changed")
+            finally:
+                temp.unlink(missing_ok=True)
+            result["saved_take"] = name
+        except (OSError,ValueError):
+            return handler.json({"error":"storage_error"},409)
     return handler.json(result)
 
 
@@ -145,8 +172,8 @@ def _line_preview(handler, ws, data):
     setup = handler.server.model_setup
     if not setup or setup.read_only or handler.server.device:
         return handler.json({"error":"read_only"},403)
-    if (set(data) != {"action","revision","id","text","backend"} or
-            not all(isinstance(value,str) for value in data.values()) or
+    if (set(data)-{"reference"} != {"action","revision","id","text","backend"} or
+            not all(isinstance(value,str) for key,value in data.items() if key!="reference") or
             data["backend"] not in ("cpu","vulkan") or not 1 <= len(data["text"]) <= 400):
         return handler.json({"error":"invalid_body"},400)
     def current():
@@ -161,7 +188,7 @@ def _line_preview(handler, ws, data):
             return bool(row and not row.get("tokens"))
     if not current():
         return handler.json({"error":"stale"},409)
-    return speech_preview(handler, setup, data["text"], data["backend"], current)
+    return speech_preview(handler, setup, data["text"], data["backend"], current, data.get("reference"))
 
 
 def handle(handler, ws, data):
@@ -256,6 +283,16 @@ def handle(handler, ws, data):
                         item["xliff_codes"] = codes(item["source"])
                     if part(row) in paired:
                         item["reference"] = row.get("reference") or ""
+                if "voice_cues" in (getattr(ws,"media",None) or {}):
+                    import json as cue_json
+                    from .progress import media_payload
+                    visible = {item["id"]:item for item in items}
+                    for cue in cue_json.loads(media_payload(ws)):
+                        if cue["id"] in visible:
+                            visible[cue["id"]]["interval"] = {
+                                "start_ms":cue["start_ms"], "end_ms":cue["end_ms"],
+                                "speaker":cue.get("speaker"), "manual":cue["id"].startswith("voice/"),
+                                "estimated":cue["id"].startswith("asr/")}
                 choices = job.entry_choices(root, [r["id"] for r in items])
                 for item in items:
                     if item["id"] in choices:
@@ -303,6 +340,10 @@ def handle(handler, ws, data):
             # Inspect only the visible page, outside the project lock. Never grade the draft.
             for item in items:
                 if "reference" in item:
+                    if item.get("text") and item["reference"]:
+                        flags = job.retranslation_flags(item["source"], item["text"], item["reference"])
+                        if flags:
+                            item["revision_flags"] = flags
                     issues = inspect_line(item["source"], item["reference"])
                     if issues:
                         item["reference_issues"] = issues

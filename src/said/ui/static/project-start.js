@@ -73,7 +73,7 @@ function boundProject(t, session, {confirm, open}) {
   return panel;
 }
 
-import {speechIds,speechName,speechStatus,speechRoute} from "./model-setup.js";
+import {gameDialogues,gameVoiceBatch,speechIds,speechName,speechStatus,speechRoute} from "./model-setup.js";
 import {questionnaire,matchingProfile,mediaChoices} from "./project-plan.js";
 export function projectStart(t, session, previewLink, workspace, createActions) {
   if (!workspace && session.browser_projects) {
@@ -165,10 +165,12 @@ function discImport(request, session, {lock, goals, getPlan, identify, jump, cap
   const body = el("div", {className:"stack"});
   const pick = (kind,symbol,title) => button([icon(symbol),title],()=>inspect(kind));
   const panel = el("section", {className:"disc-import stack", hidden:true},
-    el("h3", {}, icon("games"), l(saidGermanCopy["project-start.local_game_source"],"Local game source")),
     session.disc_picker && el("div",{className:"row disc-source"},
       pick("game","projects",l(saidGermanCopy["project-start.choose_game"],"Choose game"))),
-    el("details",{},el("summary",{},l("Disc-Abbilder und Datenschutz","Disc images and privacy")),
+    el("details",{},el("summary",{},l("Hilfe zur Spielauswahl","Game selection help")),
+    session.disc_picker && el("small",{},l(
+        "Bei Steam unter steamapps → common den Ordner eines einzelnen Spiels wählen. Oder die passende appmanifest_123.acf (Beispiel) in steamapps wählen.",
+        "For Steam, choose one game inside steamapps → common. Or select the matching appmanifest_123.acf (example) in steamapps.")),
       session.disc_picker && el("small",{},l(saidGermanCopy["project-start.game_folder_or_disc_image_iso_cso_cue_"],"Game folder or disc image (ISO, CSO, CUE)")),
     el("small", {}, l(saidGermanCopy["project-start.choose_on_the_said_computer_no_upload_execution_or_c"],
       "Choose on the SAID computer. No upload, execution or copy protection bypass."))), body, status);
@@ -213,7 +215,11 @@ function discImport(request, session, {lock, goals, getPlan, identify, jump, cap
       body.replaceChildren();
       render(disc);
     } catch (e) {
-      status.replaceChildren(el("span",{className:"disc-error"},e.status===403 ? denied : l(saidGermanCopy["project-start.cannot_read_source_check_format_and_access_or_choose"],
+      status.replaceChildren(el("span",{className:"disc-error"},e.status===403 ? denied : e.body?.error==="steam_manifest" ?
+        l("Steam-Datei oder Installation nicht gefunden oder ungültig. Wähle den Spielordner direkt unter steamapps → common.",
+          "Steam manifest or installation missing or invalid. Choose the game folder directly inside steamapps → common.") : e.body?.error==="steam_library" ?
+        l("Du hast die ganze Steam-Bibliothek gewählt. Öffne steamapps → common und wähle darin dein Spiel.",
+          "You chose the whole Steam library. Open steamapps → common and select one game inside.") : l(saidGermanCopy["project-start.cannot_read_source_check_format_and_access_or_choose"],
         "Cannot read source. Check format and access or choose an extracted folder.")), ...(kind ? old.filter(n=>n.className!=="disc-error") : [retry()]));
     } finally {
       finish();
@@ -226,11 +232,21 @@ function discImport(request, session, {lock, goals, getPlan, identify, jump, cap
     const sourceInfo=el("small",{},[disc.name,disc.format].filter(Boolean).join(" · ")," · ",files(disc.files));
     const heading = el("div",{className:"disc-title",tabIndex:-1},
       el("strong",{},trusted && disc.title || l(saidGermanCopy["project-start.check_title"],"Check title")),
-      el("span",{},disc.platform || l(saidGermanCopy["project-start.unknown_platform"],"Unknown platform"),disc.edition && disc.edition!==disc.platform && " · "+disc.edition),
+      el("span",{},folder && l("Plattform: ","Platform: "),disc.platform || l(saidGermanCopy["project-start.unknown_platform"],"Unknown platform"),disc.edition && disc.edition!==disc.platform && " · "+disc.edition),
       !trusted && sourceInfo,
       !trusted && el("small",{},disc.title_basis==="filename" && disc.title ? [l(saidGermanCopy["project-start.filename_hint_"],"Filename hint · "),disc.title] :
         l(saidGermanCopy["project-start.enter_title_and_edition_below_"],"Enter title and edition below.")));
     body.append(heading);
+    if(folder){
+      const audio=disc.groups.find(g=>g.id==="audio");
+      if(!audio && disc.groups.some(g=>g.id==="archives")) heading.append(el("small",{},l(
+        "Archive gefunden. Keine einzelnen Audiodateien erkannt. Prüfe unter „Dateiauswahl anpassen“, welche Archive verfügbar sind. Der Inhalt wurde noch nicht entpackt.",
+        "Archives found, but no loose audio files. Check Adjust files for available archives. Nothing has been unpacked.")));
+      if(audio && session.disc_picker && session.model_setup)body.append(gameDialogues(request,disc.revision,(a,b)=>document.documentElement.lang==="de"?a:b));
+      if(audio) heading.append(el("small",{},l(
+        "Ordner erkannt. Audiodateien gefunden: "+count(audio.files)+". Darunter können auch Musik und Geräusche sein.",
+        "Folder recognized. Audio files found: "+count(audio.files)+". These may include music and sound effects.")));
+    }
     if(disc.format==="PSX CUE" && disc.profile_id && trusted){
       const reference=el("input",{type:"checkbox",onchange:()=>{
         binding=reference.checked?{revision:disc.revision,groups:[]}:null;
@@ -759,6 +775,103 @@ function browserStart(t, session, {request, confirm}) {
     fileChoice,field(()=>de? saidGermanCopy["project-start.source_text"] : "Source text",line),lineMode);
   const track = el("select", {name: "track"}, option("", "JSON"));
   const inventory = el("div", {className: "stack media-inventory"});
+  const scripts=new Map();
+  const scriptPanel=el("div",{className:"video-script stack",hidden:true});
+  const videoRow=()=>session.media?.tracks.find(t=>t.type==="video");
+  const scriptTrack=()=>track.value!=="" && session.media?.tracks.find(t=>String(t.index)===track.value);
+  const videoVoice=()=>["film","episode","game"].includes(medium.value) && plan.read().goals.includes("voice");
+  const scriptKey=()=>JSON.stringify([medium.value,session.media?.revision,track.value]);
+  const scriptRows=()=>scripts.get(scriptKey())||[];
+  const stamp=value=>{
+    const parts=value.trim().replace(",",".").split(":");
+    if(parts.length>3 || !parts.every((p,i)=>i===parts.length-1?/^\d{1,6}(\.\d{1,3})?$/.test(p):/^\d{1,3}$/.test(p)) ||
+        parts.slice(1).some(p=>Number(p)>=60))return NaN;
+    return Math.round(parts.reduce((t,v)=>t*60+Number(v),0)*1000);
+  };
+  function addCue(){
+    const key=scriptKey(),rows=scriptRows();
+    if(rows.length>=1000)return;
+    const input=(maxLength,placeholder)=>el("input",{type:"text",maxLength,placeholder});
+    const start=input(14,"0:01"),end=input(14,"0:04"),speaker=input(80,"Optional"),words=input(400,de?"Was wird gesagt?":"What is said?");
+    const row={start,end,speaker,words};
+    const remove=button(()=>de?"Zeile entfernen":"Remove line",()=>{
+      if([start,end,speaker,words].some(i=>i.value) && !window.confirm(de?"Diese Sprecherzeile entfernen?":"Remove this line?"))return;
+      rows.splice(rows.indexOf(row),1);row.node.remove();saveScript();refreshScript();updateSteps();
+    });
+    row.node=el("div",{className:"script-cue"},
+      field(()=>de?"Von":"From",start),field(()=>de?"Bis":"To",end),
+      field(()=>de?"Rolle":"Speaker",speaker),field(()=>de?"Sprechtext":"Spoken text",words),remove);
+    rows.push(row);scripts.set(key,rows);
+    return start;
+  }
+  function refreshScript(){
+    const selected=scriptTrack(),manual=selected?.type==="video";
+    scriptPanel.hidden=!videoRow() || !selected || !(manual || (selected.format || audioSelected()) && videoVoice());
+    if(scriptPanel.hidden)return;
+    if(manual && !videoVoice()){
+      scriptPanel.replaceChildren(el("small",{role:"alert"},de?"Für eigene Zeilen „Unvertontes vertonen“ wählen oder die Spur abwählen.":"Choose Voice unvoiced lines for your own lines or deselect the track."));
+      return;
+    }
+    if(!scripts.has(scriptKey()) && session.draft_scope){
+      try{
+        const copy=JSON.parse(sessionStorage.getItem(scriptStore()));
+        if(Array.isArray(copy) && copy.length<=1000 && copy.every(r=>Array.isArray(r) && r.length===4 && r.every(v=>typeof v==="string"))){
+          for(const values of copy){
+            addCue();
+            const r=scriptRows().at(-1);
+            [r.start.value,r.end.value,r.speaker.value,r.words.value]=values;
+          }
+        }
+      }catch{}
+    }
+    if(manual && !scriptRows().length)addCue();
+    const rows=scriptRows();
+    const intro=manual?(de?"Nur deine Zeilen werden vorbereitet. Für zusätzliche Originaldialoge oben eine Ton- oder Untertitelspur wählen. ":"Only your lines are prepared. To include existing dialogue, select an audio or subtitle track above. "):
+      audioSelected()?(de?"Eigene Zeilen ergänzen die erkannten Dialoge. ":"Your lines supplement recognized dialogue. "):
+      (de?"Die gewählte Untertitelspur bleibt erhalten. ":"The selected subtitle track is kept. ");
+    scriptPanel.replaceChildren(el("strong",{},de?"Eigene Sprecherzeilen":"Your voice lines"),
+      el("small",{},()=>intro+(de?
+        "Zeiten in Sekunden oder 1:23,500. Zeilen dürfen sich überschneiden. Unter „Dialogtexte bearbeiten“ speichern und einzeln vertonen.":
+        "Enter seconds or 1:23.500. Lines can overlap. Review and voice individual lines in the text editor.")),
+      ...rows.map(r=>r.node),button(()=>de?"Sprecherzeile hinzufügen":"Add voice line",()=>{
+        const focus=addCue();refreshScript();updateSteps();focus?.focus();
+      },{disabled:rows.length>=1000}));
+  }
+  const scriptStore=()=>"said-video-script-v1:"+session.draft_scope+":"+scriptKey();
+  function saveScript(){
+    if(!session.draft_scope)return;
+    const values=scriptRows().map(r=>[r.start.value,r.end.value,r.speaker.value,r.words.value]);
+    try{
+      sessionStorage.removeItem(scriptStore());
+      if(values.some(row=>row.some(Boolean)))sessionStorage.setItem(scriptStore(),JSON.stringify(values));
+    }catch{
+      mediaMessage.textContent=de?"Tab-Speicher nicht verfügbar. Vor Neuladen Zeilen kopieren.":"Tab storage unavailable. Copy your lines before reloading.";
+    }
+  }
+  scriptPanel.addEventListener("input",saveScript);
+  function validateScript(){
+    const selected=scriptTrack();
+    if(!selected)return true;
+    if(selected.type==="video" && !videoVoice()){
+      invalid(track,de?"Wähle Unvertontes vertonen oder eine andere Spur.":"Choose Voice unvoiced lines or another track.");return false;
+    }
+    if(scriptPanel.hidden){
+      if(scriptRows().some(r=>r.words.value.trim()) && !window.confirm(de?"Die eigenen Zeilen sind für dieses Ziel ausgeblendet. Ohne sie fortfahren?":"Your lines are hidden for this goal. Continue without them?"))return false;
+      return true;
+    }
+    for(const row of scriptRows()){
+      const a=stamp(row.start.value),b=stamp(row.end.value);
+      const bad=!Number.isFinite(a)?row.start:!(b>a) || b>(videoRow().duration_ms??359999999)?row.end:null;
+      if(bad){invalid(bad,de?"Start und späteres Ende innerhalb des Videos eintragen, z. B. 0:01 bis 0:04.":"Enter a start and later end within the video, e.g. 0:01 to 0:04.");return false;}
+      if(!row.words.value.trim()){invalid(row.words,de?"Sprechtext eingeben.":"Enter the line.");return false;}
+    }
+    return true;
+  }
+  function scriptPayload(){
+    if(scriptPanel.hidden || !scriptRows().length)return {};
+    return {script:scriptRows().map(r=>({start_ms:stamp(r.start.value),end_ms:stamp(r.end.value),speaker:r.speaker.value,text:r.words.value}))};
+  }
+
   const audioSelected = () => session.media?.tracks.some(row =>
     row.type === "audio" && String(row.index) === track.value);
   const dialogue = el("input", {type: "checkbox", name: "dialogue", autocomplete: "off"});
@@ -793,12 +906,19 @@ function browserStart(t, session, {request, confirm}) {
       }
       session.media=data.media??null;
       populateMedia();
+      if(videoVoice() && videoRow() && !catalog && !work.value && !game.value){
+        const name=session.media.name.replace(/\.[^.]*$/,"").trim();
+        if(name && name.length<=work.maxLength)work.value=name;
+      }
+      if(videoVoice() && !plan.read().goals.includes("dub") && videoRow() && !typed.checked && !file.files.length && !folderSources.has(file) &&
+          !session.media.tracks.some(t=>t.format))track.value=String(videoRow().index);
       const sole=medium.value==="audiobook" && track.options.length===2 && session.media?.tracks.some(row=>row.type==="audio");
       if(sole)track.selectedIndex=1;
       track.onchange();
       updateSteps();
       mediaRefresh.hidden=true;
       mediaMessage.textContent=!session.media?(de?saidGermanCopy["project-start.no_file_connected_"]:"No file connected."):
+        scriptTrack()?.type==="video"?(de?"Video verbunden. Trage unten deine Sprecherzeilen ein.":"Video linked. Enter your lines below."):
         sole?(de?saidGermanCopy["project-start.one_audio_track_detected_confirm_its_content_below_"]:"One audio track detected. Confirm its content below."):
         track.options.length>1?(de?saidGermanCopy["project-start.choose_the_track_you_want_nothing_has_been_imported_"]:
           "Choose the track you want. Nothing has been imported yet."):
@@ -841,11 +961,20 @@ function browserStart(t, session, {request, confirm}) {
       }
       inventory.append(el("strong", {}, session.media.name), list, mediaMarkers(session.media.chapters),
         el("small", {className:"media-hint",hidden:medium.value==="audiobook"}, c(session.media.tracks.some(row => row.format) ? "mediaChoose" : "mediaNoText")));
+      if(videoRow() && ["film","episode","game"].includes(medium.value)){
+        const opt=option(String(videoRow().index),()=>de?"Eigene Sprecherzeilen mit Zeitangaben":"Timed voice lines");
+        opt.dataset.script="1";
+        track.append(opt);
+      }
       if (track.options.length > 1) inventory.append(field(c("source"), track), audio);
     } else if(!session.media_picker)inventory.append(el("small",{},()=>de?saidGermanCopy["project-start.local_video_selection_unavailable_in_this_session_"]:"Local video selection unavailable in this session."));
   }
   populateMedia();
   track.onchange = () => {
+    if(scriptTrack()?.type==="video" && !videoVoice()){
+      const current=plan.read().goals;
+      plan.choose({goals:current.length===1 && current[0]==="dub"?["voice"]:[...current,"voice"]});
+    }
     const bound=folderSources.has(file);
     manual.hidden = typed.disabled = track.value !== "" || bound;
     typed.onchange();
@@ -1091,16 +1220,21 @@ function browserStart(t, session, {request, confirm}) {
   audio.prepend(captionAudio,mixedLabel);
   function refreshCaptions(){
     const active=captionsOnly(), book=medium.value==="audiobook";
-    videoConflict.hidden=medium.value!=="game"||active||!track.value;
-    inventory.hidden=!medium.value||folderSources.has(file)||(medium.value==="game"&&!active&&!track.value);
+    const gameVoice=videoVoice() && !plan.read().goals.some(k=>["text","texture"].includes(k));
+    videoConflict.hidden=medium.value!=="game"||active||gameVoice||!track.value;
+    inventory.hidden=!medium.value||folderSources.has(file)||(medium.value==="game"&&!active&&!gameVoice&&!track.value);
+    refreshScript();
+    const hint=inventory.querySelector(".media-hint");
+    if(hint)hint.hidden=book || !!(videoRow() && videoVoice());
     if(!videoConflict.hidden){
       dialogue.checked=false;
       submit.disabled=dialogue.required;
     }
-    captionHelp.hidden=captionAudio.hidden=!active;
-    audio.querySelector(".clip-hint").hidden=book||active;
-    mixedLabel.hidden=!active;
-    if(!active&&mixedTrack.checked){
+    captionHelp.hidden=!active;
+    captionAudio.hidden=!(active || videoVoice() && videoRow());
+    audio.querySelector(".clip-hint").hidden=book||active||!!(videoVoice() && videoRow());
+    mixedLabel.hidden=!(active || videoVoice() && videoRow());
+    if(mixedLabel.hidden&&mixedTrack.checked){
       mixedTrack.checked=false;
       dialogue.checked=false;
       submit.disabled=dialogue.required;
@@ -1245,7 +1379,8 @@ function browserStart(t, session, {request, confirm}) {
     if(!track.value && typed.checked && !line.value.trim())
       return invalid(line,de?saidGermanCopy["project-start.enter_the_first_line_of_dialogue_"]:"Enter the first line of dialogue.");
     const bound=folderSources.get(file);
-    if(selection.medium==="game"&&track.value&&(data.disc||!captionsOnly()))
+    if(!validateScript())return;
+    if(selection.medium==="game"&&track.value&&(data.disc||!videoConflict.hidden))
       return invalid(track,de?"Für ein Spielvideo nur Untertitel wählen und die Spielquelle lösen. Alternativ die Videospur abwählen.":"For a game video, select subtitles only and disconnect the game source, or deselect the video track.");
     if(bound && data.disc)return invalid(work,de?saidGermanCopy["project-start.remove_one_source_first_"]:"Remove one source first.");
     if(!bound && !track.value && !typed.checked && (!chosen || chosen.size>120*1024))
@@ -1260,8 +1395,8 @@ function browserStart(t, session, {request, confirm}) {
     let waitingForConfirmation=false;
     try {
       if (bound) data.external=bound.ticket;
-      else if (track.value) data.track = {revision: session.media.revision, index: Number(track.value),
-        ...(audioSelected() ? {dialogue: dialogue.checked,...(captionsOnly()&&mixedTrack.checked?{mixed:true}:{})} : {})};
+      else if (track.value) data.track = {revision: session.media.revision, index: Number(track.value), ...scriptPayload(),
+        ...(audioSelected() ? {dialogue: dialogue.checked,...(!mixedLabel.hidden&&mixedTrack.checked?{mixed:true}:{})} : {})};
       else if (typed.checked) data.text = JSON.stringify(splitLines.checked && !lineMode.hidden ?
         Object.fromEntries(textRows(line.value)) : {line_1:line.value});
       else {
@@ -1304,7 +1439,7 @@ function browserStart(t, session, {request, confirm}) {
       waitingForConfirmation=true;
       pausing=false;
       pauseBook.disabled=false;
-      bookRun.hidden=!((medium.value==="audiobook"||captionsOnly()) && audioSelected());
+      bookRun.hidden=!((medium.value==="audiobook"||captionsOnly()||videoVoice() && videoRow()) && audioSelected());
       if(!bookRun.hidden){
         error.textContent="";
         bookStatus.textContent=de?saidGermanCopy["project-start.checking_recording_and_saved_sections_"]:"Checking recording and saved sections …";
@@ -1330,6 +1465,9 @@ function browserStart(t, session, {request, confirm}) {
       try {if(attempt.key)sessionStorage.removeItem(attempt.key);} catch {}
       attempt=null;
       if(updated && scopes.size) pendingStarts.set(updated,scopes);
+      if(data.track?.script && session.draft_scope){
+        try{sessionStorage.removeItem(scriptStore());}catch{}
+      }
       drafts.delete(session);
     } catch (reason) {
       const key = reason.body?.error;
@@ -1347,6 +1485,7 @@ function browserStart(t, session, {request, confirm}) {
         return;
       }
       const specific={
+        scriptInvalid:de?"Prüfe Zeiten, Rollen und Sprechtexte im Video.":"Check the video times, speakers and lines.",
         externalEpisode:de?saidGermanCopy["project-start.one_episode_per_project_check_season_and_episode_"]:"One episode per project. Check season and episode.",
         externalDirection:de?saidGermanCopy["project-start.match_source_and_first_target_to_the_two_project_lan"]:"Match source and first target to the two project lanes.",
         externalLocale:de?saidGermanCopy["project-start.include_the_reference_language_as_a_target_"]:"Include the reference language as a target.",
@@ -1413,7 +1552,7 @@ function browserStart(t, session, {request, confirm}) {
     const chosen=!track.value && !typed.checked && file.files[0];
     if(chosen && !fileKeys.has(chosen)) fileKeys.set(chosen,crypto.randomUUID());
     return JSON.stringify([selectedProject(),source.value.trim(),target.value.trim(),extraCodes(),catalog,
-      disc && !disc.panel.hidden?disc.read():null,session.media?.revision,track.value,
+      disc && !disc.panel.hidden?disc.read():null,session.media?.revision,track.value,scriptPayload(),
       folderSources.get(file)?.ticket,typed.checked?[line.value,!lineMode.hidden && splitLines.checked]:null,chosen?[fileKeys.get(chosen),encodings.get(chosen)?.code]:null]);
   }
   const takeOpen=button([icon("takes"),()=>de?saidGermanCopy["project-start.take_editor_wav_and_effects"]:"Take editor · WAV and effects"],()=>{
@@ -1591,16 +1730,36 @@ function browserStart(t, session, {request, confirm}) {
       ["dub","Stimmen","Voices"],["sync","Stimmen und Untertitel","Voices and subtitles"],
       ["captions","Nur Untertitel","Subtitles only"],["menus","Nur Spieltexte","Game text only"],["text","Texte und Bilder","Text and images"]
     ].map(([key,title,en])=>button(()=>de?title:en,()=>plan.choose(key),{value:key}))),
+    folder && button(()=>de?"Vorhandene Übersetzung korrigieren":"Revise an existing translation",()=>{
+      plan.choose("menus");
+      folder.panel.open=true;
+      folder.panel.scrollIntoView({block:"center"});
+      folder.panel.querySelector(".external-pick:not([hidden])")?.focus();
+    },{className:"revise-game"}),
     el("small",{className:"game-source-hint"}));
+  const videoQuick=el("section",{className:"video-quick stack",hidden:true},
+    el("strong",{},()=>de?"Was möchtest du im Video machen?":"What would you like to do with the video?"),
+    el("small",{},()=>de?"Auch für Dokus, Reportagen und Aufnahmen von Visual Novels. Für mehrere Fassungen „Weitere Zielsprachen“ öffnen.":"Includes documentaries, reports and visual novel recordings. Open More target languages for multiple versions."),
+    el("div",{className:"row"},...[
+      ["dub","Stimmen ersetzen","Dub voices"],["voice","Stumme Stellen vertonen","Voice silent scenes"],
+      ["both","Beides","Both"],["captions","Nur Untertitel","Subtitles only"]
+    ].map(([key,title,en])=>button(()=>de?title:en,()=>{
+      plan.choose(key==="both"?{goals:["dub","voice"]}:key);
+      goals.open=false;
+      if(key==="voice" || key==="both")otherLanguages.open=true;
+      if(key==="voice" && videoRow() && !track.value && !typed.checked && !file.files.length && !folderSources.has(file)){
+        track.value=String(videoRow().index);track.onchange();updateSteps();
+      }
+    },{value:key}))),el("small",{className:"video-help"}));
   const regular = el("fieldset", {className: "stack"},
-    audioBookHint,draftHint,gameQuick,mismatch,folder?.panel,disc?.panel, gameLink, portLink, status,
+    audioBookHint,draftHint,videoQuick,disc?.panel,gameQuick,mismatch,folder?.panel, gameLink, portLink, status,
     session.speech_missing?.length ? el("small",{className:"missing-asr"},()=> (de?saidGermanCopy["project-start.speech_recognition_needs_"]:"Speech recognition needs: ")+session.speech_missing.join(", ")+
       (de?saidGermanCopy["project-start._see_docs_install_md_text_import_remains_available_"]:". See docs/install.md. Text import remains available.")):null,
     picker,proof,
     el("div", {className: "alpha-start-fields"}, field(c("startWork"), work), field(c("startEdition"), edition)),
     series, el("small", {}, c("startHint")),
     el("div",{className:"row start-audio"},sound,takeOpen),others,
-    goals, videoConflict, captionHelp, el("h3",{className:"source-heading"},icon("text"),()=>de?saidGermanCopy["project-start.source"]:"Source"),inventory, manual,
+    goals, videoConflict, captionHelp, el("h3",{className:"source-heading"},icon("text"),()=>de?saidGermanCopy["project-start.source"]:"Source"),inventory, scriptPanel, manual,
     el("h3",{},icon("swap"),()=>de?saidGermanCopy["project-start.languages"]:"Languages"),languages,
     el("div", {className: "language-pair"}, field(()=>de?saidGermanCopy["project-start.original_language"]:"Original language", source),
       button(icon("swap"), () => {
@@ -1612,7 +1771,7 @@ function browserStart(t, session, {request, confirm}) {
       field(()=>de?saidGermanCopy["project-start.target_language"]:"Target language", target)),
     otherLanguages,languageWarning,suggestions,
     direction, routeHint, submit);
-  const typeButtons=mediaChoices([...medium.options].slice(1).map(o=>[o.value,()=>o.value==="picturebook"?(de?saidGermanCopy["project-start.picture_book"]:"Picture book"):o.textContent]),
+  const typeButtons=mediaChoices([...medium.options].slice(1).map(o=>[o.value,()=>o.value==="film"&&["de","en"].includes(document.documentElement.lang)?"Film / Video":o.value==="picturebook"?(de?saidGermanCopy["project-start.picture_book"]:"Picture book"):o.textContent]),
     c("startMedium"),id=>{
       if(medium.value!==id){medium.value=id;medium.onchange();}
     });
@@ -1620,8 +1779,10 @@ function browserStart(t, session, {request, confirm}) {
   medium.className="sr-only";
   medium.tabIndex=-1;
   medium.addEventListener("invalid",e=>{e.preventDefault();typeButtons.firstElementChild.focus();error.textContent=t("startChoose");});
+  const batch=session.model_setup?gameVoiceBatch(request,(a,b)=>de?a:b):null;
+  if(batch)batch.hidden=true;
   const inputs=el("fieldset",{className:"stack"},
-    el("div",{className:"sr-only"},field(c("startMedium"),medium)),typeButtons,library,libraryPanel,printStart,regular);
+    el("div",{className:"sr-only"},field(c("startMedium"),medium)),typeButtons,library,libraryPanel,printStart,regular,batch);
   function invalid(node,message){
     node.setCustomValidity(message);
     node.reportValidity();
@@ -1655,11 +1816,20 @@ function browserStart(t, session, {request, confirm}) {
     const snapshot=plan.read();
     const tasks=snapshot.tasks?.length||0;
     const goalCount=tasks+snapshot.goals.length;
+    videoQuick.hidden=!["film","episode"].includes(medium.value);
+    const wantsVoice=snapshot.goals.includes("voice");
+    for(const choice of videoQuick.querySelectorAll("button")){
+      const keys=choice.value==="both"?["voice","dub"]:[choice.value==="captions"?"subtitles":choice.value];
+      choice.setAttribute("aria-pressed",String(keys.length===snapshot.goals.length && keys.every(k=>snapshot.goals.includes(k))));
+    }
+    videoQuick.querySelector(".video-help").textContent=!wantsVoice?"":
+      snapshot.goals.includes("dub")?(de?"Wähle die Dialog- oder Untertitelspur und ergänze darunter eigene Zeilen. Du bestimmst, welche Stellen eine Stimme bekommen.":"Select a dialogue or subtitle track, then add your lines below. You choose which parts to voice."):
+      (de?"Wähle unter Vorlage dein Video und dann eigene Sprecherzeilen oder eine Untertitelspur. Du bestimmst, welche Stellen eine Stimme bekommen.":"Choose a video under Source, then timed voice lines or a subtitle track. You choose which parts to voice.");
     const hint=gameQuick.querySelector(".game-source-hint");
     const textMode=!tasks && snapshot.goals.length===1 && snapshot.goals[0]==="text";
     const captionsMode=!tasks && captionsOnly();
     const missing=regular.querySelector(".missing-asr");
-    if(missing)missing.hidden=textMode || !!folderSources.get(file) || (captionsMode && !audioSelected());
+    if(missing)missing.hidden=wantsVoice && !audioSelected() || textMode || !!folderSources.get(file) || (captionsMode && !audioSelected());
     if(textMode)hint.textContent=de?
       "Spielordner wählen und die Vorschau prüfen. Für Menüs und Dialogtexte brauchst du kein Sprachmodell.":
       "Choose the game folder and review the preview. Menus and dialogue text need no speech model.";
@@ -1671,8 +1841,13 @@ function browserStart(t, session, {request, confirm}) {
       "Choose your game folder. You can inspect files before setting up speech models.";
     const goalNames=snapshot.goals.map(plan.goalLabel);
     if(tasks) goalNames.push(tasks+(de?saidGermanCopy["project-start._tasks"]:" tasks"));
-    gameQuick.hidden=medium.value!=="game" || !!game.value || !session.disc_picker || goals.open;
-    for(const choice of gameQuick.querySelectorAll("button")){
+    if(batch){
+      batch.hidden=medium.value!=="game";
+      if(batch.hidden)batch.open=false;
+    }
+    regular.classList.toggle("voice-focus",medium.value==="game" && !game.value && plan.read().goals.join()==="dub");
+    gameQuick.hidden=medium.value!=="game" || !!game.value || (!session.disc_picker && !folder) || goals.open;
+    for(const choice of gameQuick.querySelectorAll("button[value]")){
       const preset=plan.node.querySelector('button[name="'+choice.value+'"]');
       choice.hidden=!preset || preset.hidden;
       choice.setAttribute("aria-pressed",preset?.getAttribute("aria-pressed")||"false");
@@ -1685,7 +1860,7 @@ function browserStart(t, session, {request, confirm}) {
         (selected.edition ? (selected.evidence.startsWith("Bible · ") ? (de?saidGermanCopy["project-start.bible_edition"]:"Bible edition") : (de?saidGermanCopy["project-start.profile_edition"]:"Profile edition")):(de?saidGermanCopy["project-start.manual_edition"]:"Manual edition"))+" · "+edition.value.trim():
         (de?saidGermanCopy["project-start.edition_pending"]:"Edition pending")].join(" · ");
     }
-    const sourceInfo=folderSources.get(file)?.name || (pendingGameText()?(de?"Vorschau prüfen":"Review preview"):null) || (track.value ? audioSelected() && !dialogue.checked ? "" : "#"+track.value :
+    const sourceInfo=(!scriptPanel.hidden && scriptRows().length?(de?"Sprecherzeilen":"Voice lines")+" · "+scriptRows().length:null) || folderSources.get(file)?.name || (pendingGameText()?(de?"Vorschau prüfen":"Review preview"):null) || (track.value ? audioSelected() && !dialogue.checked ? "" : "#"+track.value :
       typed.checked ? line.value.trim() && (de?saidGermanCopy["project-start.typed_text"]:"Typed text") : file.files[0]?.name);
     const values=[medium.value && work.value.trim(),goalCount ? String(goalCount)+(de?saidGermanCopy["project-start._selected"]:" selected") :
       snapshot.defaults ? (de?saidGermanCopy["project-start.defaults"]:"Defaults") : "",sourceInfo,

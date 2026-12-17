@@ -505,6 +505,14 @@
           "required": false,
           "choices": null,
           "nargs": 0
+        },
+        {
+          "names": [
+            "--retranslate"
+          ],
+          "required": false,
+          "choices": null,
+          "nargs": 0
         }
       ]
     },

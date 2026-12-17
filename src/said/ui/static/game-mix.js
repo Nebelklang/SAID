@@ -409,6 +409,8 @@ function makePlayer(ws,l,request){
     field(l(saidGermanCopy["game-mix.second_mix_as_audio_or_video"],"Second mix as audio or video"),other),
     field(l(saidGermanCopy["game-mix.second_file_offset_ms_can_be_negative_"],"Second file offset (ms, can be negative)"),delay),
     button(l(saidGermanCopy["game-mix.apply_recordings"],"Apply recordings"),configure),
+    el("small",{},l("Schon eine Einsatzliste? Wähle die JSON-Datei gemeinsam mit den darin genannten Videos, Tonspuren und Takes. Die Dateinamen müssen übereinstimmen.",
+      "Already have a cue list? Select the JSON file together with the videos, mixes and takes it names. File names must match.")),
     field(l(saidGermanCopy["game-mix.open_cue_list_and_media_together"],"Open cue list and media together"),load),
     request&&ws.kind==="project"&&!ws.read_only&&el("div",{className:"stack"},
       el("small",{},l(saidGermanCopy["game-mix.identical_data_is_stored_once_per_project_large_medi"],"Identical data is stored once per project. Large media streams on demand.")),storeButton,reloadButton,removeButton),

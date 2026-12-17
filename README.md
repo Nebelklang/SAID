@@ -599,6 +599,28 @@ SAID includes the local Parakeet bridge. NeMo and the weights are separate.
 A model file alone cannot start the worker. Compare disputed lines with
 the recording before you approve them.
 
+### Voice silent scenes or add narration
+
+Choose **Film / Video** for a film, documentary, report or recorded visual
+novel. Choose **Episode** for a series. Select **Voice silent scenes** and
+choose a video. A silent video works without speech recognition.
+
+* For selected passages only, choose **Timed voice lines**. Enter start and
+  end in seconds or as minutes and seconds, an optional speaker and the
+  line to speak. For example, enter `0:01`, `0:04.300`, `Guide`, `Look up!`.
+* To keep existing dialogue as well, choose **Both**, select a subtitle
+  or dialogue track and add your lines below it. Audio requires speech
+  recognition. Check overlapping intervals yourself. A long pause alone
+  does not establish that a scene needs narration.
+* Choose the same language twice for an original voice-over. Use **More
+  target languages** to create separate translation workspaces in one go.
+  Check the speaker and time shown for each line. Save the wording, then
+  open its Drama 3 preview. If a take runs long, revise it before mixing.
+
+The project stores a reference to the video. Creating it does not render
+every language or write to the video. Speaker labels are notes, not voice
+assignments. Choose a separate timing track for each different cut.
+
 ### Create subtitles without dubbing
 
 Choose **Film**, **Episode** or **Game** and select **Subtitles only**.
@@ -703,8 +725,36 @@ voice processing fails, retry it or explicitly remove processing before
 exporting. The editor can also export a mixed WAV,
 but opening it does not replace a project take or assign a character voice.
 Use plain speech up to 400 characters without placeholders. Listen for a clipped
-ending at the eight-second limit. This temporary preview uses no character
-reference and leaves your recordings and exports untouched.
+ending at the eight-second limit. The preview leaves existing recordings intact.
+
+**Dub multiple WAVs without a video.** In New project choose Game and
+open **Dub a game · multiple WAVs**. Select short recordings, download
+the TSV template, fill in both text columns and select the completed file.
+Choose an output folder in a local browser with directory access. Keep the
+tab open. SAID writes each result to a new subfolder. Review all takes.
+This workflow expects extracted WAVs and translated lines. It does not
+unpack or rebuild a game archive.
+
+**Match a translated line to a recording.** In the Drama 3 preview, open
+**Clone a recorded voice**. Choose a permitted 1 to 5 second WAV and enter
+its exact transcript. Put the translation in the separate speech box.
+Leave **Same line** checked for a recording of this line. Clear it for a
+different line from the same speaker. The audio extra supplies Praat for
+pitch tracking and time adjustment. Use a clean speech stem whenever possible.
+
+SAID estimates whether the line ends in a whisper. For a translated phrase,
+enter both matching endings under **Match whispered ending**. An ambiguous
+match needs review. A small bilingual glossary can match known endings automatically.
+Without a match the heuristic only tags the last word.
+It can mistake unvoiced consonants or background sounds for a whisper.
+
+The preview compares up to two takes against the time window and checks
+the ending. It can guide pitch and level across a line and shorten a small
+overrun without cutting off words. Automatic tempo adjustment is limited to 12 percent.
+Larger overruns stay uncut for review. Keep the dry take. If the result still
+runs long, shorten the translation and render again. Check pronunciation,
+meaning, emotional emphasis and the last syllable by ear. A duration match
+alone cannot verify an acting performance or lip sync.
 
 Local API clients can POST to `/api/v1/ui/workspaces/{workspace}/text-editor`
 with `action` set to `speech_preview`, the saved row's `id` and exact `text`,

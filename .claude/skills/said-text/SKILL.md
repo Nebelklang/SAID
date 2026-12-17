@@ -53,3 +53,18 @@ the result and confirm the source is unchanged.
 ```sh
 said text export --job project --output localized.json --require-complete --check-id CHECK_ID
 ```
+
+
+## Full retranslation
+
+Start a fresh job with the original source and the previous target as
+`--reference`. Translate from the source. Keep color codes and placeholders.
+Use `said text brief --job project --limit 100` for the next pending batch.
+Match every ID to a reviewed result before accepting. Save progress after each
+batch. Resume with status and brief, never by guessing a line offset.
+
+Run `said text check --job project --retranslate` before delivery. This
+requires full coverage and lists copied wording, small edits to longer lines
+and changed color codes by ID. Review flagged lines against the source.
+Keep legitimate names. Record justified exceptions before using the normal
+strict check. A clean comparison cannot certify translation quality.

@@ -1,6 +1,6 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
 import {signal} from "./feedback.js";
-import {button, el, formatBytes, icon, languageName} from "./dom.js";
+import {button, el, field, formatBytes, icon, languageName, downloadBlob} from "./dom.js";
 
 import {taskName,textureTools} from "./texture-models.js";
 
@@ -309,6 +309,337 @@ function reverbMessage(job,l,t) {
 }
 
 let playingPreview=null;
+async function voiceReference(file,transcript,scene,anchor){
+    const invalid=()=>new Error("invalid_reference");
+    if(!file||!transcript||file.size>4000000)throw invalid();
+    const ctx=new OfflineAudioContext(1,1,16000);
+    const audio=await ctx.decodeAudioData(await file.arrayBuffer()).catch(()=>{throw invalid();});
+    if(audio.duration<1||audio.duration>(scene?15:5))throw invalid();
+    const samples=new Float32Array(audio.length);
+    for(let i=0;i<audio.numberOfChannels;i++){
+      const channel=audio.getChannelData(i);
+      for(let j=0;j<samples.length;j++)samples[j]+=channel[j]/audio.numberOfChannels;
+    }
+    const pcm=new DataView(new ArrayBuffer(samples.length*2));
+    samples.forEach((v,i)=>pcm.setInt16(i*2,Math.round(Math.max(-1,Math.min(1,v))*32767),true));
+    let bytes="";
+    for(const n of new Uint8Array(pcm.buffer))bytes+=String.fromCharCode(n);
+    return {reference:{pcm:btoa(bytes),words:transcript,scene,...(anchor?{anchor}:{})}};
+}
+
+export function gameDialogues(request,revision,l){
+  const root=el("section",{className:"game-dialogues stack"});
+  const hint=el("small",{role:"status"},l("Suche Dialoge …","Finding dialogue …"));
+  root.append(hint);
+  const api=data=>request("/api/disc",{revision,...data});
+  const edits=new Map(),issues=new Map();
+  const reviewNext=button(l("Nächste offene Zeile","Next pending line"),async()=>{
+    const ids=[...issues.keys()];
+    if(!ids.length)return;
+    const id=ids[(ids.indexOf(active.id)+1)%ids.length];
+    const issue=issues.get(id);
+    await load(issue.offset);
+    if(![...list.options].some(o=>o.value===String(id)))return;
+    list.value=String(id);choose();
+  },{hidden:true});
+  let active,sequence=0,offset=0,total=0;
+  const list=el("select",{"aria-label":l("Dialog","Dialogue")});
+  const src=el("input",{maxLength:400,placeholder:l("Originaltext fehlt","Missing original")});
+  const dst=el("input",{maxLength:400,placeholder:l("Übersetzung fehlt","Missing translation")});
+  const player=el("audio",{controls:true,preload:"none",hidden:true});
+  const result=el("audio",{controls:true,hidden:true});
+  const note=el("small",{role:"status"});
+  const wav=encoded=>new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:"audio/wav"});
+  let saved=null;
+  function listen(node,blob){
+    if(node.src)URL.revokeObjectURL(node.src);
+    node.src=URL.createObjectURL(blob);node.hidden=false;
+    const url=node.src;
+    node.onloadeddata=node.onerror=()=>URL.revokeObjectURL(url);
+  }
+  const preview=button(l("Original hören","Play original"),async()=>{
+    const row=active,id=++sequence;
+    try{
+      const data=await api({voice:row.id});
+      if(id!==sequence||!root.isConnected)return;
+      result.pause();listen(player,wav(data.wav));
+      player.hidden=false;await player.play();
+    }catch{if(id===sequence)note.textContent=l("Aufnahme nicht lesbar. Spiel erneut auswählen.","Cannot read recording. Select the game again.");}
+  });
+  const render=button(l("Vertonen","Render"),async()=>{
+    const id=++sequence,row=active;
+    render.disabled=true;
+    note.textContent=l("Stimme wird erzeugt …","Rendering voice …");
+    try{
+      const data=await api({voice:row.id});
+      if(id!==sequence||!root.isConnected)return;
+      const voice=await voiceReference(new Blob([Uint8Array.from(atob(data.wav),c=>c.charCodeAt(0))]),src.value.trim(),true,null);
+      if(id!==sequence||!root.isConnected)return;
+      voice.reference.target_locale="de";
+      const take=await request("/api/drama-preview",{...voice,text:dst.value.trim(),backend:"cpu"});
+      if(id!==sequence||!root.isConnected)return;
+      player.pause();saved=wav(take.audio);listen(result,saved);
+      note.textContent=take.reached_limit||take.samples*1000>take.rate*take.window_ms?
+        l("Satzende und Länge prüfen","Check ending and duration"):l("Probe anhören","Listen to the result");
+      render.textContent=l("Neu vertonen","Render again");
+      save.hidden=false;
+    }catch(e){if(id===sequence)note.textContent=e.message==="invalid_reference"?l("Die Probe braucht 1 bis 15 Sekunden Sprache.","Use 1 to 15 seconds of speech."):l("Modell und Aufnahme prüfen.","Check model and recording.");}
+    finally{sync();}
+  });
+  const save=button(l("WAV speichern","Save WAV"),()=>downloadBlob("SAID-"+active.name,saved),{hidden:true});
+  const sync=()=>{render.disabled=!active||!src.value.trim()||!dst.value.trim();};
+  function reset(){
+    sequence++;player.pause();result.pause();player.hidden=result.hidden=save.hidden=true;
+    for(const node of [player,result]){if(node.src)URL.revokeObjectURL(node.src);node.removeAttribute("src");}
+    saved=null;note.textContent="";
+    render.textContent=l("Vertonen","Render");sync();
+    all.disabled=edits.size===total&&![...edits.values()].some(r=>r.source?.trim()&&r.target?.trim());
+  }
+  function choose(){
+    active=edits.get(Number(list.value));
+    src.value=active.source||"";dst.value=active.target||"";reset();
+    if(issues.has(active.id))note.textContent=issues.get(active.id).message;
+  }
+  const locale=el("select",{"aria-label":l("Originalsprache","Source language")},
+    ...Object.entries({en:"English",fr:"Français",ja:"日本語",ko:"한국어",zh:"中文"}).map(([value,label])=>el("option",{value},label)));
+  let pending=Promise.resolve(),failed=false;
+  async function persist(row,prepare=""){
+    const saved=await api({line:row.id,version:row.version||0,source:row.source||"",target:row.target||"",prepare});
+    if(prepare)Object.assign(row,saved);
+    row.version=saved.version;
+    edits.set(row.id,row);
+  }
+  src.oninput=dst.oninput=()=>{
+    const row=active;
+    row.source=src.value;row.target=dst.value;reset();
+    note.textContent=l("Speichere …","Saving …");
+    pending=pending.then(async()=>{
+      if(failed)return;
+      await persist(row);
+      if(row.source&&row.target)issues.delete(row.id);
+      reviewNext.hidden=!issues.size;
+      if(active===row)note.textContent=l("Gespeichert","Saved");
+    }).catch(()=>{
+      failed=true;controls.disabled=true;
+      note.textContent=l("Konflikt. Text kopieren und Spiel erneut öffnen.","Conflict. Copy your text and reopen the game.");
+    });
+  };
+  list.onchange=choose;
+  const prev=button("‹",()=>load(offset-50),{title:l("Zurück","Previous")});
+  const next=button("›",()=>load(offset+50),{title:l("Weiter","Next")});
+  const prepare=button(l("Dialoge erkennen und übersetzen","Transcribe and translate"),async()=>{
+    controls.disabled=true;cancel.hidden=false;cancel.disabled=false;
+    let ready=0,review=0;
+    reviewNext.hidden=true;
+    try{
+      await pending;
+      if(failed)return;
+      for(let i=0;i<total && !cancel.disabled && root.isConnected;i+=50){
+        const {rows}=await api({voices:i});
+        for(const candidate of rows){
+          if(cancel.disabled||!root.isConnected)break;
+          const row=edits.get(candidate.id)||candidate;
+          note.textContent=(ready+review+1)+" / "+total+" · "+row.name;
+          if(!row.source?.trim()||!row.target?.trim()){
+            try{await persist(row,locale.value);}
+            catch(e){
+              const message={
+                voice_length:l("Die Aufnahme muss 1 bis 15 Sekunden lang sein.","Use a 1 to 15 second reference."),
+                no_speech:l("Keine klare Sprache erkannt.","No clear speech detected."),
+                voice_language:l("Originalsprache prüfen und erneut versuchen.","Check the source language and retry.")
+              }[e.body?.error];
+              if(message){issues.set(row.id,{offset:i,message});review++;continue;}
+              throw e;
+            }
+          }
+          if(row===active){src.value=row.source||"";dst.value=row.target||"";sync();}
+          if(row.source&&row.target){issues.delete(row.id);ready++;}
+          else{
+            issues.set(row.id,{offset:i,message:l("Übersetzung fehlt. NLLB prüfen oder Text ergänzen.","Check NLLB or enter a translation.")});
+            review++;
+          }
+        }
+      }
+      all.disabled=!ready&&ready+review===total;
+      note.textContent=ready+" / "+total+l(" bereit. Bitte prüfen: "," ready. Check: ")+review;
+    }catch(e){note.textContent=l("Gestoppt. Sprachmodell, Übersetzungsmodell und Spielordner prüfen.","Stopped. Check speech and translation models and game folder.");}
+    finally{
+      await api({voices:"release"}).catch(()=>{});
+      controls.disabled=failed;cancel.hidden=true;reviewNext.hidden=!issues.size;
+    }
+  });
+  const all=button(l("Alle fertigen Texte vertonen","Render all ready lines"),async()=>{
+    let done=0,review=0,timing=0;
+    reviewNext.hidden=true;
+    try{
+      controls.disabled=true;cancel.hidden=false;cancel.disabled=false;
+      await pending;
+      if(failed)return;
+      const chosen=[];
+      for(let i=0;i<total && !cancel.disabled;i+=50){
+        const {rows}=await api({voices:i});
+        for(const row of rows){
+          const line=edits.get(row.id)||row;
+          if((line.version||0)!==(row.version||0))throw Error("line_conflict");
+          if(line.source?.trim()&&line.target?.trim())chosen.push({line,offset:i});
+        }
+      }
+      if(cancel.disabled){note.textContent=l("Gestoppt","Stopped");return;}
+      if(!chosen.length){note.textContent=l("Es fehlen Originaltexte oder Übersetzungen.","Originals or translations are missing.");return;}
+      for(const {line:row,offset:page} of chosen){
+        if(!root.isConnected||cancel.disabled)break;
+        note.textContent=(done+review+1)+" / "+chosen.length+" · "+row.name;
+        const data=await api({voice:row.id});
+        let voice;
+        try{voice=await voiceReference(wav(data.wav),row.source.trim(),true,null);}
+        catch{issues.set(row.id,{offset:page,message:l("Sprachprobe prüfen.","Check voice sample.")});review++;continue;}
+        voice.reference.target_locale="de";
+        const take=await request("/api/drama-preview",{...voice,text:row.target.trim(),backend:"cpu",batch:String(row.id)});
+        if(take.reached_limit){issues.set(row.id,{offset:page,message:l("Satzende prüfen.","Check ending.")});review++;continue;}
+        if(!take.audio||!take.saved_take)throw Error();
+        const duration=take.samples/take.rate,windowSeconds=take.window_ms/1000;
+        if(Math.abs(duration-windowSeconds)>.08){
+          timing++;
+          issues.set(row.id,{offset:page,message:l("Timing prüfen: ","Check timing: ")+
+            duration.toFixed(2)+" s / "+windowSeconds.toFixed(2)+" s"});
+        }else issues.delete(row.id);
+        if(active===row){saved=wav(take.audio);listen(result,saved);save.hidden=false;}
+        done++;
+      }
+      note.textContent=done+" / "+total+l(" gespeichert in disc-imports/Takes · Prüfen: "," saved in disc-imports/Takes · Review: ")+(total-done+timing)+
+        (timing?l(" · Timing: "," · Timing: ")+timing:"");
+    }catch(e){note.textContent=e.message==="line_conflict"?l("Texte geändert. Spiel erneut öffnen.","Text changed. Reopen the game."):done+l(" gespeichert. Aufnahme, Speicher und Modell prüfen."," saved. Check audio, storage and model.");}
+    finally{controls.disabled=failed;cancel.hidden=true;reviewNext.hidden=!issues.size;}
+  });
+  const cancel=button(l("Nach dieser Zeile stoppen","Stop after line"),()=>{cancel.disabled=true;},{hidden:true});
+  const controls=el("fieldset",{className:"stack"},
+    el("div",{className:"row"},locale,prepare),
+    el("div",{className:"row"},prev,list,next),
+    preview,player,field(l("Original","Original"),src),field(l("Deutsch","German"),dst),
+    el("div",{className:"row"},render,save),result,all);
+  async function load(start){
+    const id=++sequence;
+    try{
+      const data=await api({voices:start});
+      if(id!==sequence||!root.isConnected)return;
+      total=data.total;offset=start;
+      if(!total){hint.textContent=l("Keine eindeutig benannten Sprach-WAVs. Prüfe die Dateigruppen.","No clearly marked voice WAVs. Check file groups.");return;}
+      hint.textContent=(total===1?l("1 möglicher Dialog","1 possible line"):total+l(" mögliche Dialoge"," possible lines"))+
+        l(" · Änderungen werden lokal gespeichert"," · edits saved locally");
+      for(const row of data.rows)if(!edits.has(row.id))edits.set(row.id,row);
+      list.replaceChildren(...data.rows.map(r=>el("option",{value:String(r.id)},[r.speaker,r.name].filter(Boolean).join(" · "))));
+      prev.disabled=!start;next.disabled=start+data.rows.length>=total;
+      root.append(controls,cancel,note,reviewNext,more);choose();
+    }catch{hint.textContent=l("Spiel erneut auswählen","Select the game again");}
+  }
+  const more=button(l("Weitere Projektoptionen","More project options"),()=>{
+    const expanded=root.classList.toggle("expanded");
+    more.setAttribute("aria-expanded",String(expanded));
+    more.textContent=expanded?l("Nur Dialoge anzeigen","Show dialogue only"):l("Weitere Projektoptionen","More project options");
+  },{"aria-expanded":"false",className:"voice-more"});
+  load(0);
+  return root;
+}
+
+export function gameVoiceBatch(request, l){
+  const files=el("input",{type:"file",multiple:true,accept:".wav"});
+  const table=el("input",{type:"file",accept:".tsv,.txt"});
+  const status=el("p",{role:"status"});
+  const progress=el("progress",{hidden:true});
+  const issue=el("ul",{hidden:true});
+  const pick=el("select",{}), sourceText=el("input",{type:"text",maxLength:400}),targetText=el("input",{type:"text",maxLength:400});
+  const inline=el("fieldset",{hidden:true,className:"stack"},
+    el("legend",{},l("2 · Texte direkt eingeben","2 · Enter lines here")),
+    el("label",{},l("Aufnahme","Recording"),pick),
+    el("label",{},l("Genauer Wortlaut","Exact transcript"),sourceText),
+    el("label",{},l("Übersetzung","Translation"),targetText));
+  const drafts=new Map();
+  function showLine(){
+    const pair=drafts.get(files.files[pick.selectedIndex]?.name)||["",""];
+    [sourceText.value,targetText.value]=pair;
+  }
+  pick.onchange=showLine;
+  sourceText.oninput=targetText.oninput=()=>{
+    drafts.set(files.files[pick.selectedIndex].name,[sourceText.value,targetText.value]);
+  };
+  files.onchange=()=>{
+    drafts.clear();table.value="";
+    pick.replaceChildren(...Array.from(files.files,(f,i)=>el("option",{value:String(i)},f.name)));
+    inline.hidden=!files.files.length;showLine();status.textContent="";progress.hidden=issue.hidden=true;
+  };
+  table.onchange=()=>{inline.hidden=!!table.files.length||!files.files.length;};
+  let stop=false,running=false;
+  const pause=button(l("Nach dieser Zeile stoppen","Stop after this line"),()=>{stop=true;pause.disabled=true;},{hidden:true});
+  const example=button(l("Textvorlage speichern","Save template"),()=>{
+    const names=Array.from(files.files,f=>f.name);
+    if(!names.length){status.textContent=l("Wähle zuerst WAV-Dateien.","Choose WAV files first.");return;}
+    if(names.some(n=>/^[=+@-]|[\t\r\n]/.test(n))){status.textContent=l("Bitte Sonderzeichen am Dateianfang entfernen.","Remove special filename prefixes.");return;}
+    downloadBlob("SAID.tsv",new Blob(["\ufeffDatei\tOriginal\tZiel\n"+names.map(n=>n+"\t\t").join("\n")],{type:"text/tab-separated-values"}));
+  });
+  const start=button(l("Prüfen und Ausgabeordner wählen","Check and choose output folder"),async()=>{
+    if(running)return;
+    const sheet=table.files[0], list=Array.from(files.files);
+    if(!list.length||sheet?.size>8*1024*1024){status.textContent=l("Wähle WAVs und eine ausgefüllte TSV-Datei bis 8 MB.","Choose WAVs and a completed TSV file up to 8 MB.");return;}
+    stop=false;running=true;
+    inline.disabled=files.disabled=table.disabled=start.disabled=example.disabled=true;
+    issue.hidden=true;issue.replaceChildren();
+    let done=0,folder="",current="";
+    try{
+      const data=sheet?await sheet.text():"Datei\tOriginal\tZiel\n"+list.map(f=>[f.name,...(drafts.get(f.name)||[])].join("\t")).join("\n");
+      const lines=data.replace(/^\uFEFF/,"").split(/\r?\n/).filter(v=>v.trim());
+      const jobs=new Map();
+      const invalid=l("Prüfe Dateinamen, Original und Ziel in Zeile ","Check filename, original and target on row ");
+      if(lines.shift()!=="Datei\tOriginal\tZiel")throw Error(l("Bitte die Kopfzeile der Vorlage beibehalten.","Keep the template header."));
+      const byName=new Map(list.map(f=>[f.name,f]));
+      const seen=new Set();
+      for(const [i,line] of lines.entries()){
+        const [name,source,target,...extra]=line.split("\t");
+        const file=byName.get(name);
+        if(!file||!source?.trim()||!target?.trim()||source.length>400||target.length>400||extra.length||
+           /[<>\[\]\0]/.test(source+target)||!/^([^\\/:*?"<>|]+)\.wav$/i.test(name)||seen.has(name.toLowerCase()))throw Error(invalid+(i+2));
+        jobs.set(name,{file,source,target});seen.add(name.toLowerCase());
+      }
+      if(jobs.size!==list.length)throw Error(l("Für jede WAV wird genau eine Zeile benötigt.","Provide exactly one row per WAV."));
+      if(!window.showDirectoryPicker)throw Error(l("Öffne SAID lokal in Edge oder Chrome.","Open SAID locally in Edge or Chrome."));
+      const parent=await window.showDirectoryPicker({mode:"readwrite"});
+      folder="SAID-"+crypto.randomUUID();
+      const dest=await parent.getDirectoryHandle(folder,{create:true});
+      progress.hidden=pause.hidden=pause.disabled=false;
+      progress.max=jobs.size;progress.value=0;
+      for(const [name,{file,source,target}] of jobs){
+        if(stop||!panel.isConnected)break;
+        current=name;
+        status.textContent=(done+1)+" / "+jobs.size+" · "+name;
+        const voice=await voiceReference(file,source.trim(),true,null);
+        const result=await request("/api/drama-preview",{...voice,text:target.trim(),backend:"cpu"});
+        if(!result.audio||!result.samples||result.reached_limit)throw Error(l("Satzende prüfen.","Check line ending."));
+        const raw=Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0));
+        const stream=await (await dest.getFileHandle(name,{create:true})).createWritable();
+        try{await stream.write(raw);await stream.close();}catch(e){await stream.abort().catch(()=>{});throw e;}
+        if(result.samples*1000>result.rate*result.window_ms){
+          issue.hidden=false;issue.append(el("li",{},name+" · "+l("Tempo und Länge prüfen","Review timing")));
+        }
+        progress.value=++done;
+      }
+      status.textContent=done+" / "+jobs.size+l(" gespeichert in "," saved in ")+folder;
+    }catch(e){
+      const reason=e.name==="AbortError"?l("Abgebrochen","Cancelled"):e.message==="invalid_reference"?l("WAV mit 1 bis 5 Sekunden Sprache wählen.","Choose a 1 to 5 second WAV."):e.message==="model_not_ready"?l("Drama 3 unter Modelle einrichten prüfen.","Check Drama 3 under Models."):e.message;
+      status.textContent=[current,reason,folder&&done+" / "+list.length+" · "+folder].filter(Boolean).join(" · ");
+    }finally{
+      running=false;pause.hidden=true;inline.disabled=files.disabled=table.disabled=start.disabled=example.disabled=false;
+    }
+  });
+  const panel=el("details",{className:"game-voice-batch stack"},
+    el("summary",{},l("Weitere Optionen · eigene WAVs","More options · separate WAVs")),
+    el("small",{},l("Kein Video nötig. Verwende freigegebene Stimmen und bereits übersetzte Texte. Drama 3 läuft lokal auf der CPU. Lass diesen Tab offen.","No video needed. Use authorized voices and translated lines. Drama 3 runs locally on CPU. Keep this tab open.")),
+    el("label",{},l("1 · Originalaufnahmen (je 1 bis 5 Sekunden, bis 4 MB)","1 · Original recordings (1 to 5 seconds each, up to 4 MB)"),files),
+    inline,el("details",{},el("summary",{},l("Alternativ eine Tabelle verwenden","Or use a spreadsheet")),example,el("small",{},l("Öffne die Vorlage in einer Tabelle. Trage Original und Übersetzung pro Datei ein. Als UTF-8 mit Tabulatoren speichern.","Fill in the original and translation for each file. Save as UTF-8 tab-separated text.")),
+    el("label",{},l("2 · Ausgefüllte Vorlage","2 · Completed template"),table),el("small",{},l("Die Tabelle hat Vorrang. Leere die Auswahl für direkte Eingabe.","The table takes priority. Clear the file selection for manual entry."))),
+    el("small",{},l("3 · SAID legt einen neuen Unterordner an. Jede fertige WAV bleibt erhalten. Prüfe alle Takes vor dem Einbau.","3 · SAID creates a new subfolder. Each completed WAV is saved. Review takes before installing.")),
+    start,pause,progress,status,issue);
+  return panel;
+}
+
 export function speechPanel(l,render,input=null){
   const text=input||el("textarea",{rows:2,maxLength:400,placeholder:l(saidGermanCopy["model-setup.enter_spoken_words_only"],"Enter spoken words only")});
   const note=el("p",{role:"status"});
@@ -337,6 +668,18 @@ export function speechPanel(l,render,input=null){
   }
   text.addEventListener("input",invalidate);
   backend.onchange=invalidate;
+  const ref=el("input",{type:"file",accept:".wav"});
+  const words=el("input",{type:"text",maxLength:400});
+  const scene=el("input",{type:"checkbox",checked:true,onchange:invalidate});
+  const original=el("input",{type:"text",maxLength:100,oninput:invalidate});
+  const translated=el("input",{type:"text",maxLength:100,oninput:invalidate});
+  ref.onchange=words.oninput=invalidate;
+  async function reference(){
+    const file=ref.files[0];
+    if(!file&&!words.value.trim())return {};
+    const anchor=scene.checked&&(original.value.trim()||translated.value.trim())?[original.value.trim(),translated.value.trim()]:null;
+    return voiceReference(file,words.value.trim(),scene.checked,anchor);
+  }
   const play=button(l(saidGermanCopy["model-setup.render_speech"],"Render speech"),async()=>{
     if(!text.value.trim())return text.focus();
     invalidate();
@@ -346,7 +689,9 @@ export function speechPanel(l,render,input=null){
     backend.disabled=true;
     note.textContent=backend.selectedOptions[0].textContent+" · "+l("Modell prüfen und Sprache erzeugen …","Checking model and rendering speech …");
     try{
-      const result=await render({text:spoken,backend:backend.value});
+      const voice=await reference();
+      if(stamp!==generation)return;
+      const result=await render({text:spoken,backend:backend.value,...voice});
       if(!panel.isConnected || stamp!==generation || text.value!==spoken)return;
       if(!result.audio || !result.samples)throw Error("preview_unavailable");
       const blob=new Blob([Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0))],{type:"audio/wav"});
@@ -371,6 +716,14 @@ export function speechPanel(l,render,input=null){
         handoff.append(open);
         handoff.hidden=false;
       }
+      if(result.dry_audio){
+        const dry=new Blob([Uint8Array.from(atob(result.dry_audio),c=>c.charCodeAt(0))],{type:"audio/wav"});
+        handoff.append(button(l("Unbearbeitete Probe speichern","Save dry sample"),()=>downloadBlob("SAID-Dry.wav",dry)));
+      }
+      handoff.append(button(l("Probe als WAV speichern","Save sample as WAV"),()=>{
+        if(stamp===generation)downloadBlob("SAID-Take.wav",blob);
+      }));
+      handoff.hidden=false;
       const current=url;
       audio.onloadeddata=audio.onerror=()=>URL.revokeObjectURL(current);
       observer=new MutationObserver(()=>{if(!panel.isConnected)invalidate();});
@@ -380,10 +733,25 @@ export function speechPanel(l,render,input=null){
       note.textContent=result.variant+" · "+result.engine+" · "+result.backend.toUpperCase()+" · "+(result.samples/result.rate).toFixed(2)+" s · "+
         (result.reached_limit?l(saidGermanCopy["model-setup.frame_limit_reached_check_the_ending_"],"Frame limit reached. Check the ending."):
           l(saidGermanCopy["model-setup.check_the_words_and_ending_"],"Check the words and ending."));
+      if(result.automatic_anchor)note.append(" · "+result.automatic_anchor.join(" → "));
+      if(result.attempts)note.append(" · "+result.attempts+l(" Versuche"," attempts")+(result.tempo?" · "+result.tempo.toFixed(2)+"×":""));
+      if(result.delivery==="ambiguous")note.append(l(" · Wortgruppe prüfen"," · Check phrase pair"));
+      if(result.delivery)note.append(" · ",result.delivery==="possible_whisper"?
+        l("Mögliches Flüsterende · letztes Wort prüfen","Possible whispered ending · check the last word"):
+        result.delivery==="unmeasured"?l("Betonungsanalyse nicht verfügbar","Delivery analysis unavailable"):
+        l("Kein eindeutiges Flüsterende","No clear whispered ending"));
+      if(result.contour)note.append(" · ",result.contour==="line"?
+        l("Tonhöhe und Pegel an Satzverlauf angepasst","Pitch and level guided by original line"):
+        l("Tonhöhe und Pegel unverändert","Pitch and level unchanged"));
+      if(result.window_ms && result.samples*1000>result.rate*result.window_ms){
+        note.append(el("strong",{role:"alert"},l(" Aufnahme länger als das Zeitfenster. Kürze den Text oder passe das Timing an. Die Aufnahme bleibt vollständig.",
+          " Recording exceeds its time window. Shorten the line or adjust the timing. Audio remains intact.")));
+      }
     }catch(error){
       if(stamp!==generation || !panel.isConnected)return;
       const why={
         stale:l("Gespeicherte Zeile geändert. Öffne den Text erneut.","Saved line changed. Reopen the text."),
+        invalid_reference:l("Prüfe Aufnahme und Wortlaut. Verwende 1 bis 5 Sekunden Sprache mit der nativen Runtime.","Check reference audio and transcript. Use 1 to 5 seconds with the native runtime."),
         invalid_preview:l("Bitte eine gespeicherte Zeile mit höchstens 400 Zeichen wählen.","Choose a saved line of up to 400 characters."),
         cmake_required:l(saidGermanCopy["model-setup.cmake_is_missing_"],"CMake is missing."),
         native_build_failed:l(saidGermanCopy["model-setup.build_failed_check_the_c_compiler_and_build_log_"],"Build failed. Check the C++ compiler and build.log."),
@@ -406,6 +774,15 @@ export function speechPanel(l,render,input=null){
       "Last checked file or saved model. The first run needs CMake and C++17 and can take several minutes.")),
     input?el("small",{},l("Nur diese gespeicherte Zeile mit einer Modellstimme vorhören. Keine Aufnahme wird ersetzt.",
       "Preview this saved line with a model voice. No recording is replaced.")):el("label",{},l(saidGermanCopy["model-setup.speech"],"Speech"),text),
+    el("details",{className:"voice-reference"},el("summary",{},l("Stimme aus Aufnahme übernehmen","Clone a recorded voice")),
+      el("small",{},l("Eigene oder freigegebene Stimme. 1 bis 5 Sekunden klare Sprache, maximal 4 MB. Zum Zurücksetzen die Datei und den Wortlaut leeren.","Use an authorized voice. 1 to 5 seconds of clear speech, up to 4 MB. Clear both fields to reset.")),
+      el("label",{},l("Aufnahme (WAV)","Recording (WAV)"),ref),
+      el("label",{},l("Genauer Wortlaut der Aufnahme","Exact transcript"),words),
+      el("label",{className:"inline"},scene,l("Original derselben Zeile · Timing und Satzende prüfen. Bei anderer Stimmprobe abwählen.","Same line · check timing and ending. Clear for an unrelated voice sample.")),
+      el("details",{className:"meaning-pair"},el("summary",{},l("Flüsterende zuordnen (optional)","Match whispered ending (optional)")),
+        el("label",{},l("Letzte Wortgruppe im Original","Final source phrase"),original),
+        el("label",{},l("Entsprechende Wortgruppe im Zieltext","Equivalent target phrase"),translated)),
+      button(l("Stimme zurücksetzen","Clear voice"),()=>{ref.value=words.value=original.value=translated.value="";invalidate();})),
     el("details",{},el("summary",{},l("Rechenleistung","Processing device")),
       el("label",{},l("Gerät","Device"),backend),
       el("small",{},l("Vulkan benötigt das Vulkan SDK und einen passenden Grafiktreiber.","Vulkan requires the Vulkan SDK and a compatible graphics driver."))),

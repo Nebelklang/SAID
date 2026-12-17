@@ -263,6 +263,12 @@ function discImport(request, session, {lock, goals, getPlan, identify, jump, cap
           el("label",{className:"inline"},use,l(saidGermanCopy["project-start.link_to_new_project"],"Link to new project")),
           el("small",{},l(saidGermanCopy["project-start.check_the_title_edition_and_dialogue_source_below_to"],
             "Check the title, edition and dialogue source below to create a project.")));
+        if(folder && result.game_text && session.external_import){
+          status.append(button(l("Spieltexte aus diesem Ordner öffnen","Open game text from this folder"),
+            ()=>captions(selection,"game_text"),{className:"folder-text"}),
+            el("small",{},l("Prüfe die Vorschau. Die Übernahme ersetzt die Ordnerverknüpfung und lässt die Originaldateien unverändert.",
+              "Check the preview. Accepting replaces the folder link and leaves original files unchanged.")));
+        }
         if(folder && result.captions && session.external_import){
           status.append(el("small",{},l("Beim Übernehmen ersetzt die Untertiteldatei die Ordnerverknüpfung. Das Spiel bleibt unverändert.","Accepting subtitles replaces the folder link. Game files stay unchanged.")));
           status.append(button(l("Untertitel aus diesem Ordner öffnen","Open subtitles from this folder"),
@@ -1084,7 +1090,7 @@ function browserStart(t, session, {request, confirm}) {
   goals.addEventListener("goalchange",refreshCaptions);
   let filledTitle="", filledEdition="";
   const disc = session.disc === true || session.disc_picker === true ? discImport(request,session,{
-    captions:selection=>folder?.gameCaptions(selection),
+    captions:(selection,action)=>folder?.gameCaptions(selection,action),
     goals,getPlan:()=>plan, lock(value) { inputs.disabled = busy = value; },
     jump() { goals.open=true; goals.querySelector("summary").focus(); },
     identify(title,version) {
@@ -1480,7 +1486,7 @@ function browserStart(t, session, {request, confirm}) {
     el("strong",{},()=>de?"Was möchtest du im Spiel ändern?":"What would you like to change in the game?"),
     el("div",{className:"row"},...[
       ["dub","Stimmen","Voices"],["sync","Stimmen und Untertitel","Voices and subtitles"],
-      ["captions","Nur Untertitel","Subtitles only"],["text","Texte und Bilder","Text and images"]
+      ["captions","Nur Untertitel","Subtitles only"],["menus","Nur Spieltexte","Game text only"],["text","Texte und Bilder","Text and images"]
     ].map(([key,title,en])=>button(()=>de?title:en,()=>plan.choose(key),{value:key}))),
     el("small",{},()=>de?"Wähle deinen Spielordner. SAID prüft zuerst, welche Dateien es lesen kann. Du kannst den Speicherort so lassen.":"Choose your game folder. SAID checks which files it can read first. You can keep the default storage location."));
   const regular = el("fieldset", {className: "stack"},

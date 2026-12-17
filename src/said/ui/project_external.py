@@ -19,7 +19,8 @@ from .workspaces import plain
 PICTURES = {"png", "jpg", "jpeg"}
 MEDIA = {"mp4", "mkv", "wav", "flac", "ogg", "mp3", "m4a", "opus"}
 CUES = {**{key: key for key in PARSERS}, "vtt": "webvtt"}
-SOURCES = {"txt", "json", "fcproj", *CUES, *PICTURES, *FORMATS}
+GAME_TEXT = {"txt", "json", *FORMATS}
+SOURCES = {"fcproj", *CUES, *PICTURES, *GAME_TEXT}
 LANGUAGE = re.compile(r"[. _-](en|de|ja|it|fr|es|pt|pl|nl|sv|zh|ko|ru|uk|ar|hi|tr)(?:[-_]([A-Z]{2}))?$", re.I)
 
 
@@ -40,6 +41,11 @@ def _visible_name(name):
     return (not name.startswith(".") and not name.lower().endswith(".dfvc.json")
             and name.casefold() not in {"verborgen", "_key", "node_modules", "__pycache__", "venv", "bin", "obj"}
             and name.isprintable() and name.strip() == name)
+
+
+def game_candidate(name, formats):
+    path = Path(name)
+    return path.suffix.lower()[1:] in formats and all(_visible_name(part) for part in path.parts)
 
 
 def _hidden(meta):
@@ -416,7 +422,7 @@ class ExternalImports:
                     "available_recordings": available, "recordings": recordings, "approved": False}
 
     @staticmethod
-    def _game_captions(session, revision):
+    def _game_sources(session, revision, formats):
         from ..game.disc import stamp
         if not session or not session.lock.acquire(False):
             raise ValueError("disc_busy")
@@ -429,13 +435,10 @@ class ExternalImports:
             entries = {}
             for name, expected, _ in disc.groups.get("text", ()):
                 path = disc.path / name
-                if path.suffix.lower()[1:] not in CUES:
+                if not game_candidate(name, formats):
                     continue
                 if len(entries) >= 512:
                     raise ImportIssue("externalLimit")
-                for part in Path(name).parts:
-                    if not _visible_name(part):
-                        raise ValueError("invalid_source")
                 meta = plain(Path(_local_path(str(path)))).lstat()
                 if stamp(meta) != expected or _hidden(meta):
                     raise ValueError("disc_changed")
@@ -451,10 +454,11 @@ class ExternalImports:
             return self._mod_review(data["ticket"])
         if set(data) == {"action", "ticket", "locale"} and data["action"] == "catalog":
             return self._catalog(data["ticket"], data["locale"])
-        game = set(data) == {"action", "revision"} and data["action"] == "game_captions"
+        game = set(data) == {"action", "revision"} and data["action"] in ("game_captions", "game_text")
         if game or data == {"action": "pick"} or (set(data) == {"action", "path"} and data["action"] == "path"):
             if game:
-                root, entries = self._game_captions(disc_session, data["revision"])
+                root, entries = self._game_sources(disc_session, data["revision"],
+                                                   CUES if data["action"] == "game_captions" else GAME_TEXT)
                 partial, skipped = False, 0
             else:
                 from .disc_session import choose, confirm_folder
@@ -473,7 +477,8 @@ class ExternalImports:
                 if fmt == "fcproj":
                     items[-1].update(work=root.name[:160], kind="workspace", modified=pin[3] // 1_000_000)
             items.sort(key=lambda row: (row["kind"] != "workspace", -row.get("modified", 0),
-                                        row["format"] not in CUES, row["kind"] == "ocr", row["name"].casefold()))
+                                        row["format"] not in CUES, row["kind"] == "ocr",
+                                        game and row["format"] not in FORMATS, row["name"].casefold()))
             with self.lock:
                 scan = self._save(self.scans, (root, entries))
             return {"scan": scan, "items": items, "partial": partial, "skipped": skipped}

@@ -108,14 +108,14 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
         "Check encoding, format and size. Up to 4 MiB UTF-8 text or 16 MiB per image."));
     } finally {lock(false);}
   }
-  let gameSelection=null;
-  async function pick(path,selection=null){
+  let gameSelection=null, gameAction=null;
+  async function pick(path,selection=null,action=null){
     if(busy())return;
-    const next=await send(selection?{action:"game_captions",revision:selection.revision}:typeof path==="string"?{action:"path",path}:{action:"pick"});
+    const next=await send(selection?{action,revision:selection.revision}:typeof path==="string"?{action:"path",path}:{action:"pick"});
     if(!next || next.cancelled)return;
     reset();
     pasted.value="";direct.open=false;
-    gameSelection=selection;
+    gameSelection=selection;gameAction=action;
     result=next;
     files=result.items.filter(r=>r.kind!=="media");
     media=result.items.filter(r=>r.kind==="media");
@@ -579,7 +579,7 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
     }
     draw();
   }
-  function gameCaptions(selection){
+  function gameCaptions(selection,action="game_captions"){
     panel.open=true;
     panel.scrollIntoView({block:"start"});
     if(!active.hidden){
@@ -587,14 +587,14 @@ export function externalImport(request, {busy, lock, accept, release, projectTar
       return;
     }
     if(result || pasted.value){
-      if(gameSelection===selection && result){
+      if(gameSelection===selection && gameAction===action && result){
         preview.focus();
         return;
       }
-      if(!confirm(tr("Bisherige Importauswahl durch die Untertitel aus dem Spielordner ersetzen?",
-        "Replace the current import selection with subtitles from the game folder?")))return;
+      if(!confirm(tr("Bisherige Importauswahl durch Dateien aus dem Spielordner ersetzen?",
+        "Replace the current import selection with files from the game folder?")))return;
     }
-    return pick(null,selection);
+    return pick(null,selection,action);
   }
   return {panel,show,clear,gameCaptions};
 }

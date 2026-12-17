@@ -19,6 +19,10 @@ def test_game_caption_import_is_bound_to_verified_text(tmp_path, monkeypatch):
     for name in ("scene.en.srt", "scene.de.srt"):
         (game / name).write_bytes(original)
     (game / "scene.en.wav").write_bytes(b"not audio")
+    (game / "aaa.json").write_bytes(b"{}")
+    (game / "save.dfvc.json").write_bytes(b"{}")
+    (game / "menus.csv").write_bytes(b"id,source,notes\na,Hello," + b"x"*67000 + b"\nb,Again," + b"x"*67000)
+    (game / "dialog.gxt").write_bytes(b"binary")
     session = disc_session.DiscSession(None, tmp_path / "output")
     session.picker = True
     monkeypatch.setattr(disc_session, "choose", lambda _: str(game))
@@ -27,7 +31,15 @@ def test_game_caption_import_is_bound_to_verified_text(tmp_path, monkeypatch):
     request = {"action":"game_captions", "revision":revision}
     with pytest.raises(ValueError):
         imports.action(request, disc_session=session)
-    assert session.action({"groups":["text"], "revision":revision})["captions"] == 2
+    text_request = dict(request, action="game_text")
+    with pytest.raises(ValueError):
+        imports.action(text_request, disc_session=session)
+    result = session.action({"groups":["text"], "revision":revision})
+    assert result["captions"] == result["game_text"] == 2
+    table = imports.action(text_request, disc_session=session)
+    assert [row["name"] for row in table["items"]] == ["menus.csv", "aaa.json"]
+    assert imports.action(dict(action="preview", scan=table["scan"], source=table["items"][0]["id"],
+                               media="", reference=""))["count"] == 2
     with pytest.raises(ValueError):
         imports.action({**request,"revision":"stale"}, disc_session=session)
     scan = imports.action(request, disc_session=session)
@@ -42,7 +54,8 @@ def test_game_caption_import_is_bound_to_verified_text(tmp_path, monkeypatch):
         imports.action(request, disc_session=session)
 
 
-def test_game_folder_browser(tmp_path, monkeypatch):
+@pytest.mark.parametrize("menus", [False, True])
+def test_game_folder_browser(tmp_path, monkeypatch, menus):
     """Run on Windows with Edge and Playwright. Only the OS chooser is replaced."""
     import os
     import threading
@@ -63,6 +76,10 @@ def test_game_folder_browser(tmp_path, monkeypatch):
     game.mkdir()
     source = game / "dialogue.srt"
     original = b"1\n00:00:00,000 --> 00:00:02,000\nHello\n"
+    if menus:
+        source = game / "menus.en.csv"
+        original = b"id,source\nintro,Hello\n"
+        (game / "unrelated.srt").write_bytes(b"invalid")
     source.write_bytes(original)
     answers = iter((str(game), ""))
     monkeypatch.setattr(disc_session, "_choose_game", lambda: next(answers))
@@ -86,6 +103,8 @@ def test_game_folder_browser(tmp_path, monkeypatch):
             pw.expect(quick).to_be_hidden()
             page.locator("button[value=game]").first.click()
             pw.expect(quick.locator("button[value=text]")).to_have_attribute("aria-pressed", "true")
+            if menus:
+                quick.locator("button[value=menus]").click()
             panel = page.locator(".disc-import")
             pick = panel.locator(".disc-source button")
             pick.click()
@@ -96,12 +115,12 @@ def test_game_folder_browser(tmp_path, monkeypatch):
                 pick.click()
             assert response.value.json()["cancelled"]
             pw.expect(panel.get_by_role("checkbox", name="Mit neuem Projekt verknüpfen")).to_be_checked()
-            panel.locator(".folder-captions").click()
+            panel.locator(".folder-text" if menus else ".folder-captions").click()
             external = page.locator(".external-import")
             pw.expect(external).to_contain_text("Hello")
             external.locator(".external-apply").click(timeout=5000)
             pw.expect(panel.get_by_role("checkbox", name="Mit neuem Projekt verknüpfen")).not_to_be_checked()
-            pw.expect(external).to_contain_text("dialogue.srt")
+            pw.expect(external).to_contain_text(source.name)
             from said.ui import print_workspace
             from types import SimpleNamespace
             entered, resume = threading.Event(), threading.Event()
@@ -110,7 +129,8 @@ def test_game_folder_browser(tmp_path, monkeypatch):
                 entered.set()
                 if not resume.wait(12):
                     raise TimeoutError
-                return compute(SimpleNamespace(translate=lambda values, **kw: {v:"Hallo" for v in values}))
+                answer = "- Hallo! - Wer ist da?" if menus else "Hallo"
+                return compute(SimpleNamespace(translate=lambda values, **kw: {v:answer for v in values}))
 
             monkeypatch.setattr(print_workspace, "_translation_path", lambda: "fixture")
             monkeypatch.setattr(print_workspace, "_local_translation", delayed_translation)
@@ -123,13 +143,15 @@ def test_game_folder_browser(tmp_path, monkeypatch):
             batch.locator("summary").click(timeout=5000)
             line = editor.locator("article").first
             try:
-                batch.get_by_text("Fehlende Untertitel übersetzen", exact=True).click(timeout=5000)
+                batch.get_by_text("Fehlende Spieltexte übersetzen" if menus else "Fehlende Untertitel übersetzen", exact=True).click(timeout=5000)
                 assert entered.wait(5)
                 line.locator("textarea").fill("Mein Text")
                 line.get_by_text("Entwurf zurücksetzen", exact=True).click()
             finally:
                 resume.set()
             proposal = line.get_by_text("Vorschlag einsetzen")
+            proposal.wait_for(timeout=5000)
+            pw.expect(line.locator(".draft-warning")).to_have_count(int(menus))
             page.once("dialog", lambda dialog: dialog.dismiss())
             proposal.click(timeout=5000)
             line.locator(".undo-draft").click(timeout=3000)
@@ -137,7 +159,7 @@ def test_game_folder_browser(tmp_path, monkeypatch):
             line.get_by_text("Entwurf zurücksetzen", exact=True).click()
             page.once("dialog", lambda dialog: dialog.accept())
             proposal.click(timeout=5000)
-            pw.expect(line.locator("textarea")).to_have_value("Hallo")
+            pw.expect(line.locator("textarea")).to_have_value("- Hallo! - Wer ist da?" if menus else "Hallo")
             assert source.read_bytes() == original
         finally:
             browser.close()

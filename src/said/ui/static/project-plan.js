@@ -142,13 +142,14 @@ function taskList(initial,update) {
 }
 
 const presets = {
-  dub:["dub"], captions:["subtitles"], sync:["dub","subtitles"], voice:["voice"], frames:["frames"], text:["text","texture"]
+  dub:["dub"], captions:["subtitles"], sync:["dub","subtitles"], voice:["voice"], frames:["frames"], menus:["text"], text:["text","texture"]
 };
 function presetLabel(key){
   return {
     captions:l("Nur Untertitel","Subtitles only"),
     dub:l(saidGermanCopy["project-plan.dub_only"],"Dub only"),sync:l(saidGermanCopy["project-plan.dub_subtitles"],"Dub + subtitles"),
     voice:l(saidGermanCopy["project-plan.voice_unvoiced_lines"],"Voice unvoiced lines"),frames:l(saidGermanCopy["project-plan.on_screen_text"],"On-screen text"),
+    menus:l("Nur Spieltexte","Game text only"),
     text:l(saidGermanCopy["project-plan.text_textures"],"Text + textures")
   }[key];
 }
@@ -326,7 +327,7 @@ export function questionnaire(session, initial = {}, preset, workspace) {
   const active=k=>allowed(k) && boxes[k].checked;
   const boxes = {};
   const shortcuts=Object.keys(presets).map(key =>
-      button([icon({dub:"brand",captions:"text",sync:"text",voice:"voice_repair",frames:"texture",text:"layers"}[key]),()=>presetLabel(key)],
+      button([icon({dub:"brand",captions:"text",sync:"text",voice:"voice_repair",frames:"texture",menus:"text",text:"layers"}[key]),()=>presetLabel(key)],
         ()=>choose(key),{name:key}));
   const summary = el("small", {role:"status"});
   const only=button(()=>l(saidGermanCopy["project-plan.tasks_only"],"Tasks only"),()=>{

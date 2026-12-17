@@ -785,7 +785,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
   },{hidden:true});
   const batchStart=button(l("Fehlende Untertitel übersetzen","Translate missing subtitles"),()=>runBatch(false));
   async function runBatch(retry){
-    if(!page||busy||drafting||!page.subtitle_language)return;
+    if(!page||busy||drafting||!(page.subtitle_language||page.game_text_language))return;
     const revision=page.revision;
     drafting=true;batchStop.disabled=false;batchStop.hidden=false;batchStart.disabled=true;
     retrySkipped.hidden=true;
@@ -916,7 +916,11 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         ...(voiceFilter?{voice_filter:voiceFilter}:{})});
       if(!panel.isConnected)return;
       state.offset=page.offset;
-      batch.hidden=!page.subtitle_language;
+      batch.hidden=!(page.subtitle_language||page.game_text_language);
+      if(page.game_text_language){
+        batch.querySelector("summary").textContent=l("Spieltexte übersetzen","Translate game text");
+        batchStart.textContent=l("Fehlende Spieltexte übersetzen","Translate missing game text");
+      }
       showSource(page.voice_import);
       showFilters(page.voice_import);
       if(page.notes_unavailable){
@@ -1047,6 +1051,17 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         restore();
       }
     });
+    function previewDraft(value){
+      const preview=el("p",{dir:"auto"},value);
+      const turns=text=>(text.match(/(?:^|[\n\r]|[.!?。！？]\s+)[-–—]\s+(?=\S)/gu)||[]).length;
+      const count=turns(value);
+      if(count>=2 && count>turns(item.source)){
+        preview.prepend(el("strong",{className:"draft-warning"},
+          l("Mögliche zusätzliche Antwort. Vergleiche den Vorschlag mit dem Original.",
+            "Possible extra reply. Compare the suggestion with the original.")),el("br"));
+      }
+      return preview;
+    }
     function insert(value){
       if(busy || item.text || input.value.trim() || !value || changedSource ||
         !input.isConnected || state.edits.has(item.id))return false;
@@ -1076,7 +1091,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
           }
           if(insert(result.draft))localResult.replaceChildren();
         });
-        localResult.replaceChildren(el("p",{dir:"auto"},result.draft));
+        localResult.replaceChildren(previewDraft(result.draft));
         if(!input.value.trim() && !item.text && !changedSource)localResult.append(use);
       }catch(e){
         localResult.textContent=e.message==="busy"?l(saidGermanCopy["text-editor.model_busy_try_again_later_"],"Model busy. Try again later."):
@@ -1187,7 +1202,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       item.draft_issue&&!draft&&!item.text&&!item.reference&&el("small",{className:"subtitle-issue"},
         issueLabel(item.draft_issue)+l(" · Übersetzung selbst eintragen"," · Enter translation manually")),
       item.suggestion&&!draft&&!item.text&&el("div",{className:"subtitle-proposal"},
-        el("p",{dir:"auto"},item.suggestion),
+        previewDraft(item.suggestion),
         button(l("Vorschlag einsetzen","Use suggestion"),()=>insert(item.suggestion))),
       item.local_draft && el("details",{className:"local-translation"},
         el("summary",{},l(saidGermanCopy["text-editor.german_draft_local"],"German draft · local")),

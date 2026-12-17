@@ -17,7 +17,7 @@ from .disc_iso import MAX_ENTRIES, iter_files, read_at
 GROUPS = {
     "audio": (_said_display_copy['game.disc.message_1'], "wav wave vag at3 aa3 atrac oma adx ahx hca xma xwma xwb xsb fsb fev bnk wem awb acb at9 ogg opus mp3 aac flac vpk ss2 int str dsp sad xwb2"),
     "video": (_said_display_copy['game.disc.message_2'], "bik bk2 pmf pss mpg mpeg m2v m2ts mp4 sfd pam psmf usm wmv mve"),
-    "text": (_said_display_copy['game.disc.message_3'], "txt srt vtt ass xml csv json gxt gxt2 loc locres lng lang sub"),
+    "text": (_said_display_copy['game.disc.message_3'], "txt srt vtt ass xml csv tsv po xlf xliff resx json gxt gxt2 loc locres lng lang sub"),
     "textures": (_said_display_copy['game.disc.message_4'], "dds tm2 gim gtf png jpg jpeg bmp tga pvr txd xtx"),
     "archives": (_said_display_copy['game.disc.message_5'], "pak arc cpk afs big dat idx bin img rpf pck pac psarc vfs wad zip cab"),
 }

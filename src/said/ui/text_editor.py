@@ -197,10 +197,13 @@ def handle(handler, ws, data):
                     from .print_workspace import _translation_path
                     from ..text.print_translation import MAX_PARAGRAPH
                     if _translation_path():
-                        if getattr(ws,"start",None) and (ws.start.get("medium") in ("film","episode") or
-                                ws.start.get("medium")=="game" and (getattr(ws,"media",None) or
-                                getattr(projects,"import_formats",{}).get(ws.id) in {"srt","vtt","ass"})):
-                            page["subtitle_language"] = language
+                        from .project_external import CUES, GAME_TEXT
+                        fmt = getattr(projects, "import_formats", {}).get(ws.id)
+                        medium = (getattr(ws, "start", None) or {}).get("medium")
+                        if medium in ("film", "episode") or (medium == "game" and (
+                                getattr(ws, "media", None) or fmt in CUES or fmt in GAME_TEXT)):
+                            page["game_text_language" if medium == "game" and fmt in GAME_TEXT
+                                 else "subtitle_language"] = language
                             issues = {}
                             proposals = _suggestions(root, items, issues=issues)
                             for item in items:
@@ -212,7 +215,7 @@ def handle(handler, ws, data):
                             if (not row.get("tokens") and row["source"].strip()
                                     and len(row["source"]) <= MAX_PARAGRAPH and not item.get("preserve_target")):
                                 item["local_draft"] = language
-                            elif page.get("subtitle_language") and len(row["source"]) > MAX_PARAGRAPH:
+                            elif (page.get("subtitle_language") or page.get("game_text_language")) and len(row["source"]) > MAX_PARAGRAPH:
                                 item["draft_issue"] = "too_long"
                 if (root / bible.STATE).is_file():
                     page["bible"] = True

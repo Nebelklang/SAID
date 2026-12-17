@@ -117,6 +117,14 @@ file, use English as the source and German as the target, and open the text
 editor. Translate the two entries, export a copy and compare the two keys.
 No speech model or game installation is required.
 
+For loose files, choose **Game** and **Game text only**, select the game
+folder and click **Use selection in place**. Click **Open game text from this folder**
+and check the preview before accepting. A table with columns named
+`id` and `source` is a good starting point. If several files appear, pick the
+table for the language you want to translate. A JSON file may contain settings.
+Accepting the preview replaces the folder link for this draft. Export a copy
+and check the keys before testing it in the game.
+
 ### Game compatibility at a glance
 
 | Engine or target | What to try | Boundary |

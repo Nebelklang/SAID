@@ -167,8 +167,10 @@ class DiscSession:
             if not project:
                 result = disc.extract(groups)
                 if disc.folder and "text" in groups:
-                    from .project_external import CUES
-                    result["captions"] = sum(Path(name).suffix.lower()[1:] in CUES
+                    from .project_external import CUES, GAME_TEXT, game_candidate
+                    result["game_text"] = sum(game_candidate(name, GAME_TEXT)
+                                              for name, _, _ in disc.groups["text"])
+                    result["captions"] = sum(game_candidate(name, CUES)
                                              for name, _, _ in disc.groups["text"])
                 return result
             if groups == [] and disc.psx:

@@ -316,6 +316,7 @@ export function speechPanel(l,render,input=null){
   const backend=el("select",{id:input?null:"drama-backend"},
     el("option",{value:"cpu"},"CPU"),
     el("option",{value:"vulkan"},"GPU · Vulkan"));
+  const handoff=el("div",{className:"row",hidden:true});
   let generation=0,url=null,observer=null;
   audio.onplay=()=>{
     if(playingPreview && playingPreview!==audio)playingPreview.pause();
@@ -326,6 +327,8 @@ export function speechPanel(l,render,input=null){
     generation++;
     observer?.disconnect();
     observer=null;
+    handoff.replaceChildren();
+    handoff.hidden=true;
     audio.pause();
     audio.hidden=true;
     audio.removeAttribute("src");
@@ -346,7 +349,28 @@ export function speechPanel(l,render,input=null){
       const result=await render({text:spoken,backend:backend.value});
       if(!panel.isConnected || stamp!==generation || text.value!==spoken)return;
       if(!result.audio || !result.samples)throw Error("preview_unavailable");
-      url=URL.createObjectURL(new Blob([Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
+      const blob=new Blob([Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0))],{type:"audio/wav"});
+      url=URL.createObjectURL(blob);
+      if(result.openTake){
+        const open=button(l("Im Take-Editor bearbeiten","Edit in take editor"),async()=>{
+          if(result.reached_limit && !confirm(l("Zeitlimit erreicht. Hast du das Satzende abgehört und möchtest die Probe bearbeiten?",
+            "Time limit reached. Have you checked the ending and want to edit this preview?")))return;
+          const active=()=>panel.isConnected && generation===stamp && text.value===spoken;
+          audio.pause();
+          open.disabled=true;
+          try{
+            await result.openTake(open,blob,active);
+          }catch(error){
+            if(active()){
+              if(error.message==="stale")invalidate();
+              note.textContent=error.message==="stale"?l("Zeile geändert. Text erneut öffnen und neu vertonen.",
+                "Line changed. Reopen the text and render again."):l("Verbindung prüfen und erneut versuchen.","Check your connection and try again.");
+            }
+          }finally{if(open.isConnected && !document.querySelector("dialog.local-take-editor[open]"))open.disabled=false;}
+        });
+        handoff.append(open);
+        handoff.hidden=false;
+      }
       const current=url;
       audio.onloadeddata=audio.onerror=()=>URL.revokeObjectURL(current);
       observer=new MutationObserver(()=>{if(!panel.isConnected)invalidate();});
@@ -385,7 +409,7 @@ export function speechPanel(l,render,input=null){
     el("details",{},el("summary",{},l("Rechenleistung","Processing device")),
       el("label",{},l("Gerät","Device"),backend),
       el("small",{},l("Vulkan benötigt das Vulkan SDK und einen passenden Grafiktreiber.","Vulkan requires the Vulkan SDK and a compatible graphics driver."))),
-    play,note,audio);
+    play,note,audio,handoff);
   panel.invalidate=invalidate;
   panel.ontoggle=()=>{if(!panel.open)audio.pause();};
   return panel;

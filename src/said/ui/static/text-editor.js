@@ -344,7 +344,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       ...[info.source,info.target].map(code=>el("option",{value:code},code)));
     const unlinked=el("input",{type:"checkbox",className:"cue-unlinked"});
     sourcePanel.append(cueList(l(saidGermanCopy["text-editor.both_subtitle_tracks"],"Both subtitle tracks"),null,lane,unlinked));
-    if(desk)sourcePanel.append(desk.panel);
+
   }
   function related(cue,current){
     if(!cue.uses)return null;
@@ -927,7 +927,7 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
       button(l("Erneut prüfen","Check again"),()=>load(state.offset))));
   const panel=el("details",{className:"stack text-editor"},
     el("summary",{},icon("text"),el("span",{},title),el("small",{},ws.source_locale+" → "+ws.target_locale),badge),
-    sourcePanel,banner,setup,batch,tools,recovery,local,status,list);
+    sourcePanel,desk?.panel,banner,setup,batch,tools,recovery,local,status,list);
   panel.addEventListener("toggle",()=>{if(!panel.open){drafting=false;stop();}});
   const observer=new MutationObserver(()=>{
     if(!panel.isConnected){stop();observer.disconnect();}
@@ -1198,6 +1198,16 @@ export function textEditor(request,path,ws,l,agent,refresh,scope,desk=null,portT
         if(data.text.length>400)throw Error("invalid_preview");
         const result=await request(path,{...data,action:"speech_preview",revision,id:item.id});
         if(page?.revision!==revision)throw Error("stale");
+        if(desk)result.openTake=async(trigger,blob,active)=>{
+          const current=await request(path,{action:"draft_review",ids:[item.id]});
+          const row=current.items[0];
+          if(!active() || revision!==current.revision || row?.source!==item.source ||
+              row.text!==data.text || state.edits.has(item.id))throw Error("stale");
+          const identity=JSON.stringify(["preview",ws.id,item.id,revision,data.text,result.audio_sha256]);
+          const label=l("KI-Probe · ","AI preview · ")+item.id+" · "+data.text;
+          trigger.disabled=false;
+          return desk.attach(trigger,blob,identity,label,blob,true,true);
+        };
         return result;
       },input):null;
     let checked=null,context=null;

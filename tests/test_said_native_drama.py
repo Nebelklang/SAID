@@ -75,7 +75,13 @@ def test_single_line_preview_checks_saved_words_before_and_after(tmp_path, monke
     calls = []
     def render(setup,text,*,backend):
         calls.append((text,backend))
-        return {"audio":"example"}
+        import base64, io
+        source = io.BytesIO()
+        with wave.open(source, "wb") as stream:
+            stream.setparams((1,2,44100,0,"NONE","NONE"))
+            stream.writeframes(bytes(8192))
+        return dict(audio=base64.b64encode(source.getvalue()).decode(),backend=backend,
+                    engine="drama3-lowmem",variant="q4",model_sha256="a"*64,rate=44100,frame_budget=172)
     monkeypatch.setattr(runtime,"render_selected",render)
     for wrong in (dict(text="Changed"),dict(id="other"),dict(revision="old")):
         assert text_editor.handle(handler,ws,{**data,**wrong})[1] == 409
@@ -83,7 +89,17 @@ def test_single_line_preview_checks_saved_words_before_and_after(tmp_path, monke
     assert text_editor.handle(handler,ws,data)[1] == 403
     server.device = False
     assert not calls
-    assert text_editor.handle(handler,ws,data)[1] == 200
+    reply, status = text_editor.handle(handler,ws,data)
+    assert status == 200
+    import base64
+    from said.core.wav_mark import read_wav
+    from said.voice_finish import origin
+    raw = base64.b64decode(reply["audio"])
+    assert origin(raw)==("ai",["fish-drama3-native"])
+    assert hashlib.sha256(raw).hexdigest()==reply["audio_sha256"]
+    settings = read_wav(raw)["settings"]
+    assert settings["model_sha256"]=="a"*64
+    assert "Nochmal" not in json.dumps(settings)
     assert calls == [("Nochmal","cpu")]
     assert data["revision"] == job.export_revision(ws.root)
     def delayed(*args,**kwargs):

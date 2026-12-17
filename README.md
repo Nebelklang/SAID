@@ -691,6 +691,11 @@ intended the replacement before checking and saving it again.
 To hear a saved translation, open the text editor and expand **Render speech · Drama 3**
 on that line. Choose **Render speech** to hear just those words with the checked
 model. Save edits before trying again. Editing the line clears the old preview.
+Choose **Edit in take editor** to work on a separate AI voice copy.
+SAID rechecks the saved line first. An existing edit stays in the tab until
+you discard it. Before reloading, choose **Save raw AI take** and **Save edits**.
+Keep both files with matching IDs. The editor can also export a mixed WAV,
+but opening it does not replace a project take or assign a character voice.
 Use plain speech up to 400 characters without placeholders. Listen for a clipped
 ending at the eight-second limit. This temporary preview uses no character
 reference and leaves your recordings and exports untouched.

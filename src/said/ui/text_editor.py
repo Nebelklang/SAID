@@ -128,6 +128,16 @@ def speech_preview(handler, setup, text, backend, check=None):
             "vulkan_unavailable", "unsupported_speech_backend", "upstream_hash_mismatch", "speech_runtime_changed"} else "preview_unavailable"}, 409)
     if check and not check():
         return handler.json({"error":"stale"},409)
+    if check:
+        import base64
+        import hashlib
+        from ..core.wav_mark import mark_wav
+        raw = base64.b64decode(result["audio"],validate=True)
+        marked = mark_wav(raw,dict(workflow="take",workflow_version=1,models=["fish-drama3-native"],
+            backend=result["backend"],engine=result["engine"],variant=result["variant"],
+            model_sha256=result["model_sha256"],sample_rate=result["rate"],frame_budget=result["frame_budget"]))
+        result = {**result,"audio":base64.b64encode(marked).decode("ascii"),
+                  "audio_sha256":hashlib.sha256(marked).hexdigest()}
     return handler.json(result)
 
 

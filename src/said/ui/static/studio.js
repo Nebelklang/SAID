@@ -1595,7 +1595,12 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
   const saveDraft=button(l(saidGermanCopy["studio.save_edits"],"Save edits"),()=>draftAction());
   const loadDraft=button(l(saidGermanCopy["studio.load_edits"],"Load edits"),()=>draftInput.click());
   const draftTools=standalone && el("div",{className:"stack take-draft"},
-    el("div",{className:"row"},saveDraft,loadDraft,draftInput),
+    el("div",{className:"row"},sandbox.generated && button(l("KI-Rohaufnahme sichern","Save raw AI take"),()=>{
+      if(inputHashes?.[1] && selectedFiles?.[2]===sandbox.recording)
+        download(sandbox.recording,"SAID-"+inputHashes[1].slice(0,12)+".wav");
+    }),saveDraft,loadDraft,draftInput),
+    sandbox.generated && el("small",{},l("Zum Fortsetzen Rohaufnahme und Schnitt mit derselben Kennung aufbewahren.",
+      "Keep both the raw recording and the edit file with the same ID to resume.")),
     el("small",{},l(saidGermanCopy["studio.includes_variants_and_effect_audio_reopen_with_the_s"],
       "Includes variants and effect audio. Reopen with the same voice WAVs. Video stays separate.")),draftNote);
   function download(blob,name) {

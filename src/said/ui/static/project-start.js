@@ -1,5 +1,5 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
-import {button, copyFor, el, field, icon, languageName, localize, voiceToggle, voicePreference} from "./dom.js";
+import {flagDraft, button, copyFor, el, field, icon, languageName, localize, voiceToggle, voicePreference} from "./dom.js";
 
 import {externalImport} from "./project-external.js";
 const folderSources = new WeakMap();
@@ -415,6 +415,15 @@ async function openAudition(takeOpen,draft,request,t,active,failed,closed=()=>{}
 // Hold just one linked recording draft per workspace. The ordinary project
 // audition and the original source both keep their own identities.
 const linkedDrafts=new Map();
+addEventListener("beforeunload",event=>{
+  if(!linkedDrafts.size)return;
+  event.preventDefault();
+  event.returnValue="";
+});
+function forgetLinked(id){
+  linkedDrafts.delete(id);
+  flagDraft(linkedDrafts,linkedDrafts.size>0);
+}
 export function recordingDesk(ws,request,t){
   const de=document.documentElement.lang==="de";
   const panel=el("div",{className:"linked-audition stack"});
@@ -422,6 +431,7 @@ export function recordingDesk(ws,request,t){
   const hint=el("small",{role:"status"});
   function show(){
     const saved=linkedDrafts.get(ws.id);
+    panel.hidden=!saved && ws.import_format!=="fcproj";
     panel.replaceChildren();
     if(saved){
       const resume=button(de?saidGermanCopy["project-start.resume_recording_edit"]:"Resume recording edit",
@@ -430,7 +440,7 @@ export function recordingDesk(ws,request,t){
         if(linkedDrafts.get(ws.id)!==saved)return;
         if(!confirm(de?saidGermanCopy["project-start.remove_this_edit_from_the_tab_unsaved_changes_will_b"]:
           "Remove this edit from the tab? Unsaved changes will be lost."))return;
-        linkedDrafts.delete(ws.id);
+        forgetLinked(ws.id);
         hint.textContent=de?saidGermanCopy["project-start.edit_removed_the_original_is_unchanged_"]:"Edit removed. The original is unchanged.";
         show();
       });
@@ -447,26 +457,28 @@ export function recordingDesk(ws,request,t){
     return openAudition(trigger,draft,request,t,
       ()=>panel.isConnected && linkedDrafts.get(ws.id)===draft,
       message=>{hint.textContent=message;},()=>{
-        if(!draft.hasTake && linkedDrafts.get(ws.id)===draft)linkedDrafts.delete(ws.id);
+        if(!draft.hasTake && linkedDrafts.get(ws.id)===draft)forgetLinked(ws.id);
         show();
       },draft.label);
   }
   show();
-  return {panel,attach(trigger,blob,identity,label,original=blob,declared=false){
+  return {panel,attach(trigger,blob,identity,label,original=blob,declared=false,generated=false){
     if(!panel.isConnected || !trigger.isConnected)return;
     const saved=linkedDrafts.get(ws.id);
     if(saved && saved.identity!==identity){
+      panel.hidden=false;
       hint.textContent=de?saidGermanCopy["project-start.save_and_discard_the_previous_edit_first_"]:"Save and discard the previous edit first.";
       panel.scrollIntoView({block:"center"});
       panel.querySelector("button")?.focus({preventScroll:true});
       return;
     }
-    const draft=saved||{index:{},identity,label,original,declared:declared||voicePreference(importKey),
+    const draft=saved||{index:{},identity,label,original,generated,declared:declared||voicePreference(importKey),
       recording:new File([blob],"Take.wav",{type:"audio/wav"})};
     linkedDrafts.set(ws.id,draft);
-    open(trigger,draft).finally(()=>{
+    flagDraft(linkedDrafts,true);
+    return open(trigger,draft).finally(()=>{
       if(!trigger.disabled && !draft.hasTake && linkedDrafts.get(ws.id)===draft){
-        linkedDrafts.delete(ws.id);
+        forgetLinked(ws.id);
         show();
       }
     });

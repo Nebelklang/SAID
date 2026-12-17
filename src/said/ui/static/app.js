@@ -2515,7 +2515,7 @@ function progressShell() {
             updateTextExport?.({action:"retry"});
             return refreshProgress();
           },session.draft_scope,
-            session.sound_studio && ws.import_format==="fcproj" ? recordingDesk(ws,request,t):null,
+            session.sound_studio && !ws.sandbox ? recordingDesk(ws,request,t):null,
             session.mod_port && ws.import_format==="fcproj" ? preparePortTake:null,
             ws.sandbox?null:session),
         project && !route.card && (ws.start?.medium==="game" || (ws.sandbox && !ws.sandbox.screen)) &&

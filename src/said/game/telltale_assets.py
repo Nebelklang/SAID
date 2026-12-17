@@ -4,10 +4,10 @@ from pathlib import Path
 
 from . import telltale_audio, telltale_dialogue
 from .loose_assets import _regular, _safe
-from .zip_assets import _asset_id
+from .zip_assets import AUDIO as ZIP_AUDIO, _asset_id
 from ..review.files import read_stable_bytes
 
-AUDIO = {".vox", ".aud", ".wav", ".ogg", ".mp3", ".flac"}
+AUDIO = ZIP_AUDIO | {".vox", ".aud"}
 TEXT = {".langdb"}
 ARCHIVES = {".ttarch", ".ttarch2"}
 

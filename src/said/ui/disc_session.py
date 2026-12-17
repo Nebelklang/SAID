@@ -340,35 +340,11 @@ class DiscSession:
         return Disc(path, self.output, GameCatalog._signatures)
 
     def _prepare_line(self, raw, source, target, locale):
-        import io
-        import wave
-        from ..game.disc import stamp as stamp_asr
-        from ..core.model_setup import configured_faster_whisper_directory
-        from ..dialogue.local_asr import LocalFasterWhisper
+        from ..dialogue.cascade import recognize_recording
         from ..text.print_translation import SOURCES, source_key
         from .print_workspace import _local_translation, TranslationUnavailable
         if not source:
-            path = configured_faster_whisper_directory()
-            if not path:
-                raise ValueError("speech_setup")
-            try:
-                with wave.open(io.BytesIO(raw)) as stream:
-                    duration = stream.getnframes() / stream.getframerate()
-                    if not 1 <= duration <= 15:
-                        raise ValueError("voice_length")
-                identity = (path, stamp_asr((Path(path)/"model.bin").stat()))
-                if getattr(self, "_asr_path", None) != identity:
-                    self._asr = LocalFasterWhisper(path, device="cpu", compute_type="int8", cpu_threads=4)
-                    self._asr_path = identity
-                spans, info = self._asr.model.transcribe(io.BytesIO(raw), language=None,
-                    vad_filter=True, condition_on_previous_text=False, beam_size=3)
-                if info.language != locale or info.language_probability < .5:
-                    raise ValueError("voice_language")
-                source = " ".join(s.text.strip() for s in spans if s.no_speech_prob < .6 and s.avg_logprob > -1).strip()
-                if not source:
-                    raise ValueError("no_speech")
-            except (wave.Error, EOFError, ZeroDivisionError, ImportError) as error:
-                raise ValueError("speech_setup") from error
+            source = recognize_recording(self, raw, locale)
         if not target and locale=="de":
             target=source
         if not target:
@@ -379,6 +355,7 @@ class DiscSession:
                     from ..native.meaning_anchors import spoken_german
                     target = spoken_german(source,target)
             except (TranslationUnavailable, RuntimeError, ValueError, KeyError, ImportError, OSError):
+                # Preserve the recognized source even when the translator is offline.
                 target = ""
         return source, target
 
@@ -415,12 +392,25 @@ class DiscSession:
         import hashlib
         import sqlite3
         from contextlib import closing
-        def key(i):
+        def legacy_key(i):
             name = audio[i][0]
             stem = name.rsplit(".", 1)[0].casefold()
             identity = (str(disc.path), audio[i], self._voice_texts.get(stem+".txt"),
                         self._voice_texts.get(stem+".de.txt"))
             return hashlib.sha256(repr(identity).encode()).hexdigest()
+        def portable_key(i, raw):
+            # Bind edits to the relative asset, recording and both sidecars.
+            # A renamed installation keeps its edits. Different recordings never share them.
+            name = audio[i][0]
+            digest = hashlib.sha256(b"said.voice.v2")
+            stem = name.rsplit(".", 1)[0].casefold()
+            for chunk in (name.encode("utf8"), raw):
+                digest.update(hashlib.sha256(chunk).digest())
+            for suffix in (".txt", ".de.txt"):
+                side = self._voice_texts.get(stem+suffix)
+                digest.update(hashlib.sha256(read(side,4096)).digest() if side else bytes(32))
+            return digest.hexdigest()
+
         def connect():
             root = Path(_local_path(str(self.output), destination=True))
             root.mkdir(parents=True, exist_ok=True)
@@ -433,13 +423,15 @@ class DiscSession:
                         raise ValueError("storage_error")
             db = sqlite3.connect(file)
             db.execute("CREATE TABLE IF NOT EXISTS lines (id TEXT PRIMARY KEY, source TEXT, target TEXT, version INTEGER)")
+            db.execute("CREATE TABLE IF NOT EXISTS portable (name TEXT, id TEXT PRIMARY KEY)")
+            db.execute("CREATE INDEX IF NOT EXISTS by_name ON portable(name)")
             return db
         if "line" in data:
             i = data["line"]
             version = data.get("version")
             if (set(data) != {"revision","line","version","source","target","prepare"}
                     or type(i) is not int or i not in self._voice_rows or type(version) is not int
-                    or not 0 <= version < 2**62 or data["prepare"] not in ("","en","de","fr","it","ja","ko","zh")):
+                    or not 0 <= version < 2**62 or data["prepare"] not in ("","en","de","fr","it","ja","ko","zh","es","pt","nl","pl")):
                 raise ValueError("invalid_disc_groups")
             def clean(value):
                 if not isinstance(value, str) or len(value)>400 or not value.isprintable():
@@ -453,11 +445,17 @@ class DiscSession:
                     raise ValueError("disc_changed")
             source, target = clean(source), clean(target)
             with closing(connect()) as db, db:
+                stable = portable_key(i, raw)
+                db.execute("BEGIN IMMEDIATE")
+                if not db.execute("SELECT 1 FROM lines WHERE id=?", (stable,)).fetchone():
+                    db.execute("INSERT INTO lines SELECT ?,source,target,version FROM lines WHERE id=?",
+                               (stable,legacy_key(i)))
+                db.execute("INSERT OR IGNORE INTO portable VALUES (?,?)", (audio[i][0], stable))
                 if version:
                     changed = db.execute("UPDATE lines SET source=?, target=?, version=version+1 WHERE id=? AND version=?",
-                                         (source,target,key(i),version))
+                                         (source,target,stable,version))
                 else:
-                    changed = db.execute("INSERT OR IGNORE INTO lines VALUES (?,?,?,1)", (key(i),source,target))
+                    changed = db.execute("INSERT OR IGNORE INTO lines VALUES (?,?,?,1)", (stable,source,target))
                 if not changed.rowcount:
                     raise ValueError("line_conflict")
             return dict(source=source,target=target,version=version+1)
@@ -481,7 +479,13 @@ class DiscSession:
         if rows and (self.output / "dialogues.sqlite3").exists():
             with closing(connect()) as db:
                 for row in rows:
-                    stored = db.execute("SELECT source,target,version FROM lines WHERE id=?", (key(row["id"]),)).fetchone()
+                    i = row["id"]
+                    sql = "SELECT source,target,version FROM lines WHERE id=?"
+                    stored = None
+                    if db.execute("SELECT 1 FROM portable WHERE name=?", (audio[i][0],)).fetchone():
+                        stored = db.execute(sql, (portable_key(i,read(audio[i],4000000)),)).fetchone()
+                    if not stored:
+                        stored = db.execute(sql, (legacy_key(i),)).fetchone()
                     if stored:
                         row.update(zip(("source","target","version"), stored))
         return {"rows":rows,"total":len(self._voice_ids),"archives_unread":self._voice_archive_unread}

@@ -781,6 +781,10 @@ export function printStudio(session,request,initial,kind,types) {
     const a=norm(source),b=norm(target);
     const numbers=s=>(s.match(/\d+/g)||[]).sort().join(" ");
     const warnings=[];
+    if(!effect && b && /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\p{Script=Hangul}]/u.test(b))
+      warnings.push(tr("Originalschrift im deutschen Text prüfen.","Check source script in German text."));
+    if(!effect && a===b && a.split(" ").length>=4)
+      warnings.push(tr("Gleicher Wortlaut wie im Original. Übersetzung prüfen.","Same wording as original. Check translation."));
     if(numbers(a)!==numbers(b))warnings.push(tr(saidGermanCopy["print-studio.check_numbers"],"Check numbers"));
     const names=source.match(new RegExp(saidGermanCopy["print-studio.reviewhints_pattern"], "gu"))||[];
     const absent=[...new Set(names.filter(n=>!b.includes(norm(n))))];

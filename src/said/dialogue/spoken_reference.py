@@ -142,6 +142,10 @@ class Recognizer:
         else:
             bounds = {"start": window.start_sample / window.sample_rate, "end": window.end_sample / window.sample_rate}
         run.step("infer")
+        if getattr(job, "detect_language", False):
+            from .asr_backend import BACKEND
+            if BACKEND != "studio":
+                bounds["detect_language"] = True
         spans = self.engine.transcribe_window(window.path, job.locale.split("-")[0], ffmpeg_bin=self.ffmpeg, **bounds)
         run.step("validate")
         if regular_file_generation(window.path, reference=window.path.name,

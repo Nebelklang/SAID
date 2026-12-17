@@ -6,7 +6,7 @@ from said.game.zip_assets import AUDIO as ZIP_AUDIO, DRIVE, MAX_TEXT, TEXT as ZI
 
 COUNTS_UNREAD = True  # scan() adds .xnb files that hold no text to the unread rows
 XNB_HEAD = 65536  # enough compressed bytes to decode the type reader names of an .xnb file
-AUDIO = ZIP_AUDIO | {".aif", ".opus", ".wma", ".wem", ".xwm"}
+AUDIO = ZIP_AUDIO | {".wma", ".wem", ".xwm"}
 TEXT = ZIP_TEXT | {".tsv", ".srt", ".vtt", ".lang", ".loc", ".strings", ".po", ".yaml", ".yml", ".lua", ".properties", ".gxt",
                                ".locres", ".xnb"}
 UNPLAYABLE = {".wem", ".xwm", ".wma"}

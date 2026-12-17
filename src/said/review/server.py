@@ -60,7 +60,11 @@ def make_server(store: ReviewStore, port: int = 8765) -> ThreadingHTTPServer:
             origin = self.headers.get("Origin")
             if (not self.allowed_host() or self.headers.get("X-Review-Token") != token or
                     origin not in (None, "http://127.0.0.1:" + str(self.server.server_port))):
+                from ..core.http_body import discard_rejected_body
                 self.respond({"error": "Local session required"}, 403)
+                length = self.headers.get("Content-Length", "")
+                if len(length) <= 6 and length.isascii() and length.isdecimal():
+                    discard_rejected_body(self, int(length), 65536)
                 return
             if self.path != "/api/action":
                 self.respond({"error": "Not found"}, 404)

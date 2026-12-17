@@ -46,7 +46,7 @@ ASSETS = {
     "/": ("static/index.html", "text/html"),
     "/style.css": ("static/style.css", "text/css"),
     **{f"/{name}.js": (f"static/{name}.js", "text/javascript")
-       for name in ("app", "project-plan", "voice-plan", "agent-links", "project-start", "project-external", "model-setup", "texture-models", "texture-preview", "dom", "audio", "feedback", "inbox", "bible", "games", "game-addons", "game-iostore", "game-wwise", "dash2", "addon-manager", "text-editor", "capabilities", "takes", "studio", "sound-studio", "smart-foley", "take-draft", "progress", "spectrogram", "spectrogram-worker")},
+       for name in ("app", "project-plan", "voice-plan", "agent-links", "project-start", "project-external", "model-setup", "texture-models", "texture-preview", "dom", "audio", "feedback", "inbox", "bible", "games", "game-dialogues", "game-addons", "game-iostore", "game-wwise", "dash2", "addon-manager", "text-editor", "capabilities", "takes", "studio", "sound-studio", "smart-foley", "take-draft", "progress", "spectrogram", "spectrogram-worker")},
     "/mix-tracks.js": ("static/mix-tracks.js", "text/javascript"),
     "/game-mix.js": ("static/game-mix.js", "text/javascript"),
     "/share-clip.js": ("static/share-clip.js", "text/javascript"),
@@ -113,6 +113,8 @@ class Server(ThreadingHTTPServer):
             workspace = workspaces[key]
             if workspace.kind != "project" or workspace.root != control.root:
                 raise ValueError("Worker control requires its own registered project")
+        from .dialogue_batch import DialogueBatch
+        self.dialogue_batch = DialogueBatch()
         self.disc = None
         self.sound_studio = None
         self.texture_preview = None
@@ -1181,13 +1183,8 @@ class Handler(BaseHTTPRequestHandler):
             events.unsubscribe(key)
 
     def discard_rejected_body(self, size, maximum=MAX_BODY):
-        # A queued body can reset an already sent 403/413 on Windows.
-        if size is not None and 0 < size <= maximum:
-            try:
-                self.connection.settimeout(0.5)
-                self.rfile.read(size)
-            except OSError:
-                pass
+        from ..core.http_body import discard_rejected_body
+        discard_rejected_body(self, size, maximum)
 
     def do_POST(self):
         from contextlib import ExitStack
@@ -1375,10 +1372,14 @@ class Handler(BaseHTTPRequestHandler):
                             ("edition" in data and self.server.model_setup and self.server.model_setup.read_only)):
                         self.deny()
                         return
+                    if isinstance(data,dict) and "dialogue_batch" in data:
+                        if self.server.device or not self.server.model_setup or self.server.model_setup.read_only:
+                            return self.deny()
+                        return self.json(self.server.dialogue_batch.action(self.server,data))
                     self.json(self.server.disc.action(data))
                 except (OSError, ValueError, RuntimeError) as error:
                     code = str(error)
-                    known = {"edition_unavailable", "edition_changed", "edition_mapping", "voice_language", "line_conflict", "storage_error", "voice_length", "speech_setup", "no_speech", "steam_manifest", "steam_library", "disc_changed", "disc_busy", "insufficient_space", "invalid_disc_groups",
+                    known = {"edition_unavailable", "edition_changed", "edition_mapping", "voice_language", "line_conflict", "storage_error", "voice_length", "voice_review", "speech_setup", "no_speech", "steam_manifest", "steam_library", "disc_changed", "disc_busy", "insufficient_space", "invalid_disc_groups",
                              "disc_already_imported"}
                     self.json({"error": code if code in known else "disc_import_failed"}, 409)
                 return

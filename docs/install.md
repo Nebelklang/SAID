@@ -4,10 +4,10 @@ Extract the ZIP into a writable folder. Use 64-bit Python 3.12 with pip
 and venv. For speech or studio install the
 [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
 first. For offline use, transfer the signed x64 installer separately and
-wait for Python setup to finish before starting it. Double-click Start-SAID.cmd. Choose 1 for text, 2 for local
+wait for Python setup to finish before starting it. Double-click Start-SAID.cmd for Studio. For a smaller setup open Choose-SAID.cmd first. Choose 1 for text, 2 for local
 transcription or 3 for image and audio editing plus transcription.
 Use only a release from a trusted source. The launcher installs packages
-into a per-user environment for this version. For game dubbing choose **3 Studio**. This choice is saved for the installation.
+into a per-user environment for this version. Studio includes the tools for game dubbing. This choice is saved for the installation.
 To change it, close SAID and double-click **Choose-SAID.cmd** in the extracted folder.
 Press Enter to keep your current tools. On first use, Enter selects Studio.
 To select Studio directly from PowerShell, run

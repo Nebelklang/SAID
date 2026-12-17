@@ -5,7 +5,7 @@ import zipfile
 
 ARCHIVES = (".pk3", ".pk4", ".zip", ".pak")
 SIGNATURES = (b"\x03\x04", b"\x05\x06", b"\x07\x08")
-AUDIO = {".wav", ".mp3", ".ogg", ".flac", ".aiff"}
+AUDIO = {".wav", ".mp3", ".ogg", ".flac", ".aiff", ".aif", ".aifc", ".opus", ".m4a"}
 TEXT = {".txt", ".str", ".sp", ".json", ".xml", ".csv", ".cfg", ".ini", ".tsv", ".srt", ".vtt", ".po", ".lang", ".loc",
         ".strings", ".properties"}
 MAX_TEXT = 16 * 1024 * 1024

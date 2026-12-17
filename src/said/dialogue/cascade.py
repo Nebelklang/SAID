@@ -147,6 +147,46 @@ class Cascade:
                 "alternatives": {"parakeet-v3": first, "faster-whisper": second}}
 
 
+def recognize_recording(session, raw, locale):
+    """Use the shared recognizer for a bounded, already decoded game recording."""
+    import hashlib
+    import tempfile
+    import wave
+    from types import SimpleNamespace
+    from ..core.model_setup import configured_parakeet, configured_faster_whisper_directory
+    from ..game.disc import stamp
+    primary, fallback = configured_parakeet(), configured_faster_whisper_directory()
+    if not primary and not fallback:
+        raise ValueError("speech_setup")
+    try:
+        paths = []
+        if primary:
+            from .parakeet import CHECKPOINT
+            model = Path(primary)
+            paths.append(model / CHECKPOINT if model.is_dir() else model)
+        if fallback:
+            paths.append(Path(fallback)/"model.bin")
+        identity = tuple((path, stamp(path.stat())) for path in paths)
+        if getattr(session, "_asr_path", None) != identity:
+            session._asr = recognizer()
+            session._asr_path = identity
+        with tempfile.TemporaryDirectory(prefix="said-asr-") as folder:
+            path = Path(folder)/"cue.wav"
+            path.write_bytes(raw)
+            window = spoken_reference.pcm_window(path, hashlib.sha256(raw).hexdigest(), {})
+            if not .08 <= window.length/window.sample_rate <= 120:
+                raise ValueError("voice_length")
+            job = SimpleNamespace(locale=locale, expected_text_sha256=None, detect_language=True)
+            result = session._asr(job, window)
+            if not result["text"].strip():
+                raise ValueError("no_speech")
+            if result.get("review_required") or reason(result, None) or silent_word(window, result["words"]):
+                raise ValueError("voice_review")
+            return result["text"].strip()
+    except (wave.Error, EOFError, ImportError, OSError, RuntimeError) as error:
+        raise ValueError("speech_setup") from error
+
+
 def recognizer(model=None, *, segments=False):
     from ..core.model_setup import (
         configured_faster_whisper_directory,

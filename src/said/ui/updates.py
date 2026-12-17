@@ -41,8 +41,10 @@ def check():
         raise ValueError("release list")
     best = __version__
     for row in rows:
-        tag = row["tag_name"]
-        if row.get("draft") or not tag.startswith("v") or (row.get("prerelease") and order(__version__)[3]==3):
+        if not isinstance(row, dict):
+            continue
+        tag = row.get("tag_name")
+        if row.get("draft") or not isinstance(tag, str) or not tag.startswith("v") or (row.get("prerelease") and order(__version__)[3]==3):
             continue
         try:
             if order(tag[1:])>order(best):

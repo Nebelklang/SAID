@@ -459,6 +459,26 @@ def test_whisper_selection_penalizes_voiced_ending():
     assert result["samples"] == 42000
 
 
+def test_delivery_breaks_close_ties_only_when_both_measured():
+    row = dict(rate=44100, samples=44100, window_ms=1000, reached_limit=False, render_seconds=2)
+    flat = dict(row, delivery_distance=dict(pitch_rms_st=5,level_rms_db=10))
+    close = dict(row, samples=43700,delivery_distance=dict(pitch_rms_st=.1,level_rms_db=.1))
+    assert runtime.select_scene([flat,close])["samples"] == 43700
+    assert runtime.select_scene([row,close])["samples"] == 44100
+    assert runtime.select_scene([flat,dict(close,reached_limit=True)])["samples"]==44100
+
+
+def test_verify_an_unseen_ending_and_reject_mismatch():
+    class Model:
+        def translate(self, texts, **kwargs):
+            table = {"lighthouse":"Leuchtturm", "Leuchtturm":"lighthouse"}
+            return {t:table.get(t,"?") for t in texts}
+    verify=meaning_anchors.verified_ending
+    assert verify("See the lighthouse!", "Siehst du den Leuchtturm?", Model(), "eng_Latn")==["lighthouse","Leuchtturm"]
+    assert verify("See the lighthouse!", "Siehst du das Boot?", Model(), "eng_Latn") is None
+    assert verify("Lighthouse, lighthouse!", "Da ist der Leuchtturm!", Model(), "eng_Latn") is None
+
+
 def test_spoken_comparison_requires_both_meanings():
     source = "Worse than my abuela, and she has cataracts."
     draft = "Schlimmer als meine Oma und sie hat Katarakt."

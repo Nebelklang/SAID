@@ -30,7 +30,7 @@ WEIGHTS = {
 MAX_PASSAGES = 32
 SHORT_PASSAGE = 180
 MAX_PARAGRAPH = 800
-SOURCES = {"en": "eng_Latn", "ja": "jpn_Jpan", "fr": "fra_Latn", "it": "ita_Latn", "ko": "kor_Hang",
+SOURCES = {"es":"spa_Latn", "pt":"por_Latn", "nl":"nld_Latn", "pl":"pol_Latn", "en": "eng_Latn", "ja": "jpn_Jpan", "fr": "fra_Latn", "it": "ita_Latn", "ko": "kor_Hang",
            "zh-Hans": "zho_Hans", "zh-Hant": "zho_Hant"}
 
 

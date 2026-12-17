@@ -48,7 +48,7 @@ class LocalFasterWhisper:
         self.model = WhisperModel(str(resolve_faster_whisper_model(model)), device=device,
                                   compute_type=compute_type, cpu_threads=cpu_threads, local_files_only=True)
 
-    def transcribe_window(self, source, language, *, start=None, end=None, sample_window=None, ffmpeg_bin=None):
+    def transcribe_window(self, source, language, *, start=None, end=None, sample_window=None, ffmpeg_bin=None, detect_language=False):
         import numpy as np
         if sample_window is not None:
             first,last=sample_window
@@ -65,8 +65,12 @@ class LocalFasterWhisper:
         if not raw:
             return []
         audio=np.frombuffer(raw,dtype="<i2").astype("float32")/32768
-        segments,_=self.model.transcribe(audio,language=language.lower(),word_timestamps=True,
+        segments,info=self.model.transcribe(audio,language=None if detect_language else language.lower(),word_timestamps=True,
             condition_on_previous_text=False,vad_filter=True,hallucination_silence_threshold=3.0,beam_size=5)
+        if detect_language:
+            if info.language != language.lower() or info.language_probability < .5:
+                raise ValueError("voice_language")
+            segments = (s for s in segments if s.no_speech_prob < .6 and s.avg_logprob > -1)
         return [SimpleNamespace(start_seconds=s.start,end_seconds=s.end,text=s.text,
                 words=[SimpleNamespace(start_seconds=w.start,end_seconds=w.end,text=w.word)
                        for w in s.words or ()]) for s in segments]

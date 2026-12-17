@@ -196,10 +196,13 @@ def guide_delivery(reference, pcm, rate, output, plan):
         after = pt.contour_distance(pt.tracks(wet, rate, parselmouth), original, *groups)
     except (ValueError, RuntimeError):
         return
+    if all(v is not None and np.isfinite(v) for v in before.values()):
+        plan["delivery_distance"] = before
     if any(before[k] is None or after[k] is None or after[k] > before[k] for k in before):
         return
     if after == before:
         return
+    plan["delivery_distance"] = after
     plan["contour"] = "line"
     plan["dry_audio"] = base64.b64encode(output.read_bytes()).decode("ascii")
     with wave.open(str(output), "wb") as stream:
@@ -335,9 +338,15 @@ def select_scene(pool, reference=None):
     import io
     if reference and reference.get("pcm"):
         pool = [_fit_quiet(row,reference) for row in pool]
+    # Compare like-for-like measurements only. Never reward missing pitch data.
+    comparable = all(row.get("delivery_distance") for row in pool)
     def score(row):
         ratio = row["samples"]*1000/(row["rate"]*row["window_ms"])
         penalty = row.get("ending_distance", 0)
+        if comparable:
+            # At most 4% timing equivalent. Never outrank the duration guard.
+            d = row["delivery_distance"]
+            penalty += .02 * (min(1,d["pitch_rms_st"]/6) + min(1,d["level_rms_db"]/12))
         return (row["reached_limit"], not .8 <= ratio <= 1.12, abs(1-ratio)+penalty)
     selected = min(pool,key=score).copy()
     selected["attempts"] = len(pool)

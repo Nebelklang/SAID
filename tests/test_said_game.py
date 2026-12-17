@@ -139,6 +139,9 @@ def test_game_folder_browser(tmp_path, monkeypatch, menus):
                 choice = quick.locator(f"button[value={key}]")
                 choice.click(timeout=4000)
                 pw.expect(choice).to_have_attribute("aria-pressed", "true")
+                if key in ("text","captions"):
+                    pw.expect(page.locator(".start-models")).to_be_hidden()
+                    pw.expect(page.locator(".local-take-open").first).to_be_hidden()
             page.locator("button[value=film]").first.click()
             pw.expect(quick).to_be_hidden()
             page.locator("button[value=game]").first.click()
@@ -601,6 +604,17 @@ def test_single_game_not_steam_library(tmp_path, monkeypatch):
             reopened.picker = True
             rows = reopened.action({"revision": reopened.current.revision, "voices": 0})["rows"]
             assert rows[0]["target"] == "Guten Tag"
+            import shutil
+            moved = tmp_path / "Relocated"
+            shutil.copytree(game, moved)
+            def after_move():
+                other = disc_session.DiscSession(moved, tmp_path / "output")
+                other.picker = True
+                return other.action({"revision":other.current.revision,"voices":0})["rows"][0]
+            assert after_move()["target"] == "Guten Tag"
+            recording = moved / "Content" / "Voices" / "0.WAV"
+            recording.write_bytes(sample[:-1]+b"x")
+            assert after_move()["target"] == "Hallo"
             with pytest.raises(ValueError, match="line_conflict"):
                 session.action(change)
             for field, invalid in (("source", "a"*401), ("version", True), ("line", False), ("prepare", "bad")):

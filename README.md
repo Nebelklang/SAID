@@ -67,8 +67,8 @@ or audio files.
 ## Try a safe first run
 
 On Windows with 64-bit Python 3.12, extract the complete ZIP to a writable
-folder and double-click **Start-SAID.cmd**. Choose **3 Studio** to dub a game or film.
-Use **1 Text** to edit existing text or **2 Speech** to transcribe recordings.
+folder and double-click **Start-SAID.cmd**. New installations start with Studio.
+For a smaller installation, open **Choose-SAID.cmd** first. Use **1 Text** to edit existing text or **2 Speech** to transcribe recordings.
 This sets up tools. Choose the project type later. Voice models are separate.
 To change tools later, close SAID and double-click **Choose-SAID.cmd**. Enter keeps your current choice. See [installation and repair](docs/install.md).
 
@@ -761,6 +761,24 @@ exporting. The editor can also export a mixed WAV,
 but opening it does not replace a project take or assign a character voice.
 Use plain speech up to 400 characters without placeholders. Listen for a clipped
 ending at the eight-second limit. The preview leaves existing recordings intact.
+
+**Dub recordings found in a game folder.** Select Game, Voices and the
+folder for one title. Check the first detected recording and source language.
+Choose **Transcribe and translate** to fill missing text. This path prepares
+German drafts. It uses the configured local speech recognizer and translation
+model. English, French, Italian, Spanish, Portuguese, Dutch, Polish, Japanese,
+Korean and Chinese can be selected as sources. Recognition depends on model
+coverage. German input can reuse the original words.
+
+The recognition window is 0.08 to 120 seconds for supported recordings
+within the file limit. A voice reference still needs 1 to 15 seconds.
+Check the words, then choose **Render all ready lines**. You can change
+views while the local server works. Stop after the current line before
+closing SAID. Completed text edits and saved takes survive a restart.
+A running batch does not resume automatically after server shutdown.
+Reopening a moved folder can recover edits saved by this version when
+relative names, recording bytes, sidecars and the output library match.
+Open and save older edits in their original location before moving it.
 
 **Dub multiple WAVs without a video.** In New project choose Game and
 open **Dub a game · multiple WAVs**. Select short recordings, download

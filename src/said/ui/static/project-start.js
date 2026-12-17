@@ -73,7 +73,8 @@ function boundProject(t, session, {confirm, open}) {
   return panel;
 }
 
-import {gameDialogues,gameVoiceBatch,speechIds,speechName,speechStatus,speechRoute} from "./model-setup.js";
+import {gameDialogues} from "./game-dialogues.js";
+import {gameVoiceBatch,speechIds,speechName,speechStatus,speechRoute} from "./model-setup.js";
 import {questionnaire,matchingProfile,mediaChoices} from "./project-plan.js";
 export function projectStart(t, session, previewLink, workspace, createActions) {
   if (!workspace && session.browser_projects) {
@@ -243,6 +244,9 @@ function discImport(request, session, {lock, goals, getPlan, identify, jump, cap
         "Archive gefunden. Keine einzelnen Audiodateien erkannt. Prüfe unter „Dateiauswahl anpassen“, welche Archive verfügbar sind. Der Inhalt wurde noch nicht entpackt.",
         "Archives found, but no loose audio files. Check Adjust files for available archives. Nothing has been unpacked.")));
       if((audio||disc.telltale_archives) && session.disc_picker && !session.model_setup?.read_only)body.append(gameDialogues(request,disc.revision,(a,b)=>document.documentElement.lang==="de"?a:b,!!session.model_setup));
+      if(audio||disc.telltale_archives)heading.append(el("small",{},l(
+        "Zum Prüfen öffnen. Ob du die Dateien ersetzen kannst, hängt vom jeweiligen Format ab. Im Spiel noch nicht geprüft.",
+        "Open for inspection. Replacement depends on the individual format. Not yet verified in game.")));
       if(audio) heading.append(el("small",{},l(
         "Ordner erkannt. Audiodateien gefunden: "+count(audio.files)+". Darunter können auch Musik und Geräusche sein.",
         "Folder recognized. Audio files found: "+count(audio.files)+". These may include music and sound effects.")));
@@ -1126,7 +1130,6 @@ function browserStart(t, session, {request, confirm}) {
     picker.hidden = true;
     if(!switching && !previous && fromCatalog===true) clearCatalogue();
     status.textContent = error.textContent = "";
-    sound.hidden=takeOpen.hidden=!session.sound_studio || !medium.value;
     disc?.show(isGame && !game.value, fromCatalog===true);
     if (disc) goals.querySelector(".back-to-disc").hidden=disc.panel.hidden;
     updateSteps();
@@ -1828,6 +1831,11 @@ function browserStart(t, session, {request, confirm}) {
     const hint=gameQuick.querySelector(".game-source-hint");
     const textMode=!tasks && snapshot.goals.length===1 && snapshot.goals[0]==="text";
     const captionsMode=!tasks && captionsOnly();
+    const noVoice=textMode || captionsMode || (!tasks && snapshot.goals.length>0 &&
+      snapshot.goals.every(key=>!["dub","voice"].includes(key)));
+    sound.hidden=takeOpen.hidden=!session.sound_studio || !medium.value || noVoice;
+    panel.querySelector(".start-models").hidden=noVoice;
+    panel.querySelector(".start-models").nextElementSibling.hidden=noVoice && !audioSelected();
     const missing=regular.querySelector(".missing-asr");
     if(missing)missing.hidden=wantsVoice && !audioSelected() || textMode || !!folderSources.get(file) || (captionsMode && !audioSelected());
     if(textMode)hint.textContent=de?
@@ -1842,7 +1850,7 @@ function browserStart(t, session, {request, confirm}) {
     const goalNames=snapshot.goals.map(plan.goalLabel);
     if(tasks) goalNames.push(tasks+(de?saidGermanCopy["project-start._tasks"]:" tasks"));
     if(batch){
-      batch.hidden=medium.value!=="game";
+      batch.hidden=medium.value!=="game" || noVoice;
       if(batch.hidden)batch.open=false;
     }
     regular.classList.toggle("voice-focus",medium.value==="game" && !game.value && plan.read().goals.join()==="dub");

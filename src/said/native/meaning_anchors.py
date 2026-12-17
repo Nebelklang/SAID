@@ -90,6 +90,37 @@ def spoken_german(source, draft):
     return german[1]+" als "+("Oma" if female else "Opa")+" mit "+condition+german[5]
 
 
+def verified_ending(source, target, model, language):
+    """Confirm a unique suffix by forward and back translation, without guessing word order."""
+    import re
+    import unicodedata
+
+    def norm(text):
+        return " ".join(unicodedata.normalize("NFC", text).casefold().split()).strip(" .!?。！？")
+    def suffixes(text):
+        tokens = list(re.finditer(r"[^\W_]+", text))
+        if len(tokens)<2:
+            return {}
+        parts = [text[t.start():tokens[-1].end()] for t in tokens[-4:] if t != tokens[0]]
+        return {norm(p):p for p in parts if len(p)<=80 and norm(text).count(norm(p))==1}
+    src, dst = suffixes(source), suffixes(target)
+    if not src or not dst:
+        return None
+    translations = model.translate(list(src.values()),source_language=language)
+    pairs = [(x,dst[norm(y)]) for x,y in translations.items() if norm(y) in dst]
+    if not pairs:
+        return None
+    reverse = model.translate(list(dict.fromkeys(y for x,y in pairs)),
+                              source_language="deu_Latn",target_language=language)
+    verified = [(x,y) for x,y in pairs if norm(reverse.get(y,""))==norm(x)]
+    if not verified:
+        return None
+    x,y = max(verified,key=lambda pair:len(pair[0]))
+    if any(not norm(y).endswith(norm(b)) for _,b in verified):
+        return None
+    return [x,y]
+
+
 def ending_pair(source, target, glossary=()):
     """Return one unambiguous bilingual suffix. Do not guess from position alone."""
     import re

@@ -121,7 +121,7 @@ def main(argv=None):
     selection=base/"features.txt"
     de=german_ui()
     saved=selection.read_text().strip() if selection.exists() else None
-    features = args.features or saved
+    features = args.features or saved or "studio"
     if features not in ("text","speech","studio"):
         features = choose_tools(de, saved)
     extras={"text":"","speech":"[speech]","studio":"[speech,audio,texture,print-reader,print-translation,print-psd,video-search]"}

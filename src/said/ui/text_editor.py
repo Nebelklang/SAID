@@ -116,18 +116,23 @@ def _local_draft(handler, root, data):
 
 
 def speech_preview(handler, setup, text, backend, check=None, reference=None, batch=None):
+    result, status = render_preview(handler.server, setup, text, backend, check, reference, batch)
+    return handler.json(result, status)
+
+
+def render_preview(server, setup, text, backend, check=None, reference=None, batch=None):
     from ..native.runtime import render_selected
     try:
         result = render_selected(setup, text, backend=backend, **({"reference":reference} if reference is not None else {}))
     except (OSError, ValueError, RuntimeError) as exc:
         code = str(exc)
-        return handler.json({"error": code if code in {
+        return ({"error": code if code in {
             "invalid_reference", "unknown_drama_model", "drama_model_pin_mismatch", "cmake_required",
             "native_build_failed", "native_model_or_codec_error", "native_render_timeout",
             "invalid_spoken_text", "model_changed", "model_not_ready",
             "vulkan_unavailable", "unsupported_speech_backend", "upstream_hash_mismatch", "speech_runtime_changed"} else "preview_unavailable"}, 409)
     if check and not check():
-        return handler.json({"error":"stale"},409)
+        return ({"error":"stale"},409)
     if check or batch is not None:
         import base64
         import hashlib
@@ -145,7 +150,7 @@ def speech_preview(handler, setup, text, backend, check=None, reference=None, ba
         import os
         import tempfile
         try:
-            root = Path(_local_path(str(handler.server.disc.output / "Takes"), destination=True))
+            root = Path(_local_path(str(server.disc.output / "Takes"), destination=True))
             root.mkdir(parents=True, exist_ok=True)
             name = batch+"-"+result["audio_sha256"]+".wav"
             dest = root / name
@@ -164,8 +169,8 @@ def speech_preview(handler, setup, text, backend, check=None, reference=None, ba
                 temp.unlink(missing_ok=True)
             result["saved_take"] = name
         except (OSError,ValueError):
-            return handler.json({"error":"storage_error"},409)
-    return handler.json(result)
+            return ({"error":"storage_error"},409)
+    return result, 200
 
 
 def _line_preview(handler, ws, data):

@@ -1234,6 +1234,12 @@ keep the key. Within a library, identical files share storage in
 and an index. Inserting data can shift later blocks. Compression is
 lossless and used only when it saves space. Older snapshots still open.
 Use a version with snapshot v2 support to restore block-based snapshots.
+If a project no longer opens, go to **Workspaces > Storage location**,
+select the original library and expand **Restore project backup**.
+Match the folder name, time and short key. Choose a separate destination
+folder on the local computer. An existing copy is never overwritten.
+The library picker can also find versions beyond the 50 most recent ones.
+
 Restore into an empty location to verify a separate
 copy. Keep the entire library including its hidden folders on a second
 drive. External originals and recordings need their own backup.

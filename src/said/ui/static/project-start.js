@@ -1445,12 +1445,56 @@ function browserStart(t, session, {request, confirm}) {
     el("div",{className:"row"},locationButton,setLibrary),
     el("small",{},()=>de?saidGermanCopy["project-start.said_projects_is_created_in_the_chosen_folder_the_de"]:"SAID-Projects is created in the chosen folder. The default applies to new projects."),
     locationNote);
+  const versions=el("div",{className:"stack"});
+  const rescueNote=el("small",{role:"status"});
+  const rescue=el("details",{className:"project-rescue",hidden:!!session.paired_device},
+    el("summary",{},()=>de?"Projektsicherung wiederherstellen":"Restore project backup"),
+    el("p",{},()=>de?"Auch wenn das Projekt nicht mehr öffnet. Wähle oben den bisherigen Speicherort und unten einen Stand. SAID legt eine separate Kopie an.":
+      "Even if a project no longer opens, choose its library above and a backup below. SAID restores a separate copy."),
+    rescueNote,versions);
+  libraryPanel.append(rescue);
+  let generation=0;
+  async function browseBackups(offset=0){
+    const id=libraryChoice.value, stamp=++generation;
+    versions.replaceChildren();
+    rescueNote.textContent=de?"Sicherungen suchen …":"Finding backups …";
+    try{
+      const data=await request("/api/project-locations",{action:"catalog",id,offset});
+      if(!rescue.isConnected || stamp!==generation || libraryChoice.value!==id)return;
+      rescueNote.textContent=data.failed?(de?"Einige Einträge waren nicht lesbar.":"Some entries could not be read."):
+        data.items.length?"":de?"Keine Projektsicherungen gefunden.":"No project backups found.";
+      for(const row of data.items){
+        const name=row.owner.replace(/--[a-f0-9]{32}$/,"");
+        const restore=button(()=>de?"Zielordner für Kopie wählen":"Choose destination for copy",async()=>{
+          if(stamp!==generation || id!==libraryChoice.value)return;
+          versions.inert=true;
+          try{
+            const answer=await request("/api/project-locations",{action:"rescue",id,owner:row.owner,pin:row.pin});
+            rescueNote.textContent=answer.cancelled?(de?"Abgebrochen.":"Cancelled."):
+              answer.count+(de?" Dateien als Kopie wiederhergestellt.":" files restored as a copy.");
+          }catch{
+            rescueNote.textContent=de?"Kopie fehlgeschlagen. Prüfe Speicherplatz und Sicherung und wähle einen leeren Zielordner.":
+              "Copy failed. Check free space and the backup, then choose an empty folder.";
+          }finally{versions.inert=false;rescueNote.scrollIntoView({block:"nearest"});}
+        });
+        versions.append(el("div",{className:"row"},el("strong",{},name),
+          el("small",{},new Date(row.time*1000).toLocaleString()+" · "+row.pin.slice(0,10)),restore));
+      }
+      if(offset)versions.append(button(()=>de?"Zurück":"Previous",()=>browseBackups(offset-25)));
+      if(data.more)versions.append(button(()=>de?"Weitere Sicherungen":"More backups",()=>browseBackups(offset+25)));
+    }catch{
+      if(stamp===generation)rescueNote.textContent=de?"Speicherort nicht erreichbar. Zum erneuten Prüfen wieder aufklappen.":
+        "Library unavailable. Close and reopen this section to retry.";
+    }
+  }
+  rescue.ontoggle=()=>{if(rescue.open)browseBackups();};
   function showLibraries(info){
     if(!info)return;
     session.locations=info;
     libraryChoice.replaceChildren(...info.roots.map(r=>el("option",{value:r.id,disabled:r.offline},
       r.name+(r.id===info.default?(de?saidGermanCopy["project-start._default_"]:" (default)"):"")+(r.offline?" (offline)":""))));
     libraryChoice.value=info.selected||info.default;
+    if(rescue.open)browseBackups();
     libraryChoice.title=libraryChoice.selectedOptions[0]?.textContent||"";
     if(info.unindexed){
       libraryPanel.open=true;
@@ -1475,7 +1519,7 @@ function browserStart(t, session, {request, confirm}) {
       locationNote.textContent=de?saidGermanCopy["project-start.choose_a_writable_folder_without_another_said_projec"]:"Choose a writable folder without another SAID-Projects library.";
     }finally{locationButton.disabled=setLibrary.disabled=libraryChoice.disabled=false;}
   }
-  libraryChoice.onchange=()=>{libraryChoice.title=libraryChoice.selectedOptions[0]?.textContent||"";locationNote.textContent="";};
+  libraryChoice.onchange=()=>{if(rescue.open)browseBackups();libraryChoice.title=libraryChoice.selectedOptions[0]?.textContent||"";locationNote.textContent="";};
   showLibraries(session.locations);
   const otherLanguages=el("details",{className:"more-languages"},
     el("summary",{},()=>de?saidGermanCopy["project-start.more_target_languages"]:"More target languages"),

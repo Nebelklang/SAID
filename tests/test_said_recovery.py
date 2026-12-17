@@ -100,6 +100,46 @@ def test_project_rename_preserves_id_and_history(tmp_path):
     assert Locations.identity(moved) is None
 
 
+def test_catalog_recovers_missing_start_and_older_versions(tmp_path):
+    root = tmp_path / "projects"
+    folder = root / ("Example--" + "1"*32)
+    folder.mkdir(parents=True)
+    for i in range(52):
+        (folder / "start.json").write_text(str(i))
+        pin = project_snapshots.snapshot(folder)["pin"]
+        if not i:
+            first = pin
+    (folder / "start.json").unlink()
+    items = []
+    for offset in (0,25,50):
+        page = project_snapshots.project_catalog(root,offset)
+        assert page["more"] == (offset<50)
+        items.extend(page["items"])
+    assert len({item["pin"] for item in items})==52
+    dest = tmp_path / "copy"
+    dest.mkdir()
+    with pytest.raises(ValueError):
+        project_snapshots.recover(root / ("2"*32),first,dest,from_catalog=True)
+    project_snapshots.recover(folder,first,dest,from_catalog=True)
+    assert (dest/folder.name/"start.json").read_text()=="0"
+    assert not (folder/"start.json").exists()
+    with pytest.raises(ValueError):
+        project_snapshots.recover(folder,pin,dest,from_catalog=True)
+
+
+def test_print_checkpoint_rejects_unrestorable_edit(tmp_path):
+    import sqlite3
+    from said.ui import print_workspace as ui
+    projects = BrowserProjects(tmp_path,{},None)
+    ui.action(projects,dict(action="import",name="Scene.txt",medium="book"),raw_input=b"Hello")
+    with sqlite3.connect(tmp_path/"print.sqlite3") as db:
+        db.execute("UPDATE drafts SET body=json_set(body,'$.cursor',-1)")
+    with pytest.raises(ValueError):
+        projects.locations.backup_plan()
+    with pytest.raises(ValueError):
+        projects.locations.checkpoint()
+
+
 def test_reconnect_only_missing_volume(tmp_path):
     loc = Locations(tmp_path/"projects")
     key = loc.pick(str(tmp_path))["selected"]

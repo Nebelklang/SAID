@@ -416,8 +416,14 @@ def checkpoint_print(root, budget=None, *, publish=True):
                 if not row:
                     raise ValueError("Missing print document")
                 version, body = row
-                doc = json.loads(body)
-                if (doc["id"]!=item or doc["version"]!=version or
+                from said import print_studio as studio
+                try:
+                    doc = json.loads(body)
+                    studio.validate(doc)
+                    studio.check(doc["id"]==item and type(doc["version"]) is int and doc["version"]>0)
+                except (KeyError,AttributeError,IndexError,TypeError) as exc:
+                    raise ValueError("Invalid print document") from exc
+                if (doc["version"]!=version or
                         (resource is not None and (doc.get("parent")!=key or doc.get("resource")!=resource or doc.get("children")))):
                     raise ValueError("Changed print document")
                 # JSON object order determines the numbering of embedded EPUB artwork.
@@ -472,7 +478,7 @@ def print_catalog(root, offset):
         for directory in vault.glob("print-*"):
             try:
                 key = directory.name[6:]
-                for item in print_history(root,key):
+                for item in _history(vault,_print_owner(key),None):
                     candidates.append((item["time"],key,item["pin"]))
             except (OSError,ValueError):
                 failed += 1
@@ -595,18 +601,52 @@ def history(folder):
     return _history(local_path(folder.parent, ".said-history"), _owner(folder))
 
 
-def _history(vault, owner):
+def _history(vault, owner, limit=50):
     directory = local_path(vault, owner)
     if not directory.is_dir():
         return []
     import re
     files = [plain(p) for p in directory.iterdir() if re.fullmatch("[0-9a-f]{64}[.]said",p.name)]
     return [{"pin":file.stem,"time":int(file.stat().st_mtime)}
-            for file in sorted(files,key=lambda p:p.stat().st_mtime,reverse=True)[:50]]
+            for file in sorted(files,key=lambda p:p.stat().st_mtime,reverse=True)[:limit]]
 
 
-def recover(folder, pin, parent):
-    entries = read_snapshot(folder,pin)
+def project_catalog(root, offset):
+    """List backup owners without accessing potentially damaged projects."""
+    from .project_create import _PROJECT_DIR
+    if type(offset) is not int or offset < 0:
+        raise ValueError("Invalid backup page")
+    vault = local_path(root,".said-history")
+    versions = []
+    failed = 0
+    if vault.is_dir():
+        for directory in vault.iterdir():
+            if not _PROJECT_DIR.fullmatch(directory.name):
+                continue
+            try:
+                for item in _history(vault,directory.name,None):
+                    versions.append((item["time"],directory.name,item["pin"]))
+            except (OSError,ValueError):
+                failed += 1
+    versions.sort(reverse=True)
+    items = []
+    for time, owner, pin in versions[offset:offset+25]:
+        try:
+            files = _read_manifest(vault,owner,pin)
+            items.append(dict(owner=owner,pin=pin,time=time,count=len(files)))
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            failed += 1
+    return dict(items=items,more=offset+25<len(versions),failed=failed)
+
+
+def recover(folder, pin, parent, *, from_catalog=False):
+    if from_catalog:
+        from .project_create import _PROJECT_DIR
+        if not _PROJECT_DIR.fullmatch(folder.name):
+            raise ValueError("Invalid snapshot owner")
+        entries = _read_manifest(local_path(folder.parent,".said-history"), folder.name, pin)
+    else:
+        entries = read_snapshot(folder,pin)
     parent = plain(Path(parent))
     if not parent.is_dir() or parent.is_relative_to(folder) or parent.is_relative_to(folder.parent / ".said-history"):
         raise ValueError

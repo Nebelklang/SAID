@@ -300,7 +300,27 @@ def handle(handler, data):
         return handler.deny()
     try:
         locations = projects.locations
-        if data == {"action":"pick"}:
+        if data.get("action") in ("catalog","rescue"):
+            from .project_create import _PROJECT_DIR
+            from .project_snapshots import project_catalog, recover
+            if handler.server.device:
+                return handler.deny()
+            root = locations.checked(data["id"])
+            if set(data)=={"action","id","offset"} and data["action"]=="catalog":
+                result = project_catalog(root,data["offset"])
+            elif set(data)=={"action","id","owner","pin"} and data["action"]=="rescue":
+                owner = data["owner"]
+                if not _PROJECT_DIR.fullmatch(owner) or len(data["pin"])!=64:
+                    raise ValueError
+                parent = choose("folder")
+                if not parent:
+                    return handler.json({"cancelled":True})
+                if handler.server.retiring.is_set() or root!=locations.checked(data["id"]):
+                    raise ValueError
+                result = recover(local_path(root,owner),data["pin"],parent,from_catalog=True)
+            else:
+                raise ValueError
+        elif data == {"action":"pick"}:
             chosen = choose("folder")
             with projects.lock:
                 result = locations.pick(chosen)

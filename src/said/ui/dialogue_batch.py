@@ -14,9 +14,15 @@ def reference(wav, words):
     with wave.open(io.BytesIO(wav)) as stream:
         if not 1 <= stream.getnframes() / stream.getframerate() <= 15:
             raise ValueError("invalid_reference")
-    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "wav", "-i", "pipe:0",
-                          "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"],
-                         input=wav, capture_output=True, check=True, timeout=30).stdout
+        raw = None
+        if stream.getparams()[:3] == (1,2,16000):
+            raw = stream.readframes(stream.getnframes())
+            if len(raw) != stream.getnframes()*2:
+                raise ValueError("invalid_reference")
+    if raw is None:
+        raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "wav", "-i", "pipe:0",
+                              "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"],
+                             input=wav, capture_output=True, check=True, timeout=30).stdout
     if not 32000 <= len(raw) <= 480000:
         raise ValueError("invalid_reference")
     return dict(pcm=base64.b64encode(raw).decode("ascii"), words=words, scene=True, target_locale="de")
@@ -111,7 +117,8 @@ class DialogueBatch:
         op = data["dialogue_batch"]
         revision = data.get("revision")
         disc = server.disc
-        if (set(data) != {"dialogue_batch","revision","locale"} or not disc.picker
+        backend = (resume or data).get("backend","cpu")
+        if (backend not in ("cpu","vulkan") or set(data)-{"backend"} != {"dialogue_batch","revision","locale"} or not disc.picker
                 or not disc.current or not disc.current.folder or disc.current.revision != revision
                 or data["locale"] not in ("en","fr","de","ja","it","ko","zh","es","pt","nl","pl")):
             raise ValueError("disc_changed")
@@ -127,7 +134,7 @@ class DialogueBatch:
             elif op in ("prepare","render") and not busy and not server.retiring.is_set():
                 self.stop.clear()
                 self.status = dict(state="running",revision=revision,operation=op,done=0,total=0,
-                                   review=0,issues=[],locale=data["locale"])
+                                   review=0,issues=[],locale=data["locale"],backend=backend)
                 if resume:
                     for field in ("done","total","review","issues"):
                         self.status[field]=resume[field]
@@ -206,7 +213,7 @@ class DialogueBatch:
                                 return any(r["id"]==key and r.get("version",0)==row.get("version",0)
                                            and r.get("source")==source and r.get("target")==target
                                            for r in fresh)
-                            take, code = render_preview(server,server.model_setup,target,"cpu",
+                            take, code = render_preview(server,server.model_setup,target,self.status.get("backend","cpu"),
                                 current,guided_reference(server.disc,audio,source,target,locale),str(key))
                             if code != 200:
                                 raise ValueError(take["error"])

@@ -102,6 +102,10 @@ export function el(tag, props = {}, ...items) {
   return node;
 }
 
+export function speechDevice(l,id){
+  return el("select",{id,"aria-label":l("Gerät","Device")},
+    el("option",{value:"cpu"},"CPU"),el("option",{value:"vulkan"},"GPU · Vulkan"));
+}
 export const button = (text, click, props) => el("button", {type: "button", ...props, onclick: click}, text);
 export const field = (text, input) => el("label", {className: "field"}, el("small", {}, text), input);
 export const section = (name, ...items) => el("section", {className: "stack"}, el("h3", {}, name), ...items);

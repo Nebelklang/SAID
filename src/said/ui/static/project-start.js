@@ -4,6 +4,7 @@ import {flagDraft, button, copyFor, el, field, icon, languageName, localize, voi
 import {externalImport} from "./project-external.js";
 const folderSources = new WeakMap();
 const drafts = new Map();
+const modEditors=new WeakMap();
 const pendingStarts = new WeakMap();
 const modelStateLabel = state => ({available: "alphaAvailable", unavailable: "alphaUnavailable"})[state] || "alphaUnmeasured";
 
@@ -74,6 +75,7 @@ function boundProject(t, session, {confirm, open}) {
 }
 
 import {gameDialogues} from "./game-dialogues.js";
+import {modWorkspace} from "./mod-workspace.js";
 import {gameVoiceBatch,speechIds,speechName,speechStatus,speechRoute} from "./model-setup.js";
 import {questionnaire,matchingProfile,mediaChoices} from "./project-plan.js";
 export function projectStart(t, session, previewLink, workspace, createActions) {
@@ -1782,10 +1784,30 @@ function browserStart(t, session, {request, confirm}) {
   medium.className="sr-only";
   medium.tabIndex=-1;
   medium.addEventListener("invalid",e=>{e.preventDefault();typeButtons.firstElementChild.focus();error.textContent=t("startChoose");});
+  // Creating another project replaces the form, but not this session's local mod edits.
+  const cached=modEditors.get(session);
+  cached?.events.abort();
+  const mods=cached?.mods??modWorkspace(request,(a,b)=>de?a:b);
+  const events=new AbortController();
+  modEditors.set(session,{mods,events});
+  mods.hidden=true;
   const batch=session.model_setup?gameVoiceBatch(request,(a,b)=>de?a:b):null;
   if(batch)batch.hidden=true;
+  for(const tool of [mods,batch].filter(Boolean)){
+    const options={signal:events.signal};
+    // Independent tools in the project form should never submit a new project.
+    tool.addEventListener("keydown",event=>{
+      if(event.key==="Enter"&&event.target.matches("input:is([type=text],[type=search])"))event.preventDefault();
+    },options);
+    for(const name of ["input","change"])tool.addEventListener(name,event=>event.stopPropagation(),options);
+    tool.addEventListener("toggle",()=>{
+      const other=tool===mods?batch:mods;
+      if(tool.open&&other)other.open=false;
+      if(!tool.open)for(const player of tool.querySelectorAll("audio"))player.pause();
+    },options);
+  }
   const inputs=el("fieldset",{className:"stack"},
-    el("div",{className:"sr-only"},field(c("startMedium"),medium)),typeButtons,library,libraryPanel,printStart,regular,batch);
+    el("div",{className:"sr-only"},field(c("startMedium"),medium)),typeButtons,library,libraryPanel,printStart,regular,mods,batch);
   function invalid(node,message){
     node.setCustomValidity(message);
     node.reportValidity();
@@ -1849,6 +1871,8 @@ function browserStart(t, session, {request, confirm}) {
       "Choose your game folder. You can inspect files before setting up speech models.";
     const goalNames=snapshot.goals.map(plan.goalLabel);
     if(tasks) goalNames.push(tasks+(de?saidGermanCopy["project-start._tasks"]:" tasks"));
+    mods.hidden=medium.value!=="game";
+    if(mods.hidden)mods.open=false;
     if(batch){
       batch.hidden=medium.value!=="game" || noVoice;
       if(batch.hidden)batch.open=false;

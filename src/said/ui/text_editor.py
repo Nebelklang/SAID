@@ -123,6 +123,12 @@ def speech_preview(handler, setup, text, backend, check=None, reference=None, ba
 def render_preview(server, setup, text, backend, check=None, reference=None, batch=None):
     from ..native.runtime import render_selected
     try:
+        effect = "none"
+        if isinstance(reference, dict) and "effect" in reference:
+            reference = reference.copy()
+            effect = reference.pop("effect")
+            if not check or effect not in ("none", "phone", "radio"):
+                raise ValueError("invalid_reference")
         result = render_selected(setup, text, backend=backend, **({"reference":reference} if reference is not None else {}))
     except (OSError, ValueError, RuntimeError) as exc:
         code = str(exc)
@@ -138,6 +144,9 @@ def render_preview(server, setup, text, backend, check=None, reference=None, bat
         import hashlib
         from ..core.wav_mark import mark_wav
         raw = base64.b64decode(result["audio"],validate=True)
+        if effect != "none":
+            from .quick_audio import filter_take
+            raw = filter_take(raw,effect)
         marked = mark_wav(raw,dict(workflow="take",workflow_version=1,models=["fish-drama3-native"],
             backend=result["backend"],engine=result["engine"],variant=result["variant"],
             model_sha256=result["model_sha256"],sample_rate=result["rate"],frame_budget=result["frame_budget"]))

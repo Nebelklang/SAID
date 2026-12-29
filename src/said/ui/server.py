@@ -46,7 +46,7 @@ ASSETS = {
     "/": ("static/index.html", "text/html"),
     "/style.css": ("static/style.css", "text/css"),
     **{f"/{name}.js": (f"static/{name}.js", "text/javascript")
-       for name in ("app", "project-plan", "voice-plan", "agent-links", "project-start", "project-external", "model-setup", "texture-models", "texture-preview", "dom", "audio", "feedback", "inbox", "bible", "games", "game-dialogues", "game-addons", "game-iostore", "game-wwise", "dash2", "addon-manager", "text-editor", "capabilities", "takes", "studio", "sound-studio", "smart-foley", "take-draft", "progress", "spectrogram", "spectrogram-worker")},
+       for name in ("app", "quick-audio", "mod-workspace", "role-voice", "project-plan", "voice-plan", "agent-links", "project-start", "project-external", "model-setup", "texture-models", "texture-preview", "dom", "audio", "feedback", "inbox", "bible", "games", "game-dialogues", "game-addons", "game-iostore", "game-wwise", "dash2", "addon-manager", "text-editor", "capabilities", "takes", "studio", "sound-studio", "smart-foley", "take-draft", "progress", "spectrogram", "spectrogram-worker")},
     "/mix-tracks.js": ("static/mix-tracks.js", "text/javascript"),
     "/game-mix.js": ("static/game-mix.js", "text/javascript"),
     "/share-clip.js": ("static/share-clip.js", "text/javascript"),
@@ -1245,6 +1245,8 @@ class Handler(BaseHTTPRequestHandler):
             read_binary(self, size)
             return
         limit = 22 * 1024**2 if self.path == "/api/print" else MAX_BODY
+        if self.path == "/api/quick-audio" and not self.server.device:
+            limit = 8 * 1024**2
         if self.path == "/api/drama-preview" and not self.server.device:
             limit = 672 * 1024
         if self.path == "/api/sound-studio" and self.server.sound_studio:
@@ -1364,6 +1366,12 @@ class Handler(BaseHTTPRequestHandler):
                              "Edit changes decoded audio outside its allocation"}
                     self.json({"error": code if code in known else "xa_invalid"}, 409)
                 return
+            if self.path == "/api/quick-audio":
+                if (self.server.device or self.server.retiring.is_set() or not self.server.disc
+                        or not self.server.model_setup or self.server.model_setup.read_only):
+                    return self.deny()
+                from .quick_audio import handle
+                return handle(self, data)
             if self.path == "/api/disc":
                 if not self.server.disc or self.server.retiring.is_set():
                     self.deny()

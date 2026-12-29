@@ -120,12 +120,30 @@ def speech_end(raw, rate):
     return int(active[-1])+1+rate//10
 
 
+DELIVERY_STYLES = {
+    "joy": "with bright eager excitement",
+    "sad": "with heavy, deflated sadness",
+    "fear": "breathless and terrified",
+    "anger": "furious, barely holding it together",
+}
+DIRECTIONS = ("auto","neutral","whisper","emphasis",*DELIVERY_STYLES)
+
+
 def scene_direction(reference, spoken):
     """Estimate a breathy ending only from an explicitly paired original line."""
     if not reference or not reference.get("scene"):
         return spoken, {}
     raw = base64.b64decode(reference["pcm"], validate=True)
     plan = {"window_ms": reference.get("window_ms",round(len(raw)/32)), "delivery": "unmeasured"}
+    mode = reference.get("direction","auto")
+    if mode in DELIVERY_STYLES:
+        return f"[{DELIVERY_STYLES[mode]}] {spoken}", {**plan, "delivery":mode}
+    if mode == "emphasis":
+        return "<emphasis>"+spoken+"</emphasis>", {**plan, "delivery":mode}
+    if mode == "neutral":
+        return spoken, {**plan, "delivery":"neutral"}
+    if reference.get("direction") == "whisper":
+        return "<whisper>"+spoken+"</whisper>", {**plan, "delivery":"whisper"}
     try:
         import numpy as np
         import parselmouth
@@ -213,7 +231,9 @@ def guide_delivery(reference, pcm, rate, output, plan):
 def reference_args(reference, work):
     if reference is None:
         return []
-    if not isinstance(reference, dict) or set(reference)-{"scene","anchor","window_ms","target_locale"} != {"pcm", "words"} or type(reference.get("scene",False)) is not bool:
+    if not isinstance(reference, dict) or set(reference)-{"scene","anchor","window_ms","target_locale","direction"} != {"pcm", "words"} or type(reference.get("scene",False)) is not bool:
+        raise ValueError("invalid_reference")
+    if reference.get("direction","auto") not in DIRECTIONS:
         raise ValueError("invalid_reference")
     if "target_locale" in reference and reference["target_locale"]!="de":
         raise ValueError("invalid_reference")

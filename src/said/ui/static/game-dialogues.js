@@ -1,5 +1,6 @@
 import {button, el, field, formatBytes, languageName, downloadBlob} from "./dom.js";
 
+import {speechDevice} from "./dom.js";
 export async function voiceReference(file,transcript,scene,anchor){
     const invalid=()=>new Error("invalid_reference");
     if(!file||!transcript||file.size>4000000)throw invalid();
@@ -270,7 +271,7 @@ export function gameDialogues(request,revision,l,modelSetup=true){
       const voice=await voiceReference(new Blob([Uint8Array.from(atob(data.wav),c=>c.charCodeAt(0))]),src.value.trim(),true,null);
       if(id!==sequence||!root.isConnected)return;
       voice.reference.target_locale="de";
-      const take=await request("/api/drama-preview",{...voice,text:dst.value.trim(),backend:"cpu"});
+      const take=await request("/api/drama-preview",{...voice,text:dst.value.trim(),backend:backend.value});
       if(id!==sequence||!root.isConnected)return;
       player.pause();saved=wav(take.audio);listen(result,saved);
       note.textContent=take.reached_limit||take.samples*1000>take.rate*take.window_ms?
@@ -346,7 +347,8 @@ export function gameDialogues(request,revision,l,modelSetup=true){
     stale:l("Text oder Aufnahme geändert. Prüfe die Zeile vor dem Neustart.","Text or audio changed. Review the line before restarting."),
     model_not_ready:l("Sprachmodell einrichten.","Set up the voice model.")
   };
-  const ask=dialogue_batch=>api({dialogue_batch,locale:locale.value});
+  const backend=speechDevice(l);
+  const ask=dialogue_batch=>api({dialogue_batch,locale:locale.value,backend:backend.value});
   async function follow(op){
     if(following)return;
     following=true;
@@ -381,7 +383,7 @@ export function gameDialogues(request,revision,l,modelSetup=true){
     catch{cancel.disabled=false;note.textContent=l("Stopp erneut versuchen.","Retry stopping.");}
   },{hidden:true});
   const controls=el("fieldset",{className:"stack"},
-    ...(modelSetup?[el("div",{className:"row"},locale,prepare)]:[]),
+    ...(modelSetup?[el("div",{className:"row"},locale,backend,prepare)]:[]),
     el("div",{className:"row"},prev,list,next),preview,player,mouth.panel,referencePanel,
     ...(modelSetup?[field(l("Original","Original"),src),field(l("Deutsch","German"),dst),
       el("div",{className:"row"},render,save),result,all]:[]));

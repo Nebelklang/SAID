@@ -1250,7 +1250,7 @@ function audition(base,cues) {
 
 // decodeAudioData resamples to the context rate. Inspect the reference first,
 // including any padded RIFF metadata preceding the format chunk.
-function referenceFormat(bytes) {
+export function referenceFormat(bytes) {
   const view=new DataView(bytes);
   const u32=offset=>view.getUint32(offset,true);
   const u16=offset=>view.getUint16(offset,true);
@@ -1573,7 +1573,7 @@ function takeEditor({sandbox, standalone=false, replaceTake, soundStudio=false, 
         if(!currentTake() || owner!==dub || prior!==mix) return;
         download(blob,"SAID-"+inputHashes[1].slice(0,12)+".saidtake");
         draftNote.textContent=polish?l(saidGermanCopy["studio.edits_and_voice_settings_saved_keep_the_raw_take_and"],
-          "Edits and voice settings saved. Keep the raw take and reference."):
+          "Download requested for edits and voice settings. Keep the raw take and reference."):
           l(saidGermanCopy["studio.edit_file_download_requested_"],"Edit file download requested.");
       }
     } catch(error) {

@@ -156,6 +156,8 @@ def recognize_recording(session, raw, locale):
     from ..core.model_setup import configured_parakeet, configured_faster_whisper_directory
     from ..game.disc import stamp
     primary, fallback = configured_parakeet(), configured_faster_whisper_directory()
+    if locale == "auto":
+        primary = None
     if not primary and not fallback:
         raise ValueError("speech_setup")
     try:
@@ -166,9 +168,9 @@ def recognize_recording(session, raw, locale):
             paths.append(model / CHECKPOINT if model.is_dir() else model)
         if fallback:
             paths.append(Path(fallback)/"model.bin")
-        identity = tuple((path, stamp(path.stat())) for path in paths)
+        identity = (locale == "auto", tuple((path, stamp(path.stat())) for path in paths))
         if getattr(session, "_asr_path", None) != identity:
-            session._asr = recognizer()
+            session._asr = recognizer(fallback) if locale == "auto" else recognizer()
             session._asr_path = identity
         with tempfile.TemporaryDirectory(prefix="said-asr-") as folder:
             path = Path(folder)/"cue.wav"
@@ -182,6 +184,10 @@ def recognize_recording(session, raw, locale):
                 raise ValueError("no_speech")
             if result.get("review_required") or reason(result, None) or silent_word(window, result["words"]):
                 raise ValueError("voice_review")
+            if locale == "auto":
+                if not result.get("language"):
+                    raise ValueError("voice_language")
+                return result["text"].strip(), result["language"]
             return result["text"].strip()
     except (wave.Error, EOFError, ImportError, OSError, RuntimeError) as error:
         raise ValueError("speech_setup") from error

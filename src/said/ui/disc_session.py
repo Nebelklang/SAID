@@ -339,9 +339,9 @@ class DiscSession:
                 raise ValueError("steam_library")
         return Disc(path, self.output, GameCatalog._signatures)
 
-    def _prepare_line(self, raw, source, target, locale):
+    def _prepare_line(self, raw, source, target, locale, previous=None):
         from ..dialogue.cascade import recognize_recording
-        from ..text.print_translation import SOURCES, source_key
+        from ..text.print_translation import SOURCES, source_key, translate_dialogue
         from .print_workspace import _local_translation, TranslationUnavailable
         if not source:
             source = recognize_recording(self, raw, locale)
@@ -350,7 +350,7 @@ class DiscSession:
         if not target:
             try:
                 target = _local_translation(self, {"noncommercial": True}, lambda model:
-                    model.translate([source], source_language=SOURCES[source_key(locale)])[source])
+                    translate_dialogue(model, source, SOURCES[source_key(locale)], previous))
                 if locale=="en":
                     from ..native.meaning_anchors import spoken_german
                     target = spoken_german(source,target)

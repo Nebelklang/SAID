@@ -19,6 +19,7 @@ import {portableRestore} from "./project-portable.js";
 import {gameAddons} from "./game-addons.js";
 import {takesSection} from "./takes.js";
 import {player} from "./audio.js";
+import {quickAudio} from "./quick-audio.js";
 
 const dom = id => document.getElementById(id);
 const main = dom("main");
@@ -847,6 +848,11 @@ function refreshSession(next) {
   replace(session,next);
 }
 
+function appendQuickAudio(){
+  if(session.disc_picker && session.model_setup && !session.model_setup.read_only && !session.paired_device && !sandboxSession())
+    main.prepend(quickAudio(request,bilingual,()=>modelSetupView({t,request,session})));
+}
+
 function workspaceList() {
   const title = el("h1", {}, t("projects"));
   const port = session.discovery_port;
@@ -854,6 +860,7 @@ function workspaceList() {
     el("a", {href: "http://localhost:" + port + "/", target: "_blank", rel: "noopener noreferrer"},
       copy("openLocalDiscovery"))) : title;
   main.replaceChildren(heading);
+  appendQuickAudio();
   if (!sandboxSession()) main.append(projectStart(t, session, id => link("inbox", id), undefined, {
       request, open: id => link("progress", id),
       confirm: async (data,plan,onCreated,onSection) => {
@@ -2912,6 +2919,7 @@ async function navigate() {
     main.replaceChildren(library({session,route,cover:workspaceCover,art:workspaceArt,link,resumeSection:localizedResume(),shelfProgress:titleProgress,draftCount,label:workspaceLabel,request,choose:prepareWork,edit:ws=>planButton(ws)}));
     if(!route.path.length){
       welcome();
+      appendQuickAudio();
       const tools=el("div",{className:"stack"},shareClip(request,bilingual));
       if(!session.paired_device)tools.append(deviceLink(request,bilingual));
       main.querySelector(".shelf-types,.shelf-tools")?.after(tools);

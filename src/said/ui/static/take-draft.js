@@ -101,24 +101,35 @@ export async function packDraft(inputs,edit,duration,rendered,encode,folded,voic
   const data={format:aligned?"said.take.2":"said.take.1",inputs,mix:await fingerprint(encode(rendered)),state,assets};
   if(voice)Object.assign(data,{format:"said.take.3",voice});
   validate(data,inputs,duration);
+  return packContainer(data,payload,maxHeader);
+}
+
+// Shared binary framing. Each caller validates its own manifest and payload.
+export async function packContainer(data,payload,headerLimit) {
   const header=new TextEncoder().encode(JSON.stringify(data));
-  ensure(header.length<=maxHeader);
+  ensure(header.length<=headerLimit);
   const size=new DataView(new ArrayBuffer(4));
   size.setUint32(0,header.length,true);
   return new Blob([size.buffer,await fingerprint(header),header,...payload],{type:"application/octet-stream"});
 }
 
-async function manifest(file) {
-  ensure(file.size>68 && file.size<=68+maxHeader+maxPayload);
+export async function readContainer(file,headerLimit) {
+  ensure(file.size>68);
   const prefix=await file.slice(0,68).arrayBuffer(),length=new DataView(prefix).getUint32(0,true);
-  ensure(length>0 && length<=maxHeader && 68+length<=file.size);
+  ensure(length>0 && length<=headerLimit && 68+length<=file.size);
   const decoder=new TextDecoder("utf-8",{fatal:true});
   const header=await file.slice(68,68+length).arrayBuffer();
   ensure(await fingerprint(header)===decoder.decode(prefix.slice(4)));
   const data=JSON.parse(decoder.decode(header));
+  return {data,offset:68+length};
+}
+
+async function manifest(file) {
+  ensure(file.size<=68+maxHeader+maxPayload);
+  const {data,offset}=await readContainer(file,maxHeader);
   ensure(["said.take.1","said.take.2","said.take.3"].includes(data?.format) && Array.isArray(data.inputs) && data.inputs.length===3 &&
     hash(data.inputs[1]) && data.inputs.every(v=>v===null || hash(v)));
-  return {data,offset:68+length};
+  return {data,offset};
 }
 
 // Only role fingerprints leave this first pass. Opening still checks every

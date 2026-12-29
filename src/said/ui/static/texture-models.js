@@ -205,7 +205,10 @@ export function textureTools({l,t,size,inputs,send,demo,inspect,checkMessage}) {
     if(init) {
       list.replaceChildren();
       cards.clear();
-      for(const pin of presets) add(pin,data);
+      for(const pin of presets){
+        add(pin,data);
+        if(pin.task==="print-translation")cards.get(pin.id).card.dataset.quickModel="translation";
+      }
       if(location.hash==="#/models/translation"){
         const pin=presets.find(p=>p.task==="print-translation");
         const row=pin && cards.get(pin.id);

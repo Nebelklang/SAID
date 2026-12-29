@@ -1,0 +1,285 @@
+"""Local, restartable voice clip projects. The client never supplies a filesystem root."""
+import base64
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import uuid
+import wave
+
+from ..core.jobs import project_lock, write_receipt, JobLockedError
+from ..dialogue.cascade import recognize_recording
+from .dialogue_batch import guided_reference
+from .text_editor import render_preview
+from .workspaces import local_path, plain
+
+
+RESERVED = {"CON","NUL","PRN","AUX","CONIN$","CONOUT$"} | {
+    family+n for family in ("COM","LPT") for n in "0123456789¹²³"
+}
+
+
+def clip_path(value):
+    if (not isinstance(value, str) or len(value) > 512 or
+            any(not part or part.endswith((" ", ".")) or part.split(".")[0].rstrip().upper() in RESERVED
+                or re.search(r'[\\:<>"|?*\x00-\x1f]', part) for part in value.split("/"))
+            or Path(value).suffix.lower() not in (".wav",".flac",".mp3",".ogg",".m4a",".opus")):
+        raise ValueError("invalid_path")
+    return value
+
+
+def decode(raw):
+    if not 0 < len(raw) <= 5*1024**2:
+        raise ValueError("voice_length")
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WAVE":
+        try:
+            with wave.open(io.BytesIO(raw)) as source:
+                if source.getparams()[:3] == (1,2,16000):
+                    frames = source.getnframes()
+                    if not 16000 <= frames <= 240000 or len(source.readframes(frames)) != 2*frames:
+                        raise ValueError("voice_length")
+                    if len(raw) == 44+frames*2 and raw[36:40] == b"data":
+                        return raw
+        except (wave.Error,EOFError):
+            pass
+    pcm = subprocess.run(["ffmpeg","-nostdin","-v","error","-protocol_whitelist","pipe",
+                          "-format_whitelist","wav,flac,mp3,ogg,mov","-i","pipe:0","-t","16",
+                          "-vn","-ac","1","-ar","16000","-f","s16le","pipe:1"],
+                         input=raw,capture_output=True,check=True,timeout=30).stdout
+    if not 32000 <= len(pcm) <= 480000:
+        raise ValueError("voice_length")
+    output = io.BytesIO()
+    with wave.open(output,"wb") as stream:
+        stream.setparams((1,2,16000,0,"NONE","NONE"))
+        stream.writeframes(pcm)
+    return output.getvalue()
+
+
+
+EFFECTS = {
+    "phone": "highpass=f=300:p=2,lowpass=f=3400:p=2",
+    "radio": "highpass=f=450:p=2,lowpass=f=2600:p=2,acompressor=threshold=0.1:ratio=4:attack=5:release=60:makeup=2",
+}
+
+
+def filter_take(raw, effect):
+    """Filter only a rendered mono take, before the existing provenance mark."""
+    if effect not in EFFECTS:
+        raise ValueError("invalid_selection")
+    with wave.open(io.BytesIO(raw)) as stream:
+        if stream.getparams()[:3] != (1,2,44100):
+            raise ValueError("invalid_pcm")
+        frames = stream.getnframes()
+        data = stream.readframes(frames)
+    if not frames or len(data)!=frames*2:
+        raise ValueError("invalid_pcm")
+    pcm = subprocess.run(["ffmpeg","-nostdin","-v","error","-protocol_whitelist","pipe",
+                          "-f","s16le","-ar","44100","-ac","1","-i","pipe:0","-af",EFFECTS[effect],
+                          "-f","s16le","pipe:1"],input=data,capture_output=True,check=True,timeout=30).stdout
+    if len(pcm)!=len(data) or not any(pcm):
+        raise ValueError("invalid_pcm")
+    output = io.BytesIO()
+    with wave.open(output,"wb") as stream:
+        stream.setparams((1,2,44100,0,"NONE","NONE"))
+        stream.writeframes(pcm)
+    return output.getvalue()
+
+
+def store(path, raw):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open("xb") as stream:
+        stream.write(raw)
+
+
+def read(root, row, kind):
+    relative = row[kind+"_file"]
+    path = local_path(root,relative)
+    if path.stat().st_size > 16*1024**2:
+        raise ValueError("stale")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != row[kind+"_hash"]:
+        raise ValueError("stale")
+    return raw
+
+
+def previous_cue(rows, index, language):
+    if index:
+        before = rows[index - 1]
+        if (before.get("take") and before.get("language") == language
+                and Path(before["path"]).parent == Path(rows[index]["path"]).parent):
+            return before["source"], before["target"]
+    return None
+
+
+def process(server, root, doc, i, data):
+    row = doc["rows"][i]
+    disc = server.disc
+    from ..native.runtime import DIRECTIONS
+    voice = data.get("voice",row.get("voice",i))
+    effect = data.get("effect",row.get("effect","none"))
+    if effect not in ("none",*EFFECTS):
+        raise ValueError("invalid_selection")
+    direction = data.get("direction",row.get("direction","auto"))
+    locale = data["locale"]
+    backend = data["backend"]
+    if (type(voice) is not int or not 0 <= voice < len(doc["rows"])
+            or direction not in DIRECTIONS or backend not in ("cpu","vulkan")
+            or locale not in ("auto","de","en","es","it","fr","nl","ko","ja","zh","pt","pl")):
+        raise ValueError("invalid_selection")
+    role = data.get("role",row.get("role",""))
+    if not isinstance(role,str) or len(role)>80 or not role.isprintable():
+        raise ValueError("invalid_selection")
+    row["role"] = role.strip()
+    for key in ("source","target"):
+        text = data.get(key,row.get(key,""))
+        if not isinstance(text,str) or len(text)>400:
+            raise ValueError("invalid_spoken_text")
+        row[key] = text.strip()
+    doc.update(locale=locale,backend=backend)
+    if row.get("take"):
+        row.update(previous_file=row["take_file"],previous_hash=row["take_hash"])
+    for old in ("take_file","take_hash","heard"):
+        row.pop(old,None)
+    row.update(voice=voice,effect=effect,direction=direction,backend=backend,issue="",take=False,delivery="")
+    try:
+        audio = decode(read(root,row,"source"))
+        if not row["source"]:
+            if locale == "auto":
+                row["source"],locale = recognize_recording(disc,audio,locale)
+            else:
+                row["source"] = recognize_recording(disc,audio,locale)
+        elif locale == "auto":
+            locale = row.get("language","auto")
+        row["language"] = locale
+        if not row["target"]:
+            if locale == "auto":
+                raise ValueError("voice_language")
+            if locale != "de" and data.get("noncommercial") is not True:
+                raise ValueError("translation_consent")
+            _,row["target"] = disc._prepare_line(audio,row["source"],"",locale,
+                                                  previous_cue(doc["rows"],i,locale))
+            if not row["target"]:
+                raise ValueError("translation")
+        speaker = doc["rows"][voice]
+        if not speaker.get("source"):
+            raise ValueError("voice_review")
+        voice_audio = audio if voice == i else decode(read(root,speaker,"source"))
+        ref = guided_reference(disc,voice_audio,speaker["source"],row["target"],locale)
+        ref["window_ms"] = round((len(audio)-44)/32)
+        ref["direction"] = direction
+        ref["effect"] = effect
+        take,status = render_preview(server,server.model_setup,row["target"],backend,
+                                     lambda: not server.retiring.is_set(),ref)
+        if status != 200:
+            raise ValueError(take["error"])
+        raw = base64.b64decode(take["audio"],validate=True)
+        name = f"Output/{doc['revision']}/{clip_path(row['path'])}"
+        if not name.lower().endswith(".wav"):
+            name += ".wav"
+        store(local_path(root,name),raw)
+        row.update(take=True,take_file=name,take_hash=hashlib.sha256(raw).hexdigest(),
+                   delivery=take.get("delivery",direction))
+        if take["reached_limit"]:
+            row["issue"] = "ending"
+        elif abs(take["samples"]/take["rate"] - ref["window_ms"]/1000) > .08:
+            row["issue"] = "timing"
+        else:
+            heard = recognize_recording(disc,decode(raw),"de")
+            row["heard"] = heard
+            if re.sub(r"\W","",heard.casefold()) != re.sub(r"\W","",row["target"].casefold()):
+                row["issue"] = "pronunciation_review"
+    except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
+        row["issue"] = str(error) if str(error) in {
+            "voice_review","voice_length","voice_language","no_speech","speech_setup","translation","translation_consent",
+            "model_not_ready","vulkan_unavailable","invalid_reference","invalid_spoken_text",
+            "native_render_timeout","preview_unavailable","stale"} else "audio_error"
+
+
+def action(server, data):
+    root = plain(Path(server.disc.output)/"QuickAudio")
+    op = data["action"]
+    if op == "list":
+        projects = []
+        for folder in root.glob("*"):
+            if not re.fullmatch("[a-f0-9]{32}",folder.name):
+                continue
+            try:
+                path = local_path(folder,"project.json")
+                if not path.is_file():
+                    continue
+                stamp = path.stat()
+                label = folder.name
+                if stamp.st_size <= 4*1024**2:
+                    saved = json.loads(path.read_bytes())
+                    rows = saved["rows"]
+                    if rows:
+                        name = clip_path(rows[0]["path"])
+                        done = sum(bool(row.get("take")) for row in rows)
+                        label = f"{name} · {done}/{saved['count']} · {folder.name[:6]}"
+                projects.append((stamp.st_mtime_ns,folder.name,label))
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                projects.append((0,folder.name,folder.name))
+        projects.sort(reverse=True)
+        return {"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects}}
+    if op == "create":
+        if type(data["count"]) is not int or not 1 <= data["count"] <= 500:
+            raise ValueError("invalid_count")
+        key = uuid.uuid4().hex
+        folder = local_path(root,key)
+        folder.mkdir(parents=True)
+        doc = dict(id=key,count=data["count"],revision=0,rows=[],output=str(folder/"Output"),
+                   folder_roles=data.get("folder_roles") is True)
+        write_receipt(folder/"project.json",doc,create_only=True)
+        return doc
+    key = data["id"]
+    if not re.fullmatch("[a-f0-9]{32}",key):
+        raise ValueError("invalid_id")
+    folder = local_path(root,key)
+    path = local_path(folder,"project.json")
+    if not path.is_file():
+        raise ValueError("invalid_id")
+    with project_lock(folder,"quick-audio",write_status=False):
+        doc = json.loads(path.read_bytes())
+        rows = doc["rows"]
+        if op == "open":
+            return doc
+        if data.get("revision") != doc["revision"]:
+            raise ValueError("stale")
+        if op == "add":
+            name = clip_path(data["path"])
+            if len(rows)>=doc["count"] or any(x["path"].casefold()==name.casefold() for x in rows):
+                raise ValueError("duplicate")
+            raw = base64.b64decode(data["audio"],validate=True)
+            if not 0 < len(raw) <= 5*1024**2:
+                raise ValueError("voice_length")
+            relative = "Input/"+uuid.uuid4().hex
+            store(local_path(folder,relative),raw)
+            role = Path(name).parent.name if doc.get("folder_roles") else ""
+            rows.append(dict(path=name,source_file=relative,source_hash=hashlib.sha256(raw).hexdigest(),
+                             role=role if len(role)<=80 and role.isprintable() else ""))
+        else:
+            i = data["index"]
+            if type(i) is not int or not 0 <= i < len(rows):
+                raise ValueError("invalid_index")
+            if op == "listen" and data["kind"] in ("source","take","previous"):
+                raw = read(folder,rows[i],data["kind"])
+                return {"audio":base64.b64encode(decode(raw) if data["kind"]=="source" else raw).decode()}
+            if op != "process" or len(rows)!=doc["count"]:
+                raise ValueError("incomplete")
+            with server.disc.lock:
+                process(server,folder,doc,i,data)
+        doc["revision"] += 1
+        write_receipt(path,doc)
+        return doc
+
+
+def handle(handler, data):
+    try:
+        result = action(handler.server,data)
+    except (KeyError,ValueError,TypeError,OSError,JobLockedError,subprocess.SubprocessError) as exc:
+        code = str(exc) if str(exc) in {"duplicate","stale","voice_length","invalid_path","incomplete"} else "audio_unavailable"
+        return handler.json({"error":code},409)
+    return handler.json(result)

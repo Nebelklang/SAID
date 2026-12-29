@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a3** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a4** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -100,6 +100,27 @@ Open `example-run/result.json` for the JSON and LOCRES round trips and
 files only. It needs no game, voice, model or profile. A successful demo
 checks text processing only. Stop on any error and keep the output for
 diagnosis. Use a new folder for the next run.
+
+### Dub a folder of short recordings
+
+Open **Dub audio** on the local start page. Drop files or a folder onto the
+panel, then choose **Start batch**. SAID detects the source language per clip
+and prepares German takes. Use Details to select a language or device, or
+use the immediate parent folders as role names. Each clip keeps its own voice
+reference until you choose another. Use recordings you have permission to dub.
+
+You can add up to 500 WAV, FLAC, MP3, OGG, M4A or OPUS clips, each 1 to 15
+seconds long and up to 5 MiB. Keep the tab open during processing. If a model
+is missing, choose an existing model or download it in the setup panel, save
+its path, then resume. Local NLLB translation requires confirmation of
+noncommercial use. You can also enter German text yourself.
+
+Reopen a saved batch under Details. For a partially uploaded batch, reselect
+the same files. SAID checks earlier uploads before continuing. Open a row to
+compare the original and the German take, check timing and pronunciation, or
+change the translation, voice, delivery and effect. Rendering one row leaves
+the others alone. Check the displayed output path before copying takes into
+a game. Output revisions keep the original relative paths and use WAV audio.
 
 ## Which workflow should I try first?
 

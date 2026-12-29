@@ -157,6 +157,8 @@ class Recognizer:
                 "The audio decoder changed during transcription")
         result = {"text": " ".join(span.text.strip() for span in spans).strip(),
                   "words": _word_windows(spans, window)}
+        if job.locale == "auto" and spans:
+            result["language"] = getattr(spans[0], "detected_language", None)
         if self.segments:
             result["segments"] = []
             for span in spans:

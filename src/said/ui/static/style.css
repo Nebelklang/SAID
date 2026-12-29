@@ -2218,8 +2218,15 @@ body:has(#startup) .shell {display:block}
 @media(max-height:620px) and (min-width:600px){.tracks{grid-column:1/-1}}
 
 
-.browser-start fieldset:has(> .game-voice-batch[open]:not([hidden])) > fieldset,
-.browser-start:has(.game-voice-batch[open]:not([hidden])) .start-steps {display:none!important}
+.browser-start fieldset:has(> :is(.game-voice-batch,.mod-workspace)[open]:not([hidden])) > fieldset,
+.browser-start:has(:is(.game-voice-batch,.mod-workspace)[open]:not([hidden])) .start-steps {display:none!important}
+.mod-workspace {overflow-wrap:anywhere;min-width:0}
+.mod-text-columns {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:.75rem;min-width:0}
+.mod-workspace summary {font-weight:650;cursor:pointer;padding:.65rem}
+.mod-workspace :is(fieldset,select,input:not([type=checkbox]),textarea,audio,.field){width:100%;max-width:100%;min-width:0}
+.mod-workspace details[open]>.field {display:block;margin-block:.6rem}
+.mod-workspace :is(button,input,select,textarea,summary){scroll-margin-block:6rem}
+.mod-workspace .mod-cast button {white-space:normal;overflow-wrap:anywhere}
 .game-voice-batch summary {font-weight:650;cursor:pointer;padding:.65rem}
 .game-voice-batch[open] {padding:.75rem}
 .game-voice-batch[open]>:is(small,label,button,progress,p):not([hidden]) {display:block;margin:.75rem 0}
@@ -2244,3 +2251,8 @@ body:has(#startup) .shell {display:block}
 .game-dialogues fieldset {min-inline-size:0;border:0;padding:0;margin:0}
 .game-dialogues .voice-more {background:transparent;color:var(--mint);justify-self:start}
 .game-dialogues fieldset > button:last-child {background:#115643;color:white}
+.quick-audio {min-inline-size:0;margin:0 0 1rem;padding:1rem;border:1px dashed var(--mint);border-radius:1rem;overflow-wrap:anywhere}
+.quick-audio :is(select,label,audio,textarea,details,output,.row,.stack) {min-width:0;max-width:100%}
+.quick-audio .row {flex-wrap:wrap}
+.quick-audio .row > button:nth-of-type(3) {background:#115643;color:white}
+.quick-audio output {max-height:6rem;overflow:auto}

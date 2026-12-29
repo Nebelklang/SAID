@@ -140,6 +140,31 @@ class CpuTranslator:
         return translations
 
 
+
+def translate_dialogue(model, source, language, previous=None):
+    """Use a preceding cue only when it stays separate and the new cue round-trips."""
+    standalone = model.translate([source], source_language=language)[source]
+    if not previous or not all(previous) or any("|" in text for text in (*previous, source)):
+        return standalone
+    prior, german = previous
+    pair = prior + " ||| " + source
+    if len(pair) > MAX_PARAGRAPH or prior == source:
+        return standalone
+    try:
+        combined = model.translate([pair], source_language=language, rejected={}).get(pair, "")
+        parts = [text.strip() for text in combined.split("|||")]
+        if len(parts) != 2 or parts[0] != german or not parts[1] or "|" in parts[1]:
+            return standalone
+        candidate = parts[1]
+        if candidate == standalone or german in candidate or len(candidate) > 400:
+            return standalone
+        back = model.translate([candidate], source_language="deu_Latn", target_language=language,
+                               rejected={}).get(candidate)
+        return candidate if back == source else standalone
+    except (ValueError, KeyError):
+        return standalone
+
+
 # Editorial alternatives for sound lettering, never a project terminology decision.
 EFFECTS = {
     "POOF": ("PUFF", "PLOPP"),

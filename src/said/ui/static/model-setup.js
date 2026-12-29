@@ -1,6 +1,6 @@
 import saidGermanCopy from "/i18n/de/display.json" with {type:"json"};
 import {signal} from "./feedback.js";
-import {button, el, field, formatBytes, icon, languageName, downloadBlob} from "./dom.js";
+import {speechDevice, button, el, field, formatBytes, icon, languageName, downloadBlob} from "./dom.js";
 
 import {taskName,textureTools} from "./texture-models.js";
 
@@ -312,6 +312,7 @@ let playingPreview=null;
 import {voiceReference} from "./game-dialogues.js";
 
 export function gameVoiceBatch(request, l){
+  const device=speechDevice(l);
   const files=el("input",{type:"file",multiple:true,accept:".wav"});
   const table=el("input",{type:"file",accept:".tsv,.txt"});
   const status=el("p",{role:"status"});
@@ -381,7 +382,7 @@ export function gameVoiceBatch(request, l){
         current=name;
         status.textContent=(done+1)+" / "+jobs.size+" · "+name;
         const voice=await voiceReference(file,source.trim(),true,null);
-        const result=await request("/api/drama-preview",{...voice,text:target.trim(),backend:"cpu"});
+        const result=await request("/api/drama-preview",{...voice,text:target.trim(),backend:device.value});
         if(!result.audio||!result.samples||result.reached_limit)throw Error(l("Satzende prüfen.","Check line ending."));
         const raw=Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0));
         const stream=await (await dest.getFileHandle(name,{create:true})).createWritable();
@@ -401,9 +402,9 @@ export function gameVoiceBatch(request, l){
   });
   const panel=el("details",{className:"game-voice-batch stack"},
     el("summary",{},l("Weitere Optionen · eigene WAVs","More options · separate WAVs")),
-    el("small",{},l("Kein Video nötig. Verwende freigegebene Stimmen und bereits übersetzte Texte. Drama 3 läuft lokal auf der CPU. Lass diesen Tab offen.","No video needed. Use authorized voices and translated lines. Drama 3 runs locally on CPU. Keep this tab open.")),
+    el("small",{},l("Kein Video nötig. Verwende freigegebene Stimmen und bereits übersetzte Texte. Drama 3 läuft lokal. Lass diesen Tab offen.","No video needed. Use authorized voices and translated lines. Drama 3 runs locally. Keep this tab open.")),
     el("label",{},l("1 · Originalaufnahmen (je 1 bis 5 Sekunden, bis 4 MB)","1 · Original recordings (1 to 5 seconds each, up to 4 MB)"),files),
-    inline,el("details",{},el("summary",{},l("Alternativ eine Tabelle verwenden","Or use a spreadsheet")),example,el("small",{},l("Öffne die Vorlage in einer Tabelle. Trage Original und Übersetzung pro Datei ein. Als UTF-8 mit Tabulatoren speichern.","Fill in the original and translation for each file. Save as UTF-8 tab-separated text.")),
+    field(l("Gerät","Device"),device),inline,el("details",{},el("summary",{},l("Alternativ eine Tabelle verwenden","Or use a spreadsheet")),example,el("small",{},l("Öffne die Vorlage in einer Tabelle. Trage Original und Übersetzung pro Datei ein. Als UTF-8 mit Tabulatoren speichern.","Fill in the original and translation for each file. Save as UTF-8 tab-separated text.")),
     el("label",{},l("2 · Ausgefüllte Vorlage","2 · Completed template"),table),el("small",{},l("Die Tabelle hat Vorrang. Leere die Auswahl für direkte Eingabe.","The table takes priority. Clear the file selection for manual entry."))),
     el("small",{},l("3 · SAID legt einen neuen Unterordner an. Jede fertige WAV bleibt erhalten. Prüfe alle Takes vor dem Einbau.","3 · SAID creates a new subfolder. Each completed WAV is saved. Review takes before installing.")),
     start,pause,progress,status,issue);
@@ -414,9 +415,7 @@ export function speechPanel(l,render,input=null){
   const text=input||el("textarea",{rows:2,maxLength:400,placeholder:l(saidGermanCopy["model-setup.enter_spoken_words_only"],"Enter spoken words only")});
   const note=el("p",{role:"status"});
   const audio=el("audio",{controls:true,hidden:true});
-  const backend=el("select",{id:input?null:"drama-backend"},
-    el("option",{value:"cpu"},"CPU"),
-    el("option",{value:"vulkan"},"GPU · Vulkan"));
+  const backend=speechDevice(l,input?null:"drama-backend");
   const handoff=el("div",{className:"row",hidden:true});
   let generation=0,url=null,observer=null;
   audio.onplay=()=>{
@@ -803,6 +802,7 @@ export function modelSetupView({t, request, session, demo}) {
       el("label",{},t("modelSetup.existing"),existing),modelState,
       el("div",{className:"download-options stack"},drama?[variant,detail]:asrInfo,
         el("label",{},t("modelSetup.destination"),installDir),useDefault,check,start,progress,outcome,choose));
+    card.dataset.quickModel=id;
     if(drama) fields.append(card);
     else {speech.append(primary,card);fields.append(speech);}
     inputs[id]={existing,installDir,modelState,start,progress,outcome,choose,useDefault,check};

@@ -68,9 +68,10 @@ class LocalFasterWhisper:
         segments,info=self.model.transcribe(audio,language=None if detect_language else language.lower(),word_timestamps=True,
             condition_on_previous_text=False,vad_filter=True,hallucination_silence_threshold=3.0,beam_size=5)
         if detect_language:
-            if info.language != language.lower() or info.language_probability < .5:
+            if (language != "auto" and info.language != language.lower()) or info.language_probability < .5:
                 raise ValueError("voice_language")
             segments = (s for s in segments if s.no_speech_prob < .6 and s.avg_logprob > -1)
         return [SimpleNamespace(start_seconds=s.start,end_seconds=s.end,text=s.text,
+                detected_language=info.language if detect_language else None,
                 words=[SimpleNamespace(start_seconds=w.start,end_seconds=w.end,text=w.word)
                        for w in s.words or ()]) for s in segments]

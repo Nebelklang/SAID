@@ -200,17 +200,16 @@ def test_video_script_browser(tmp_path,monkeypatch,width,medium):
     with make_server({},0) as server,pw.sync_playwright() as driver:
         projects=server.browser_projects=BrowserProjects(tmp_path,server.workspaces,server.games)
         server.disc=projects.disc=disc_session.DiscSession(None,tmp_path/"imports")
-        browser=driver.chromium.launch(channel="msedge",headless=True)
+        browser=driver.chromium.launch(channel="msedge",headless=True,args=["--disable-gpu","--mute-audio"])
         worker=threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
         try:
-            page=browser.new_page(viewport={"width":width,"height":900})
+            page=browser.new_page(locale="de-DE",viewport={"width":width,"height":900})
             page.set_default_timeout(10000)
             errors=[]
             page.on("pageerror",lambda e:errors.append(str(e)))
-            page.goto(server.url+"/?boot="+server.boot)
-            page.evaluate("location.hash='#/projects'")
-            choose=page.locator("button[value="+medium+"]").first
+            page.goto(server.url+"/?boot="+server.boot+"#/projects")
+            choose=page.locator(".start-types button[value="+medium+"]")
             voice=page.locator(".video-quick [value=voice]")
             choose.click()
             voice.click()

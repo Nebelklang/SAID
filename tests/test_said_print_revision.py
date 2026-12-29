@@ -93,11 +93,11 @@ def test_trial_survives_region_change_and_warns_on_export(tmp_path, monkeypatch,
         doc = ui.action(projects, dict(action="open",id=key))
         ui.action(projects, dict(action="save",id=key,version=doc["version"],cursor=0,
                                   bible="",direction="rtl",edits={"0":regions}))
-        browser = driver.chromium.launch(channel="msedge",headless=True)
+        browser = driver.chromium.launch(channel="msedge",headless=True,args=["--disable-gpu","--mute-audio"])
         worker = threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
         try:
-            page = browser.new_page(viewport={"width":390,"height":850})
+            page = browser.new_page(locale="de-DE",viewport={"width":390,"height":850})
             page.set_default_timeout(7000)
             page.goto(server.url + "/?boot=" + server.boot)
             page.evaluate("id=>location.hash='#/print/'+id",key)

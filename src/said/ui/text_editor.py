@@ -179,6 +179,8 @@ def render_preview(server, setup, text, backend, check=None, reference=None, bat
             result["saved_take"] = name
         except (OSError,ValueError):
             return ({"error":"storage_error"},409)
+    if server is not None and backend in ("cpu", "vulkan") and result.get("audio") and result.get("samples"):
+        server.last_speech_backend = backend
     return result, 200
 
 

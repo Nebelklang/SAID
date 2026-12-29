@@ -828,9 +828,9 @@ def test_update_webui_preferences_and_diagnostics(tmp_path, monkeypatch):
         server.lifecycle=Lifecycle(server,None)
         worker=threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
-        browser=driver.chromium.launch(channel="msedge",headless=True)
+        browser=driver.chromium.launch(channel="msedge",headless=True,args=["--disable-gpu","--mute-audio"])
         try:
-            page=browser.new_page(viewport={"width":390,"height":844})
+            page=browser.new_page(locale="de-DE",viewport={"width":390,"height":844})
             page.goto(server.url+"/?boot="+server.boot)
             page.locator("#help").click()
             auto=page.locator("#auto-said-update")

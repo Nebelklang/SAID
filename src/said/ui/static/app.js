@@ -275,9 +275,13 @@ function notice(message) {
   timer = setTimeout(() => { bar.hidden = true; }, 3500);
 }
 
-function browserLanguage(locales, preferences = navigator.languages) {
+function browserLanguage(locales) {
+  const preferences = new Set([navigator.language, ...(navigator.languages || [])]);
   for (const preference of preferences) {
-    const requested = new Intl.Locale(preference);
+    if (!preference) continue;
+    let requested;
+    try { requested = new Intl.Locale(preference); }
+    catch { continue; }
     const exact = locales.find(value => value.toLowerCase() === requested.baseName.toLowerCase());
     if (exact) return exact;
     const target = requested.maximize();
@@ -848,9 +852,27 @@ function refreshSession(next) {
   replace(session,next);
 }
 
+function canUseQuickAudio(){
+  return session.disc_picker && session.model_setup && !session.model_setup.read_only && !session.paired_device && !sandboxSession();
+}
+
+let audioBatch;
+addEventListener("beforeunload",event=>{
+  if(audioBatch?.hasDraft()){
+    event.preventDefault();
+    event.returnValue="";
+  }
+});
+
 function appendQuickAudio(){
-  if(session.disc_picker && session.model_setup && !session.model_setup.read_only && !session.paired_device && !sandboxSession())
-    main.prepend(quickAudio(request,bilingual,()=>modelSetupView({t,request,session})));
+  if(!canUseQuickAudio())return;
+  if(!audioBatch?.hasWork()){
+    audioBatch=quickAudio(request,t,()=>modelSetupView({t,request,session}));
+  }else{
+    localize(audioBatch);
+    audioBatch.refreshLanguage();
+  }
+  main.prepend(audioBatch);
 }
 
 function workspaceList() {
@@ -3378,7 +3400,8 @@ function shortcuts(event) {
 }
 
 function startupGerman(){
-  return (session?.lang==="auto" || !session?.lang ? navigator.language : session.lang)?.startsWith("de");
+  const preference = remembered("language") || session?.lang;
+  return (preference && preference!=="auto" ? preference : navigator.language)?.startsWith("de");
 }
 
 async function boot() {
@@ -3392,7 +3415,8 @@ async function boot() {
   if(title)title.textContent=startupGerman()?saidGermanCopy["app.loading_workspace_"]:"Loading workspace …";
   const options = ["auto", ...session.locales];
   const rememberedLanguage = remembered("language");
-  const preferred = options.includes(rememberedLanguage) ? rememberedLanguage : session.lang;
+  const preferred = options.includes(rememberedLanguage) ? rememberedLanguage :
+    options.includes(session.lang) ? session.lang : "auto";
   const initial = session.locales.includes(preferred) ? preferred : browserLanguage(session.locales);
   let activePreference = preferred;
   try {
@@ -3573,6 +3597,12 @@ async function boot() {
   dom("close-help").onclick = () => dom("shortcuts").close();
   dom("shortcut-toggle").checked = remembered("shortcuts") !== "off";
   dom("shortcut-toggle").onchange = () => remember("shortcuts", dom("shortcut-toggle").checked ? "on" : "off");
+  addEventListener("languagechange",()=>{
+    // Keep active editors intact. On the next launch auto always resolves afresh.
+    if (activePreference==="auto" && dom("language").value==="auto" && route.view==="library"
+        && !main.querySelector("dialog[open],form:focus-within,input:focus,textarea:focus")
+        && browserLanguage(session.locales)!==language) dom("language").onchange();
+  });
   dom("language").onchange = async () => {
     const preference = dom("language").value;
     const next = preference === "auto" ? browserLanguage(session.locales) : preference;
@@ -3605,7 +3635,7 @@ async function boot() {
     let destination = link("projects");
     if (session.project_create?.workspace) destination = link("progress", session.project_create.workspace);
     else if (!session.browser_projects && !session.project_create && !session.model_setup?.read_only && session.model_setup?.needs_input && !session.workspaces.length) {
-      destination = link("models");
+      destination = link(canUseQuickAudio() ? "library" : "models");
     }
     else if (!session.media && !session.project_create && session.workspaces.length === 1) destination = workspaceDestination(session.workspaces[0]);
     history.replaceState(null, "", destination);

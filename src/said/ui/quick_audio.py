@@ -12,7 +12,7 @@ import wave
 
 from ..core.jobs import project_lock, write_receipt, JobLockedError
 from ..dialogue.cascade import recognize_recording
-from .dialogue_batch import guided_reference
+from .dialogue_batch import guided_reference, reference
 from .text_editor import render_preview
 from .workspaces import local_path, plain
 
@@ -114,6 +114,34 @@ def previous_cue(rows, index, language):
     return None
 
 
+def batch_options(data):
+    locale = data.get("locale","auto")
+    backend = data.get("backend","cpu")
+    if (backend not in ("auto","cpu","vulkan")
+            or locale not in ("auto","de","en","es","it","fr","nl","ko","ja","zh","pt","pl")):
+        raise ValueError("invalid_selection")
+    return locale, backend
+
+
+def retire_take(row):
+    if row.get("take"):
+        row.update(previous_file=row["take_file"],previous_hash=row["take_hash"])
+    for old in ("take_file","take_hash","heard"):
+        row.pop(old,None)
+    row.update(take=False,delivery="")
+
+
+def assign_role_voice(rows, index, role):
+    speaker = rows[index]
+    if (not isinstance(role,str) or not role.strip() or role != speaker.get("role")
+            or not speaker.get("source")):
+        raise ValueError("invalid_selection")
+    for pos, row in enumerate(rows):
+        if row.get("role") == role and row.get("voice",pos) != index:
+            retire_take(row)
+            row.update(voice=index,issue="voice_pending")
+
+
 def process(server, root, doc, i, data):
     row = doc["rows"][i]
     disc = server.disc
@@ -123,11 +151,12 @@ def process(server, root, doc, i, data):
     if effect not in ("none",*EFFECTS):
         raise ValueError("invalid_selection")
     direction = data.get("direction",row.get("direction","auto"))
-    locale = data["locale"]
-    backend = data["backend"]
+    locale, selected = batch_options(dict(locale=data["locale"],backend=data["backend"]))
+    backend = selected
+    if selected == "auto":
+        backend = "vulkan" if getattr(server,"last_speech_backend",None) == "vulkan" else "cpu"
     if (type(voice) is not int or not 0 <= voice < len(doc["rows"])
-            or direction not in DIRECTIONS or backend not in ("cpu","vulkan")
-            or locale not in ("auto","de","en","es","it","fr","nl","ko","ja","zh","pt","pl")):
+            or direction not in DIRECTIONS):
         raise ValueError("invalid_selection")
     role = data.get("role",row.get("role",""))
     if not isinstance(role,str) or len(role)>80 or not role.isprintable():
@@ -138,12 +167,9 @@ def process(server, root, doc, i, data):
         if not isinstance(text,str) or len(text)>400:
             raise ValueError("invalid_spoken_text")
         row[key] = text.strip()
-    doc.update(locale=locale,backend=backend)
-    if row.get("take"):
-        row.update(previous_file=row["take_file"],previous_hash=row["take_hash"])
-    for old in ("take_file","take_hash","heard"):
-        row.pop(old,None)
-    row.update(voice=voice,effect=effect,direction=direction,backend=backend,issue="",take=False,delivery="")
+    doc.update(locale=locale,backend=selected)
+    retire_take(row)
+    row.update(voice=voice,effect=effect,direction=direction,backend=backend,issue="")
     try:
         audio = decode(read(root,row,"source"))
         if not row["source"]:
@@ -166,13 +192,21 @@ def process(server, root, doc, i, data):
         speaker = doc["rows"][voice]
         if not speaker.get("source"):
             raise ValueError("voice_review")
-        voice_audio = audio if voice == i else decode(read(root,speaker,"source"))
-        ref = guided_reference(disc,voice_audio,speaker["source"],row["target"],locale)
+        ref = guided_reference(disc,audio,row["source"],row["target"],locale)
+        if voice != i:
+            ref["voice_prompt"] = reference(decode(read(root,speaker,"source")),speaker["source"])
         ref["window_ms"] = round((len(audio)-44)/32)
         ref["direction"] = direction
         ref["effect"] = effect
-        take,status = render_preview(server,server.model_setup,row["target"],backend,
-                                     lambda: not server.retiring.is_set(),ref)
+        def render(device):
+            return render_preview(server,server.model_setup,row["target"],device,
+                                  lambda: not server.retiring.is_set(),ref)
+        take,status = render(backend)
+        if (backend == "vulkan" and status == 409 and take.get("error") == "vulkan_unavailable"):
+            server.last_speech_backend = None
+            if selected == "auto" and not server.retiring.is_set():
+                row["backend"] = "cpu"
+                take,status = render("cpu")
         if status != 200:
             raise ValueError(take["error"])
         raw = base64.b64decode(take["audio"],validate=True)
@@ -227,10 +261,11 @@ def action(server, data):
     if op == "create":
         if type(data["count"]) is not int or not 1 <= data["count"] <= 500:
             raise ValueError("invalid_count")
+        locale, backend = batch_options(data)
         key = uuid.uuid4().hex
         folder = local_path(root,key)
         folder.mkdir(parents=True)
-        doc = dict(id=key,count=data["count"],revision=0,rows=[],output=str(folder/"Output"),
+        doc = dict(id=key,count=data["count"],locale=locale,backend=backend,revision=0,rows=[],output=str(folder/"Output"),
                    folder_roles=data.get("folder_roles") is True)
         write_receipt(folder/"project.json",doc,create_only=True)
         return doc
@@ -267,10 +302,15 @@ def action(server, data):
             if op == "listen" and data["kind"] in ("source","take","previous"):
                 raw = read(folder,rows[i],data["kind"])
                 return {"audio":base64.b64encode(decode(raw) if data["kind"]=="source" else raw).decode()}
-            if op != "process" or len(rows)!=doc["count"]:
+            if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
-            with server.disc.lock:
-                process(server,folder,doc,i,data)
+            if op == "role_voice":
+                assign_role_voice(rows,i,data["role"])
+            elif op == "process":
+                with server.disc.lock:
+                    process(server,folder,doc,i,data)
+            else:
+                raise ValueError("incomplete")
         doc["revision"] += 1
         write_receipt(path,doc)
         return doc

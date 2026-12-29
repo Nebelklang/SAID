@@ -125,15 +125,14 @@ def test_game_folder_browser(tmp_path, monkeypatch, menus):
     with make_server({}, 0) as server, pw.sync_playwright() as driver:
         server.browser_projects = BrowserProjects(data, server.workspaces, server.games)
         server.disc = server.browser_projects.disc = disc_session.DiscSession(None, data / "imports")
-        browser = driver.chromium.launch(channel="msedge", headless=True)
+        browser = driver.chromium.launch(channel="msedge", headless=True,args=["--disable-gpu","--mute-audio"])
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            context = browser.new_context(viewport={"width":390, "height":844})
+            context = browser.new_context(locale="de-DE",viewport={"width":390, "height":844})
             page = context.new_page()
-            page.goto(server.url + "/?boot=" + server.boot)
-            page.evaluate("location.hash='#/projects'")
-            page.locator("button[value=game]").first.click(timeout=8000)
+            page.goto(server.url + "/?boot=" + server.boot+"#/projects")
+            page.locator(".start-types button[value=game]").click(timeout=8000)
             quick = page.locator(".game-quick")
             for key in ("dub", "sync", "captions", "text"):
                 choice = quick.locator(f"button[value={key}]")
@@ -772,14 +771,13 @@ def test_restore_edition_browser(tmp_path, monkeypatch):
     with make_server({}, 0) as server, pw.sync_playwright() as driver:
         server.browser_projects = BrowserProjects(data, server.workspaces, server.games)
         server.disc = server.browser_projects.disc = disc_session.DiscSession(None, data / "imports")
-        browser = driver.chromium.launch(channel="msedge", headless=True)
+        browser = driver.chromium.launch(channel="msedge", headless=True,args=["--disable-gpu","--mute-audio"])
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            page = browser.new_page(viewport={"width":390, "height":844})
-            page.goto(server.url + "/?boot=" + server.boot)
-            page.evaluate("location.hash='#/projects'")
-            page.locator("button[value=game]").first.click(timeout=10000)
+            page = browser.new_page(locale="de-DE",viewport={"width":390, "height":844})
+            page.goto(server.url + "/?boot=" + server.boot+"#/projects")
+            page.locator(".start-types button[value=game]").click(timeout=10000)
             page.locator(".disc-import .disc-source button").click()
             panel = page.locator(".edition-restore")
             panel.locator("summary").first.click(timeout=10000)

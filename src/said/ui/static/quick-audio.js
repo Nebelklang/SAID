@@ -14,24 +14,29 @@ async function collect(entry,prefix,files){
   }
 }
 
-export function quickAudio(request,l,setupView){
+export function quickAudio(request,t,setupView){
+  const q=(key,values={})=>t("quick."+key).replace(/\{(count|role)\}/g,(_,name)=>values[name]);
+  const label=key=>()=>q(key);
   const api=data=>request("/api/quick-audio",data);
   const note=el("output",{role:"status"});
   const problems={
-    translation_consent:l("Übersetzung bestätigen oder Deutsch selbst eintragen","Confirm translation or enter German manually"),
-    speech_setup:l("Spracherkennung einrichten","Set up transcription"),
-    translation:l("Übersetzungsmodell prüfen","Check translation model"),
-    model_not_ready:l("Drama 3 einrichten","Set up Drama 3"),
-    voice_language:l("Originalsprache auswählen","Choose source language"),
-    voice_length:l("Länge prüfen (1–15 s)","Check length (1–15 s)"),
-    pronunciation_review:l("Aussprache prüfen","Check pronunciation"),
-    ending:l("Satzende prüfen","Check ending"),timing:l("Timing prüfen","Check timing"),
-    audio_error:l("Audio und FFmpeg prüfen","Check audio and FFmpeg")
+    translation_consent:label("consent"),
+    voice_pending:label("pending"),
+    voice_review:label("sample"),
+    vulkan_unavailable:label("vulkan"),
+    speech_setup:label("asr"),
+    translation:label("translation"),
+    model_not_ready:label("drama"),
+    voice_language:label("language"),
+    voice_length:label("length"),
+    pronunciation_review:label("pronunciation"),
+    ending:label("ending"),timing:label("timing"),
+    audio_error:label("audio")
   };
   const assistance=el("div",{className:"stack",hidden:true});
   const setup=el("div",{hidden:true});
   let noncommercial=false;
-  const needs={speech_setup:"asr",model_not_ready:"drama3",translation:"translation",translation_consent:"consent"};
+  const needs={vulkan_unavailable:"device",speech_setup:"asr",model_not_ready:"drama3",translation:"translation",translation_consent:"consent"};
   function configure(issue){
     if(!setup.childElementCount)setup.append(setupView());
     setup.hidden=!setup.hidden;
@@ -56,32 +61,41 @@ export function quickAudio(request,l,setupView){
     }
   }
   function help(row){
+    if(row.issue==="vulkan_unavailable"){
+      assistance.hidden=false;
+      assistance.replaceChildren(el("strong",{},row.path+" · "+problems[row.issue]?.()),
+        button(q("cpu"),()=>{
+          if(dirty||busy)return;
+          device.value="cpu";
+          start.click();
+        }));
+      return true;
+    }
     const consent=row.issue==="translation_consent";
     const which={speech_setup:"Faster Whisper",model_not_ready:"Drama 3",translation:"NLLB · CC BY-NC 4.0"}[row.issue];
     if(!consent&&!which)return false;
     assistance.hidden=false;
-    const resume=button(consent?l("Nichtkommerziell übersetzen und fortsetzen","Translate for noncommercial use and resume"):
-      l("Stapel fortsetzen","Resume batch"),()=>{
+    const resume=button(consent?q("accept"):
+      q("resume"),()=>{
         if(dirty||busy)return;
         if(consent)noncommercial=true;
         setup.hidden=true;
         start.click();
       });
-    assistance.replaceChildren(el("strong",{},row.path+" · "+problems[row.issue]),
-      el("small",{},consent?l("NLLB · CC BY-NC 4.0 · Nur für nichtkommerzielle Nutzung in diesem Stapel. Alternativ die Zeile öffnen und Deutsch eintragen.",
-      "NLLB · CC BY-NC 4.0 · Noncommercial use only for this batch. Alternatively open the line and enter German text."):
-      which+l(" · Vorhandenes Modell auswählen oder herunterladen und den geprüften Pfad speichern.",
-      " · Choose an existing model or download it and save the verified path.")),
-      el("div",{className:"row"},!consent&&button(l("Modell einrichten","Set up model"),()=>configure(row.issue)),resume));
+    assistance.replaceChildren(el("strong",{},row.path+" · "+problems[row.issue]?.()),
+      el("small",{},consent?q("terms"):
+      which+" · "+q("path")),
+      el("div",{className:"row"},!consent&&button(q("setup"),()=>configure(row.issue)),resume));
     return true;
   }
   const rows=el("div",{className:"stack"});
   const choice=items=>el("select",{},items.map(([value,name])=>el("option",{value},name)));
   const folderRoles=el("input",{type:"checkbox"});
-  const device=speechDevice(l);
-  const language=choice([["auto",l("Automatisch","Auto")],...["de","en","fr","es","it","ja","ko","zh","pt","nl","pl"].map(x=>[x,x])]);
+  const device=speechDevice(()=>label("device"));
+  device.prepend(el("option",{value:"auto",selected:true},label("autoDevice")));
+  const language=choice([["auto",label("auto")],...["de","en","fr","es","it","ja","ko","zh","pt","nl","pl"].map(x=>[x,x])]);
   const field=(title,input)=>el("label",{className:"stack"},title,input);
-  const projects=choice([["",l("Neuer Stapel","New batch")]]);
+  const projects=choice([["",label("new")]]);
   let files=[],doc,busy=false,dirty=false,stop=false;
   const picker=directory=>el("input",{type:"file",multiple:true,hidden:true,webkitdirectory:directory,
     onchange:e=>run(async()=>{
@@ -89,18 +103,18 @@ export function quickAudio(request,l,setupView){
       e.target.value="";
     })});
   const input=picker(false),folder=picker(true);
-  const start=button(l("Stapel starten","Start batch"),()=>run(async()=>{
+  const start=button(label("start"),()=>run(async()=>{
     stop=false;cancel.hidden=false;assistance.hidden=true;
     if(files.length){
       if(!doc){
-        doc=await api({action:"create",count:files.length,folder_roles:folderRoles.checked});
+        doc=await api({action:"create",count:files.length,backend:device.value,locale:language.value,folder_roles:folderRoles.checked});
         projects.add(new Option(doc.id,doc.id,true,true));
       }
       for(const [index,row] of doc.rows.entries()){
         if(stop)return;
         const digest=await crypto.subtle.digest("SHA-256",await files[index].file.arrayBuffer());
         if(Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("")!==row.source_hash)
-          throw Error(l("Original geändert: ","Source changed: ")+row.path);
+          throw Error(q("changed")+": "+row.path);
       }
       for(const {file,path} of files.slice(doc.rows.length)){
         if(stop)return;
@@ -115,27 +129,30 @@ export function quickAudio(request,l,setupView){
       }
       files=[];flagDraft(panel,false);
     }
+    await renderPending();
+  }));
+  async function renderPending(role){
     for(const [index,row] of doc.rows.entries()){
       if(stop)break;
-      if(row.take)continue;
+      if(row.take||(role!==undefined&&(row.role!==role||row.issue!=="voice_pending")))continue;
       note.textContent=(index+1)+" / "+doc.count+" · "+row.path;
       await process(index,{});
       const processed=doc.rows[index];
       if(!processed.take&&needs[processed.issue])break;
     }
     show();
-  }));
+  }
   function add(next){
     if(dirty)return;
     const all=[...files,...next];
     const bad=all.filter(x=>!/\.(wav|flac|mp3|ogg|m4a|opus)$/i.test(x.path)||!x.file.size||x.file.size>5*1024*1024);
     if(bad.length||new Set(all.map(x=>x.path.toLowerCase())).size!==all.length||all.length>500)
-      throw Error(l("Auswahl abgelehnt. Doppelte Pfade, Größe oder Format prüfen. ","Selection rejected. Check duplicate paths, size or format. ")+bad.map(x=>x.path).join(", "));
+      throw Error(q("rejected")+" "+bad.map(x=>x.path).join(", "));
     files=all.sort((a,b)=>a.path.localeCompare(b.path,undefined,{numeric:true}));
     if(doc&&doc.rows.length<doc.count){
       if(files.length!==doc.count||doc.rows.some((row,i)=>row.path!==files[i].path)){
         files=[];
-        throw Error(l("Für die Wiederaufnahme dieselbe Auswahl verwenden.","Select the same files to resume."));
+        throw Error(q("reselect"));
       }
     }else{projects.value="";doc=null;noncommercial=false;}
     assistance.hidden=setup.hidden=true;
@@ -156,27 +173,27 @@ export function quickAudio(request,l,setupView){
     folderRoles.checked=!!doc.folder_roles;
     if(doc.rows.length&&projects.selectedIndex>0)
       projects.options[projects.selectedIndex].text=doc.rows[0].path+" · "+doc.rows.filter(x=>x.take).length+"/"+doc.count+" · "+doc.id.slice(0,6);
-    note.textContent=doc.rows.length+" / "+doc.count+" · "+doc.rows.filter(x=>x.take).length+l(" Aufnahmen · "," takes · ")+doc.output;
+    note.textContent=doc.rows.length+" / "+doc.count+" · "+q("takes",{count:doc.rows.filter(x=>x.take).length})+" · "+doc.output;
     if(doc.rows.length<doc.count){
-      note.textContent+=l(" · Dieselben Dateien erneut auswählen."," · Choose the same files again.");
+      note.textContent+=" · "+q("again");
       return;
     }
     const blocked=doc.rows.find(row=>!row.take&&needs[row.issue]);
     if(blocked)help(blocked);
     doc.rows.forEach((row,index)=>{
-      const item=el("details",{},el("summary",{},row.path+" · "+(row.language||"?")+" → DE · "+(problems[row.issue]||row.issue||row.delivery||"…")));
+      const item=el("details",{},el("summary",{},row.path+" · "+(row.language||"?")+" → DE · "+(row.backend?row.backend.toUpperCase()+" · ":"")+(problems[row.issue]?.()||row.issue||row.delivery||"…")));
       item.ontoggle=()=>{
         if(!item.open||item.childElementCount>1)return;
         const source=el("textarea",{value:row.source||"",maxLength:400});
         const target=el("textarea",{value:row.target||"",maxLength:400});
-        const role=el("input",{value:row.role||"",maxLength:80,placeholder:l("Unbekannt","Unknown")});
+        const role=el("input",{value:row.role||"",maxLength:80,placeholder:label("unknown")});
         const voice=choice(doc.rows.map((v,i)=>[String(i),v.role?v.role+" · "+v.path:v.path]));
         voice.value=String(row.voice??index);
-        const effect=choice([["none",l("Ohne","None")],["phone",l("Telefon","Phone")],["radio",l("Funk","Radio")]]);
+        const effect=choice([["none",label("none")],["phone",label("phone")],["radio",label("radio")]]);
         effect.value=row.effect||"none";
-        const direction=choice([["auto",l("Vom Original","From original")],["neutral","Neutral"],["whisper",l("Flüstern","Whisper")],
-          ["emphasis",l("Betont","Emphasized")],["joy",l("Freudig","Joyful")],["sad",l("Traurig","Sad")],
-          ["fear",l("Ängstlich","Scared")],["anger",l("Wütend","Angry")]]);
+        const direction=choice([["auto",label("fromSource")],["neutral",label("neutral")],["whisper",label("whisper")],
+          ["emphasis",label("emphasis")],["joy",label("joy")],["sad",label("sad")],
+          ["fear",label("fear")],["anger",label("anger")]]);
         direction.value=row.direction||"auto";
         const play=(name,kind)=>button(name,()=>run(async()=>{
           const {audio}=await api({action:"listen",id:doc.id,index,kind,revision:doc.revision});
@@ -185,24 +202,35 @@ export function quickAudio(request,l,setupView){
           player.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
           await player.play();
         }));
-        const save=button(l("Diese Zeile neu rendern","Render this line"),()=>run(async()=>{
+        const affected=row.role&&row.source?doc.rows.filter((other,pos)=>
+          other.role===row.role&&(other.voice??pos)!==index).length:0;
+        const applyRole=button(()=>q("applyRole",{role:row.role,count:affected}),()=>run(async()=>{
+            if(dirty||!affected)return;
+            stop=false;cancel.hidden=false;
+            doc=await api({action:"role_voice",id:doc.id,index,role:row.role,revision:doc.revision});
+            try{await renderPending(row.role);}
+            catch(error){show();throw error;}
+            rows.children[index].open=true;
+            rows.children[index].firstChild.focus();
+          }),{hidden:!affected});
+        const save=button(label("render"),()=>run(async()=>{
           await process(index,{source:source.value,target:target.value,role:role.value,voice:Number(voice.value),effect:effect.value,direction:direction.value});
           dirty=false;flagDraft(panel,false);show();
           rows.children[index].open=true;rows.children[index].firstChild.focus();
         }));
         for(const node of [source,target,role,voice,effect,direction])node.oninput=()=>{
-          dirty=true;flagDraft(panel,true);start.disabled=projects.disabled=true;
+          dirty=true;applyRole.disabled=true;flagDraft(panel,true);start.disabled=projects.disabled=true;
           for(const other of rows.children)if(other!==item)other.inert=true;
         };
         for(const other of [doc.rows[index-1],doc.rows[index+1]]){
           if(other?.source)item.append(el("small",{},other.path+" · "+other.source+" → "+(other.target||"…")));
         }
         if(row.take_file)item.append(el("small",{},row.take_file));
-        if(row.heard)item.append(el("small",{},l("Erkannt: ","Recognized: ")+row.heard));
-        item.append(el("div",{className:"row"},play("A · Original","source"),row.take&&play("B · DE","take"),
-          row.previous_file&&play(l("Vorige Fassung","Previous take"),"previous"),el("audio",{controls:true})),
-          field("Original",source),field(l("Deutsch","German"),target),
-          el("div",{className:"row"},field(l("Rolle","Role"),role),field(l("Stimme","Voice"),voice),field(l("Effekt","Effect"),effect),field(l("Regie","Direction"),direction),save));
+        if(row.heard)item.append(el("small",{},q("heard")+": "+row.heard));
+        item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
+          row.previous_file&&play(label("previous"),"previous"),el("audio",{controls:true})),
+          field(label("original"),source),field(label("german"),target),
+          el("div",{className:"row"},field(label("role"),role),field(label("voice"),voice),field(label("effect"),effect),field(label("direction"),direction),save,applyRole));
       };
       rows.append(item);
     });
@@ -211,23 +239,23 @@ export function quickAudio(request,l,setupView){
     if(busy)return;
     busy=true;panel.disabled=true;
     try{await task();}
-    catch(error){note.textContent=error.message||l("Vorgang fehlgeschlagen","Operation failed");}
+    catch(error){note.textContent=error.message||q("failed");}
     finally{cancel.hidden=true;panel.disabled=false;busy=false;projects.disabled=dirty||!!files.length;start.disabled=dirty||(!files.length&&(!doc||doc.rows.length!==doc.count));}
   }
   projects.onchange=()=>run(async()=>{
     doc=projects.value?await api({action:"open",id:projects.value}):null;
     noncommercial=false;setup.hidden=true;
     language.value=doc?.locale||"auto";
-    if(doc?.backend)device.value=doc.backend;
+    device.value=doc?.backend||"auto";
     show();
   });
-  const panel=el("fieldset",{className:"stack quick-audio"},el("legend",{},l("Audio synchronisieren","Dub audio")),
-    el("strong",{},l("Dateien oder Ordner hier ablegen · Original automatisch → Deutsch","Drop files or folders here · Auto → German")),
-    el("div",{className:"row"},input,folder,button(l("Dateien","Files"),()=>input.click()),button(l("Ordner","Folder"),()=>folder.click()),start,button(l("Modelle einrichten","Set up models"),()=>configure()),
-      button(l("Auswahl leeren","Clear selection"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
+  const panel=el("fieldset",{className:"stack quick-audio"},el("legend",{},label("title")),
+    el("strong",{},label("drop")),
+    el("div",{className:"row"},input,folder,button(label("files"),()=>input.click()),button(label("folder"),()=>folder.click()),start,button(label("models"),()=>configure()),
+      button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ 500"),
-    el("details",{},el("summary",{},l("Details und gespeicherte Stapel","Details and saved batches")),
-      el("div",{className:"row"},field("Original",language),field(l("Gerät","Device"),device),el("label",{},folderRoles,l(" Unterordner als Rollennamen"," Use subfolders as role names")),projects)),note,assistance,rows);
+    el("details",{},el("summary",{},label("details")),
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),projects)),note,assistance,rows);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
     e.preventDefault();
@@ -244,8 +272,17 @@ export function quickAudio(request,l,setupView){
   run(async()=>{
     const result=await api({action:"list"});
     for(const id of result.ids)projects.add(new Option(result.labels?.[id]||id,id));
-    if(result.ids.length)note.textContent=result.ids.length+l(" gespeicherte Stapel unter Details"," saved batches in Details");
+    if(result.ids.length)note.textContent=q("saved",{count:result.ids.length});
   });
-  const cancel=button(l("Nach dieser Zeile stoppen","Stop after line"),()=>{stop=true;cancel.hidden=true;},{hidden:true});
-  return el("div",{className:"stack"},panel,cancel,setup);
+  const cancel=button(label("stop"),()=>{stop=true;cancel.hidden=true;},{hidden:true});
+  const view=el("div",{className:"stack"},panel,cancel,setup);
+  view.hasDraft=()=>dirty||files.length>0;
+  view.hasWork=()=>busy||view.hasDraft()||!!doc||!setup.hidden;
+  let displayed=document.documentElement.lang;
+  view.refreshLanguage=()=>{
+    if(displayed===document.documentElement.lang)return;
+    displayed=document.documentElement.lang;
+    if(!busy&&!view.hasDraft()&&doc)show();
+  };
+  return view;
 }

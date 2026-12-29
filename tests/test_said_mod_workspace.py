@@ -2603,7 +2603,7 @@ def exercise_mod_browser(tmp_path,monkeypatch,scenario=None):
         worker=threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
         try:
-            page=browser.new_page(viewport={"width":390,"height":844})
+            page=browser.new_page(locale="de-DE",viewport={"width":390,"height":844})
             page.set_default_timeout(30000)
             page.route("**/api/session",session)
             page.route("**/api/drama-preview",reply)

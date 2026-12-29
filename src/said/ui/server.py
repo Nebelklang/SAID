@@ -100,7 +100,7 @@ class Server(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, address, workspaces, language="de", *, process_controls=None, gpu_status_provider=None,
+    def __init__(self, address, workspaces, language="auto", *, process_controls=None, gpu_status_provider=None,
                  model_status_provider=None, project_creation=None, preview_binding=None, assistant=None, discovery_port=None,
                  chapter_binding=None, games=None, take_binding=None, model_setup=None):
         if address[0] != LOOPBACK:
@@ -287,7 +287,7 @@ class Server(ThreadingHTTPServer):
         pass
 
 
-def make_server(workspaces, port=8770, *, host=LOOPBACK, language="de", process_controls=None,
+def make_server(workspaces, port=8770, *, host=LOOPBACK, language="auto", process_controls=None,
                 gpu_status_provider=None, model_status_provider=None, project_creation=None, preview_binding=None,
                 assistant=None, discovery_port=None, chapter_binding=None, games=None, take_binding=None, model_setup=None):
     return Server((host, port), workspaces, language, process_controls=process_controls,

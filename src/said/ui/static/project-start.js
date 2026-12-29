@@ -544,8 +544,8 @@ function browserStart(t, session, {request, confirm}) {
   const text = (name, props = {}) => el("input", {name, maxLength: 160, ...props});
   const medium = el("select", {name: "medium", required: true}, option("", c("startChoose")),
     ...["game", "film", "episode"].map(id => option(id, c("start" + id))),
-    option("audiobook",()=>document.documentElement.lang==="de"?saidGermanCopy["project-start.audiobook"]:"Audiobook"),
-    ...Object.entries(printTypes).map(([key,row])=>option(key,()=>row[document.documentElement.lang==="de"?0:1])));
+    option("audiobook",c("medium.audiobook")),
+    ...Object.keys(printTypes).map(key=>option(key,c("medium."+key))));
   const game = el("select", {name: "game"}, option("", c("startManual")),
     session.games.map(row => option(row.id, row.name)));
   const library = field(c("startLibrary"), game);
@@ -951,7 +951,7 @@ function browserStart(t, session, {request, confirm}) {
     track.replaceChildren(option("",()=>de?saidGermanCopy["project-start.no_track_txt_json_or_typed_text"]:"No track · TXT, JSON or typed text"));
     if(session.media_picker){
       mediaPicker.replaceChildren(icon("chapters"),el("span",{},()=>session.media?(de?saidGermanCopy["project-start.change_file"]:"Change file"):
-        medium.value==="audiobook"?(de?saidGermanCopy["project-start.choose_audiobook_recording"]:"Choose audiobook recording"):(de?saidGermanCopy["project-start.choose_mkv_or_mp4"]:"Choose video file")));
+        medium.value==="audiobook"?t("medium.chooseAudio"):t("medium.chooseVideo")));
       inventory.append(el("div",{className:"row"},mediaPicker,session.media && disconnect,mediaRefresh),mediaMessage);
     }
     if (session.media) {
@@ -1073,7 +1073,7 @@ function browserStart(t, session, {request, confirm}) {
         }catch(e){note.textContent=de?saidGermanCopy["project-start.cannot_open_file_check_its_format_and_size_"]:"Cannot open file. Check its format and size.";}
         finally{busy=inputs.disabled=false;}
       },{className:"primary"});
-      printStart.replaceChildren(field(print[de?0:1],picker),
+      printStart.replaceChildren(field(c("medium."+kind),picker),
         helpPrint(kind,print[2]),start,note,
         el("a",{href:"#/print/new/"+medium.value},de?saidGermanCopy["project-start.editor_and_existing_drafts"]:"Editor and existing drafts"),
         el("a",{href:"#/library"},de?saidGermanCopy["project-start.saved_works_in_the_library"]:"Saved works in the library"));
@@ -1725,17 +1725,14 @@ function browserStart(t, session, {request, confirm}) {
   libraryChoice.onchange=()=>{if(rescue.open)browseBackups();libraryChoice.title=libraryChoice.selectedOptions[0]?.textContent||"";locationNote.textContent="";};
   showLibraries(session.locations);
   const otherLanguages=el("details",{className:"more-languages"},
-    el("summary",{},()=>de?saidGermanCopy["project-start.more_target_languages"]:"More target languages"),
-    field(()=>de?saidGermanCopy["project-start.separate_languages_with_commas"]:"Separate languages with commas",extra),
-    el("small",{},()=>de?saidGermanCopy["project-start.for_example_fr_it_es_each_language_keeps_its_own_pro"]:
-      "For example fr, it, es. Each language keeps its own progress."));
+    el("summary",{},c("medium.more")),
+    field(c("medium.commas"),extra),
+    el("small",{},c("medium.progress")));
   const gameQuick=el("section",{className:"game-quick stack",hidden:true},
-    el("strong",{},()=>de?"Was möchtest du im Spiel ändern?":"What would you like to change in the game?"),
-    el("div",{className:"row"},...[
-      ["dub","Stimmen","Voices"],["sync","Stimmen und Untertitel","Voices and subtitles"],
-      ["captions","Nur Untertitel","Subtitles only"],["menus","Nur Spieltexte","Game text only"],["text","Texte und Bilder","Text and images"]
-    ].map(([key,title,en])=>button(()=>de?title:en,()=>plan.choose(key),{value:key}))),
-    folder && button(()=>de?"Vorhandene Übersetzung korrigieren":"Revise an existing translation",()=>{
+    el("strong",{},c("medium.gameGoal")),
+    el("div",{className:"row"},...["dub","sync","captions","menus","text"]
+      .map(key=>button(c("medium."+key),()=>plan.choose(key),{value:key}))),
+    folder && button(c("medium.revise"),()=>{
       plan.choose("menus");
       folder.panel.open=true;
       folder.panel.scrollIntoView({block:"center"});
@@ -1743,12 +1740,10 @@ function browserStart(t, session, {request, confirm}) {
     },{className:"revise-game"}),
     el("small",{className:"game-source-hint"}));
   const videoQuick=el("section",{className:"video-quick stack",hidden:true},
-    el("strong",{},()=>de?"Was möchtest du im Video machen?":"What would you like to do with the video?"),
-    el("small",{},()=>de?"Auch für Dokus, Reportagen und Aufnahmen von Visual Novels. Für mehrere Fassungen „Weitere Zielsprachen“ öffnen.":"Includes documentaries, reports and visual novel recordings. Open More target languages for multiple versions."),
-    el("div",{className:"row"},...[
-      ["dub","Stimmen ersetzen","Dub voices"],["voice","Stumme Stellen vertonen","Voice silent scenes"],
-      ["both","Beides","Both"],["captions","Nur Untertitel","Subtitles only"]
-    ].map(([key,title,en])=>button(()=>de?title:en,()=>{
+    el("strong",{},c("medium.videoGoal")),
+    el("small",{},c("medium.videoHelp")),
+    el("div",{className:"row"},...["dub","voice","both","captions"]
+      .map(key=>button(c("medium."+(key==="dub"?"videoDub":key)),()=>{
       plan.choose(key==="both"?{goals:["dub","voice"]}:key);
       goals.open=false;
       if(key==="voice" || key==="both")otherLanguages.open=true;
@@ -1764,19 +1759,19 @@ function browserStart(t, session, {request, confirm}) {
     el("div", {className: "alpha-start-fields"}, field(c("startWork"), work), field(c("startEdition"), edition)),
     series, el("small", {}, c("startHint")),
     el("div",{className:"row start-audio"},sound,takeOpen),others,
-    goals, videoConflict, captionHelp, el("h3",{className:"source-heading"},icon("text"),()=>de?saidGermanCopy["project-start.source"]:"Source"),inventory, scriptPanel, manual,
-    el("h3",{},icon("swap"),()=>de?saidGermanCopy["project-start.languages"]:"Languages"),languages,
-    el("div", {className: "language-pair"}, field(()=>de?saidGermanCopy["project-start.original_language"]:"Original language", source),
+    goals, videoConflict, captionHelp, el("h3",{className:"source-heading"},icon("text"),c("medium.source")),inventory, scriptPanel, manual,
+    el("h3",{},icon("swap"),c("medium.languages")),languages,
+    el("div", {className: "language-pair"}, field(c("medium.original"), source),
       button(icon("swap"), () => {
         [source.value, target.value] = [target.value, source.value];
         showDirection();
         updateSteps();
         source.focus();
       }, {"aria-label": c("swapLanguages"), title: c("swapLanguages")}),
-      field(()=>de?saidGermanCopy["project-start.target_language"]:"Target language", target)),
+      field(c("medium.target"), target)),
     otherLanguages,languageWarning,suggestions,
     direction, routeHint, submit);
-  const typeButtons=mediaChoices([...medium.options].slice(1).map(o=>[o.value,()=>o.value==="film"&&["de","en"].includes(document.documentElement.lang)?"Film / Video":o.value==="picturebook"?(de?saidGermanCopy["project-start.picture_book"]:"Picture book"):o.textContent]),
+  const typeButtons=mediaChoices([...medium.options].slice(1).map(o=>[o.value,()=>o.value==="film"&&["de","en"].includes(document.documentElement.lang)?"Film / Video":o.value==="picturebook"?t("medium.picture"):o.textContent]),
     c("startMedium"),id=>{
       if(medium.value!==id){medium.value=id;medium.onchange();}
     });
@@ -1821,7 +1816,7 @@ function browserStart(t, session, {request, confirm}) {
     ["projects",()=>de?saidGermanCopy["project-start.title"]:"Title",()=>medium.value ? work : typeButtons.firstElementChild],
     ["layers",()=>de?saidGermanCopy["project-start.goals"]:"Goals",()=>{goals.open=true;return goals.querySelector("summary");}],
     ["text",()=>de?saidGermanCopy["project-start.source_2"]:"Source",sourceTarget],
-    ["swap",()=>de?saidGermanCopy["project-start.languages"]:"Languages",()=>source.validity.valid && !target.validity.valid ? target : source]
+    ["swap",c("medium.languages"),()=>source.validity.valid && !target.validity.valid ? target : source]
   ];
   const links=steps.map(([symbol,title,resolve])=>{
     const value=el("small");

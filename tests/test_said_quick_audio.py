@@ -205,3 +205,247 @@ def test_folder_roles_and_reopen_labels(tmp_path):
         assert [row["role"] for row in job["rows"]] == ["Guard" if enabled else "",""]
         projects = quick.action(server,dict(action="list"))
         assert projects["labels"][job["id"]].startswith("Scene/Guard/01.wav · 0/2")
+
+
+def test_first_launch_audio_entry(tmp_path, monkeypatch):
+    from said.ui.server import make_server
+    pw = pytest.importorskip("playwright.sync_api")
+    import os
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles", "ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    setup = SimpleNamespace(needs_input=True, read_only=False)
+    with make_server({}, 0, model_setup=setup) as server, pw.sync_playwright() as driver:
+        server.disc = DiscSession(None, tmp_path)
+        server.disc.picker = True
+        browser = driver.chromium.launch(channel="msedge", args=["--disable-gpu", "--mute-audio"])
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            # A saved choice follows this site, even when the browser locale changes.
+            first = browser.new_context(locale="fr-CA")
+            page = first.new_page()
+            page.goto(server.url + "/?boot=" + server.boot)
+            pw.expect(page.locator("html")).to_have_attribute("lang","fr")
+            pw.expect(page.locator("#language")).to_have_value("auto")
+            page.locator("#language").select_option("es")
+            pw.expect(page.locator(".quick-audio legend")).to_have_text("Doblar audio")
+            page.reload()
+            pw.expect(page.locator("#language")).to_have_value("es")
+            saved = first.storage_state()
+            first.close()
+            context = browser.new_context(locale="ja-JP", storage_state=saved,
+                                          viewport={"width":390,"height":844})
+            page = context.new_page()
+            page.goto(server.url + "/")
+            pw.expect(page.locator("html")).to_have_attribute("lang","es")
+            page.locator("#language").select_option("auto")
+            pw.expect(page.locator("html")).to_have_attribute("lang","ja")
+            page.reload()
+            pw.expect(page.locator("#language")).to_have_value("auto")
+            pw.expect(page.locator("html")).to_have_attribute("lang","ja")
+            page.set_default_timeout(5000)
+            panel = page.locator(".quick-audio")
+            pw.expect(panel).to_be_in_viewport()
+            assert page.url.endswith("#/library")
+            import json
+            from said.ui.locales import interface_locales
+            for tag in (*interface_locales(),"de"):
+                catalog = Path(quick.__file__).parent/"i18n"/tag/"strings.json"
+                labels = json.loads(catalog.read_bytes())
+                page.locator("#language").select_option(tag)
+                pw.expect(panel.locator("legend")).to_have_text(labels["quick.title"])
+                pw.expect(panel.get_by_role("button",name=labels["quick.start"],exact=True)).to_be_disabled()
+                pw.expect(panel.get_by_role("button",name=labels["quick.files"],exact=True)).to_be_enabled()
+                assert panel.evaluate("el=>el.scrollWidth <= el.clientWidth + 1"), tag
+                assert "quick." not in panel.text_content()
+            pw.expect(panel.get_by_text("Stapel starten", exact=True)).to_be_visible()
+            panel.locator("summary").press("Enter")
+            pw.expect(panel.get_by_role("combobox", name="Original", exact=True)).to_be_visible()
+            panel.locator("summary").press("Enter")
+            pw.expect(panel.get_by_role("combobox", name="Original", exact=True)).to_be_hidden()
+            device = panel.get_by_role("combobox", name="Ger\u00e4t", exact=True)
+            panel.locator("summary").press("Enter")
+            pw.expect(device).to_have_value("auto")
+            device.select_option("vulkan")
+            calls = []
+            def render(server, setup, text, backend, current, ref):
+                calls.append(backend)
+                if backend == "vulkan" and len(calls) == 2:
+                    return {"error":"vulkan_unavailable"}, 409
+                return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+            monkeypatch.setattr(quick, "render_preview", render)
+            monkeypatch.setattr(quick, "recognize_recording",
+                                lambda d,a,l: ("Hallo","de") if l=="auto" else "Hallo")
+            folder = tmp_path/"Scene"
+            for name in ("Guard/a.wav","Guard/b.wav","Other/c.wav"):
+                path = folder/name
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(base64.b64decode(clip()))
+            panel.locator('input[type="checkbox"]').check()
+            panel.locator('input[webkitdirectory]').set_input_files(folder)
+            page.locator("#language").select_option("es")
+            pw.expect(panel.get_by_text("Iniciar lote",exact=True)).to_be_enabled()
+            pw.expect(panel.locator("output")).to_contain_text("Guard/b.wav")
+            page.locator("#language").select_option("de")
+            panel.get_by_text("Stapel starten",exact=True).press("Enter")
+            resume = panel.get_by_text("Mit CPU fortsetzen",exact=True)
+            pw.expect(resume).to_be_visible(timeout=15000)
+            assert calls == ["vulkan","vulkan"]
+            page.reload()
+            panel.locator("summary").press("Enter")
+            projects = panel.locator("details").first.locator("select").last
+            pw.expect(projects.locator("option")).to_have_count(2)
+            projects.select_option(index=1)
+            pw.expect(resume).to_be_visible()
+            pw.expect(device).to_have_value("vulkan")
+            resume.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("3 Aufnahmen",timeout=15000)
+            assert calls == ["vulkan","vulkan","cpu","cpu"]
+            pw.expect(device).to_have_value("cpu")
+            line = panel.locator("details").nth(1)
+            line.locator("summary").press("Enter")
+            apply = line.get_by_role("button",name="Originalstimme",exact=False)
+            pw.expect(apply).to_contain_text("Guard")
+            pw.expect(apply).to_contain_text("(1)")
+            apply.press("Enter")
+            pw.expect(line.locator("summary")).to_be_focused(timeout=15000)
+            assert calls == ["vulkan","vulkan","cpu","cpu","cpu"]
+            updated = quick.action(server,dict(action="open",id=projects.input_value()))
+            assert [r["voice"] for r in updated["rows"]] == [0,0,2]
+            assert [bool(r.get("previous_file")) for r in updated["rows"]] == [False,True,False]
+            target = line.locator("textarea").last
+            target.fill("Noch nicht gespeichert")
+            page.locator("#language").select_option("fr")
+            pw.expect(line.get_by_text("R\u00e9g\u00e9n\u00e9rer cette r\u00e9plique",exact=True)).to_be_visible()
+            pw.expect(target).to_have_value("Noch nicht gespeichert")
+            page.locator("#language").select_option("de")
+            line.get_by_text("Diese Zeile neu rendern",exact=True).press("Enter")
+            pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_enabled()
+            server.disc.picker = False
+            page.goto(server.url + "/")
+            page.wait_for_url("**/#/models")
+            pw.expect(panel).to_have_count(0)
+            from said.ui.project_create import BrowserProjects
+            server.browser_projects = BrowserProjects(tmp_path,server.workspaces,server.games)
+            server.model_setup = None
+            server.disc.picker = True
+            page.goto(server.url + "/#/projects")
+            page.reload()
+            for tag in interface_locales():
+                labels = json.loads((catalog.parent.parent/tag/"strings.json").read_bytes())
+                page.locator("#language").select_option(tag)
+                buttons = page.locator(".start-types")
+                for kind in ("audiobook","book","picturebook","comic","manga"):
+                    button = buttons.locator(f'button[value="{kind}"]')
+                    key = "picture" if kind=="picturebook" else kind
+                    pw.expect(button).to_contain_text(labels["medium."+key])
+                buttons.locator('button[value="game"]').press("Enter")
+                pw.expect(page.locator(".game-quick")).to_contain_text(labels["medium.sync"])
+                buttons.locator('button[value="film"]').click()
+                pw.expect(page.locator(".video-quick")).to_contain_text(labels["medium.videoDub"])
+                buttons.locator('button[value="book"]').click()
+                pw.expect(page.locator('input[accept*=".saidbook"]').first).to_be_attached()
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join()
+
+
+@pytest.mark.parametrize("failure,expected",[
+    ("vulkan_unavailable",["vulkan","vulkan","cpu","cpu"]),
+    ("model_not_ready",["vulkan","vulkan"]),
+    (None,["vulkan","vulkan","vulkan"]),
+])
+def test_auto_backend_after_native_preview(tmp_path,monkeypatch,failure,expected):
+    from said.native import runtime
+    server = SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    calls = []
+    def native(setup,text,*,backend,**kwargs):
+        calls.append(backend)
+        if failure and len(calls)>1 and backend=="vulkan":
+            raise RuntimeError(failure)
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000,backend=backend,
+                    engine='drama3',variant='test',model_sha256='0'*64,frame_budget=22)
+    monkeypatch.setattr(runtime,"render_selected",native)
+    monkeypatch.setattr(quick,"recognize_recording",lambda d,a,l: "Hallo")
+    assert quick.render_preview(server,server.model_setup,"Hallo","vulkan")[1]==200
+    assert server.last_speech_backend=="vulkan"
+    job=quick.action(server,dict(action="create",count=2,backend="auto",locale="de"))
+    key=job["id"]
+    for i in range(2):
+        quick.action(server,dict(action="add",id=key,revision=i,path=f"{i}.wav",audio=clip()))
+    opened=quick.action(server,dict(action="open",id=key))
+    assert (opened["backend"],opened["locale"])==("auto","de")
+    for i in range(2):
+        job=quick.action(server,dict(action="process",id=key,index=i,revision=i+2,backend="auto",locale="de"))
+        assert job["backend"]=="auto"
+        if failure=="model_not_ready":
+            assert job["rows"][i]["issue"]==failure
+            break
+        assert job["rows"][i]["take"]
+        assert job["rows"][i]["backend"]==expected[-1]
+    assert calls==expected
+
+
+def test_role_change_is_atomic_and_resumable(tmp_path,monkeypatch):
+    from said.native import runtime
+    server = SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    key = call("create",count=3,folder_roles=True)["id"]
+    for i,name in enumerate(("Guard/a.wav","Guard/b.wav","Other/c.wav")):
+        raw = base64.b64decode(clip()).replace(b"\x01\x10"*16000,bytes([i+1,16])*16000)
+        call("add",id=key,revision=i,path=name,audio=base64.b64encode(raw).decode())
+    def native(setup,text,*,backend,reference):
+        ref = reference
+        assert "effect" not in ref
+        if "voice_prompt" in ref:
+            assert ref["words"]=="Second" and ref["direction"]=="joy"
+            assert ref["pcm"] != ref["voice_prompt"]["pcm"]
+            args=runtime.reference_args(ref,tmp_path)
+            assert args[-1]=="First"
+            with wave.open(args[1],"rb") as stream:
+                assert stream.readframes(1)==bytes([1,16])
+            assert ref["words"]=="Second"
+            with pytest.raises(ValueError,match="invalid_reference"):
+                runtime.reference_args(dict(ref,voice_prompt=ref),tmp_path)
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000,backend=backend,
+                    engine="drama3",variant="test",model_sha256="0"*64,frame_budget=22)
+    monkeypatch.setattr(runtime,"render_selected",native)
+    monkeypatch.setattr(quick,"recognize_recording",lambda *args:"Hallo")
+    for i,source in enumerate(("First","Second","Third")):
+        job=call("process",index=i,id=key,revision=i+3,locale="en",backend="cpu",
+                 source=source,target="Hallo",direction="joy")
+    for rev,role in ((5,"Guard"),(6,""),(6,"Other")):
+        with pytest.raises(ValueError):
+            call("role_voice",id=key,revision=rev,index=0,role=role)
+    assert call("open",id=key)==job
+    call("role_voice",id=key,revision=6,index=0,role="Guard")
+    pending=call("open",id=key)["rows"]
+    assert pending[0]==job["rows"][0] and pending[2]==job["rows"][2]
+    assert pending[1]["issue"]=="voice_pending" and not pending[1]["take"]
+    assert pending[1]["previous_file"]==job["rows"][1]["take_file"]
+    done=call("process",id=key,revision=7,index=1,locale="auto",backend="cpu")["rows"]
+    assert done[1]["take"] and done[1]["voice"]==0 and done[1]["target"]=="Hallo"
+    assert done[1]["previous_file"]==pending[1]["previous_file"]
+    assert done[0]==pending[0] and done[2]==pending[2]
+
+
+def test_quick_audio_catalogs():
+    import json
+    import re
+    from said.ui.locales import interface_locales
+    ui = Path(quick.__file__).parent
+    source = (ui/"static/quick-audio.js").read_text(encoding="utf8")
+    keys = {"quick."+k for k in re.findall(r'\b(?:q|label)\("([A-Za-z]+)"',source)}
+    assert "quick.title" in keys and "quick.applyRole" in keys
+    for tag in interface_locales():
+        labels = json.loads((ui/"i18n"/tag/"strings.json").read_bytes())
+        assert {k for k in labels if k.startswith("quick.")} == keys, tag
+        for key in keys:
+            assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
+            expected = {"quick.applyRole":["count","role"], "quick.takes":["count"],
+                        "quick.saved":["count"]}.get(key,[])
+            assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
+        assert "CC BY-NC 4.0" in labels["quick.terms"]

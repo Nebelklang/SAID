@@ -311,6 +311,9 @@ function reverbMessage(job,l,t) {
 let playingPreview=null;
 import {voiceReference} from "./game-dialogues.js";
 
+import {dialogueHeader,downloadDialogueSheet,validDialogue,renderWav,writeFile} from "./mod-workspace.js";
+import {roleVoice} from "./role-voice.js";
+
 export function gameVoiceBatch(request, l){
   const device=speechDevice(l);
   const files=el("input",{type:"file",multiple:true,accept:".wav"});
@@ -325,6 +328,17 @@ export function gameVoiceBatch(request, l){
     el("label",{},l("Genauer Wortlaut","Exact transcript"),sourceText),
     el("label",{},l("Übersetzung","Translation"),targetText));
   const drafts=new Map();
+  const assignments=el("fieldset",{hidden:true});
+  const role=roleVoice(l,refreshAssignments);
+  function refreshAssignments(){
+    assignments.replaceChildren();assignments.hidden=true;
+    let voice;
+    try{voice=role.value;}catch{return;}
+    if(!voice||!files.files.length)return;
+    assignments.hidden=false;
+    assignments.append(el("legend",{},voice.role+l(" nur für"," only for")));
+    for(const f of files.files)assignments.append(el("label",{className:"inline"},el("input",{type:"checkbox",value:f.name}),f.name));
+  }
   function showLine(){
     const pair=drafts.get(files.files[pick.selectedIndex]?.name)||["",""];
     [sourceText.value,targetText.value]=pair;
@@ -334,43 +348,52 @@ export function gameVoiceBatch(request, l){
     drafts.set(files.files[pick.selectedIndex].name,[sourceText.value,targetText.value]);
   };
   files.onchange=()=>{
-    drafts.clear();table.value="";
+    drafts.clear();table.value="";refreshAssignments();
     pick.replaceChildren(...Array.from(files.files,(f,i)=>el("option",{value:String(i)},f.name)));
     inline.hidden=!files.files.length;showLine();status.textContent="";progress.hidden=issue.hidden=true;
   };
-  table.onchange=()=>{inline.hidden=!!table.files.length||!files.files.length;};
+  table.onchange=()=>{
+    inline.hidden=!!table.files.length||!files.files.length;
+    status.textContent="";
+    progress.hidden=issue.hidden=true;
+    issue.replaceChildren();
+  };
   let stop=false,running=false;
   const pause=button(l("Nach dieser Zeile stoppen","Stop after this line"),()=>{stop=true;pause.disabled=true;},{hidden:true});
   const example=button(l("Textvorlage speichern","Save template"),()=>{
     const names=Array.from(files.files,f=>f.name);
     if(!names.length){status.textContent=l("Wähle zuerst WAV-Dateien.","Choose WAV files first.");return;}
     if(names.some(n=>/^[=+@-]|[\t\r\n]/.test(n))){status.textContent=l("Bitte Sonderzeichen am Dateianfang entfernen.","Remove special filename prefixes.");return;}
-    downloadBlob("SAID.tsv",new Blob(["\ufeffDatei\tOriginal\tZiel\n"+names.map(n=>n+"\t\t").join("\n")],{type:"text/tab-separated-values"}));
+    if(!downloadDialogueSheet("SAID.tsv",dialogueHeader,names.map(n=>n+"\t\t")))
+      status.textContent=l("Tabelle über 8 MiB. Weniger Dateien wählen.","Sheet exceeds 8 MiB. Select fewer files.");
   });
   const start=button(l("Prüfen und Ausgabeordner wählen","Check and choose output folder"),async()=>{
     if(running)return;
     const sheet=table.files[0], list=Array.from(files.files);
     if(!list.length||sheet?.size>8*1024*1024){status.textContent=l("Wähle WAVs und eine ausgefüllte TSV-Datei bis 8 MB.","Choose WAVs and a completed TSV file up to 8 MB.");return;}
     stop=false;running=true;
-    inline.disabled=files.disabled=table.disabled=start.disabled=example.disabled=true;
+    role.panel.inert=device.disabled=assignments.disabled=inline.disabled=files.disabled=table.disabled=start.disabled=example.disabled=true;
     issue.hidden=true;issue.replaceChildren();
     let done=0,folder="",current="";
     try{
-      const data=sheet?await sheet.text():"Datei\tOriginal\tZiel\n"+list.map(f=>[f.name,...(drafts.get(f.name)||[])].join("\t")).join("\n");
+      const data=sheet?await sheet.text():dialogueHeader+"\n"+list.map(f=>[f.name,...(drafts.get(f.name)||[])].join("\t")).join("\n");
       const lines=data.replace(/^\uFEFF/,"").split(/\r?\n/).filter(v=>v.trim());
       const jobs=new Map();
       const invalid=l("Prüfe Dateinamen, Original und Ziel in Zeile ","Check filename, original and target on row ");
-      if(lines.shift()!=="Datei\tOriginal\tZiel")throw Error(l("Bitte die Kopfzeile der Vorlage beibehalten.","Keep the template header."));
+      if(lines.shift()!==dialogueHeader)throw Error(l("Bitte die Kopfzeile der Vorlage beibehalten.","Keep the template header."));
       const byName=new Map(list.map(f=>[f.name,f]));
       const seen=new Set();
       for(const [i,line] of lines.entries()){
         const [name,source,target,...extra]=line.split("\t");
         const file=byName.get(name);
-        if(!file||!source?.trim()||!target?.trim()||source.length>400||target.length>400||extra.length||
-           /[<>\[\]\0]/.test(source+target)||!/^([^\\/:*?"<>|]+)\.wav$/i.test(name)||seen.has(name.toLowerCase()))throw Error(invalid+(i+2));
+        if(!file||!validDialogue(source,target)||extra.length||
+           !/^([^\\/:*?"<>|]+)\.wav$/i.test(name)||seen.has(name.toLowerCase()))throw Error(invalid+(i+2));
         jobs.set(name,{file,source,target});seen.add(name.toLowerCase());
       }
       if(jobs.size!==list.length)throw Error(l("Für jede WAV wird genau eine Zeile benötigt.","Provide exactly one row per WAV."));
+      const cast=role.value;
+      const assigned=new Set([...assignments.querySelectorAll("input:checked")].map(c=>c.value));
+      if(cast&&!assigned.size)throw Error(l("Wähle die Dateien für diese Rolle.","Select files for this role."));
       if(!window.showDirectoryPicker)throw Error(l("Öffne SAID lokal in Edge oder Chrome.","Open SAID locally in Edge or Chrome."));
       const parent=await window.showDirectoryPicker({mode:"readwrite"});
       folder="SAID-"+crypto.randomUUID();
@@ -381,13 +404,9 @@ export function gameVoiceBatch(request, l){
         if(stop||!panel.isConnected)break;
         current=name;
         status.textContent=(done+1)+" / "+jobs.size+" · "+name;
-        const voice=await voiceReference(file,source.trim(),true,null);
-        const result=await request("/api/drama-preview",{...voice,text:target.trim(),backend:device.value});
-        if(!result.audio||!result.samples||result.reached_limit)throw Error(l("Satzende prüfen.","Check line ending."));
-        const raw=Uint8Array.from(atob(result.audio),c=>c.charCodeAt(0));
-        const stream=await (await dest.getFileHandle(name,{create:true})).createWritable();
-        try{await stream.write(raw);await stream.close();}catch(e){await stream.abort().catch(()=>{});throw e;}
-        if(result.samples*1000>result.rate*result.window_ms){
+        const {raw,late}=await renderWav(request,l,file,source,target,assigned.has(name)?cast:null,device.value);
+        await writeFile(dest,name,raw);
+        if(late){
           issue.hidden=false;issue.append(el("li",{},name+" · "+l("Tempo und Länge prüfen","Review timing")));
         }
         progress.value=++done;
@@ -397,14 +416,14 @@ export function gameVoiceBatch(request, l){
       const reason=e.name==="AbortError"?l("Abgebrochen","Cancelled"):e.message==="invalid_reference"?l("WAV mit 1 bis 5 Sekunden Sprache wählen.","Choose a 1 to 5 second WAV."):e.message==="model_not_ready"?l("Drama 3 unter Modelle einrichten prüfen.","Check Drama 3 under Models."):e.message;
       status.textContent=[current,reason,folder&&done+" / "+list.length+" · "+folder].filter(Boolean).join(" · ");
     }finally{
-      running=false;pause.hidden=true;inline.disabled=files.disabled=table.disabled=start.disabled=example.disabled=false;
+      running=false;pause.hidden=true;role.panel.inert=device.disabled=assignments.disabled=inline.disabled=files.disabled=table.disabled=start.disabled=example.disabled=false;
     }
   });
   const panel=el("details",{className:"game-voice-batch stack"},
     el("summary",{},l("Weitere Optionen · eigene WAVs","More options · separate WAVs")),
     el("small",{},l("Kein Video nötig. Verwende freigegebene Stimmen und bereits übersetzte Texte. Drama 3 läuft lokal. Lass diesen Tab offen.","No video needed. Use authorized voices and translated lines. Drama 3 runs locally. Keep this tab open.")),
     el("label",{},l("1 · Originalaufnahmen (je 1 bis 5 Sekunden, bis 4 MB)","1 · Original recordings (1 to 5 seconds each, up to 4 MB)"),files),
-    field(l("Gerät","Device"),device),inline,el("details",{},el("summary",{},l("Alternativ eine Tabelle verwenden","Or use a spreadsheet")),example,el("small",{},l("Öffne die Vorlage in einer Tabelle. Trage Original und Übersetzung pro Datei ein. Als UTF-8 mit Tabulatoren speichern.","Fill in the original and translation for each file. Save as UTF-8 tab-separated text.")),
+    field(l("Ger\u00e4t","Device"),device),inline,role.panel,assignments,el("details",{},el("summary",{},l("Alternativ eine Tabelle verwenden","Or use a spreadsheet")),example,el("small",{},l("Öffne die Vorlage in einer Tabelle. Trage Original und Übersetzung pro Datei ein. Als UTF-8 mit Tabulatoren speichern.","Fill in the original and translation for each file. Save as UTF-8 tab-separated text.")),
     el("label",{},l("2 · Ausgefüllte Vorlage","2 · Completed template"),table),el("small",{},l("Die Tabelle hat Vorrang. Leere die Auswahl für direkte Eingabe.","The table takes priority. Clear the file selection for manual entry."))),
     el("small",{},l("3 · SAID legt einen neuen Unterordner an. Jede fertige WAV bleibt erhalten. Prüfe alle Takes vor dem Einbau.","3 · SAID creates a new subfolder. Each completed WAV is saved. Review takes before installing.")),
     start,pause,progress,status,issue);

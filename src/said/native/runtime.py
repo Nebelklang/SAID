@@ -228,9 +228,7 @@ def guide_delivery(reference, pcm, rate, output, plan):
         stream.writeframes(np.rint(wet*32767).astype("<i2").tobytes())
 
 
-def reference_args(reference, work):
-    if reference is None:
-        return []
+def _reference_pcm(reference):
     if not isinstance(reference, dict) or set(reference)-{"scene","anchor","window_ms","target_locale","direction"} != {"pcm", "words"} or type(reference.get("scene",False)) is not bool:
         raise ValueError("invalid_reference")
     if reference.get("direction","auto") not in DIRECTIONS:
@@ -255,6 +253,21 @@ def reference_args(reference, work):
         raise ValueError("invalid_reference") from exc
     if not 32000 <= len(raw) <= (480000 if reference.get("scene") else 160000) or len(raw)%2 or not any(raw):
         raise ValueError("invalid_reference")
+    return raw
+
+
+def reference_args(reference, work):
+    if reference is None:
+        return []
+    # The scene drives timing and delivery. Only the voice prompt follows the role.
+    if isinstance(reference,dict) and "voice_prompt" in reference:
+        scene = reference.copy()
+        reference = scene.pop("voice_prompt")
+        _reference_pcm(scene)
+        if not scene.get("scene"):
+            raise ValueError("invalid_reference")
+    raw = _reference_pcm(reference)
+    words = reference["words"]
     path = Path(work)/"reference.wav"
     with wave.open(str(path),"wb") as stream:
         stream.setparams((1,2,16000,0,"NONE","NONE"))
@@ -472,7 +485,7 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
                     raise ValueError("invalid_reference")
                 cmd.extend(reference_args(reference, work))
                 spoken, plan = scene_direction(reference, line["spoken"])
-                if plan.get("anchor_used") and plan.get("automatic_anchor"):
+                if "voice_prompt" not in reference and plan.get("anchor_used") and plan.get("automatic_anchor"):
                     phrase = plan["automatic_anchor"][0]
                     idx = cmd.index("--reference-text")+1
                     cmd[idx] = cmd[idx].replace(phrase,"<whisper>"+phrase+"</whisper>",1)

@@ -57,7 +57,7 @@ def status():
 
 
 @contextmanager
-def session(workspaces, port, *, language="de", process_controls=None, gpu_status_provider=None,
+def session(workspaces, port, *, language="auto", process_controls=None, gpu_status_provider=None,
             model_status_provider=None, project_creation=None, preview_binding=None, assistant=None, discovery_port=None,
             chapter_binding=None, games=None, take_binding=None, model_setup=None):
     root = data_dir()

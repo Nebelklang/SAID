@@ -29,16 +29,15 @@ def test_take_reopens_with_reference_during_processing_failure(tmp_path,monkeypa
     with make_server({},0) as server, pw.sync_playwright() as driver:
         server.browser_projects = BrowserProjects(tmp_path,server.workspaces,server.games)
         server.sound_studio = SoundStudio(tmp_path)
-        browser = driver.chromium.launch(channel="msedge",headless=True)
+        browser = driver.chromium.launch(channel="msedge",headless=True,args=["--disable-gpu","--mute-audio"])
         worker = threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
         try:
-            context = browser.new_context()
+            context = browser.new_context(locale="de-DE")
             def create():
                 page = context.new_page()
                 page.set_default_timeout(6000)
-                page.goto(server.url+("/?boot="+server.boot if server.boot else "/"))
-                page.evaluate("location.hash='#/projects'")
+                page.goto(server.url+("/?boot="+server.boot if server.boot else "/")+"#/projects")
                 page.locator("button[value=game]").first.click()
                 page.locator(".local-take-open").first.click()
                 return page,page.locator("dialog.local-take-editor")
@@ -67,10 +66,13 @@ def test_take_reopens_with_reference_during_processing_failure(tmp_path,monkeypa
             assert saved()["voice"]==data["voice"]
             dlg.get_by_text("Ganzen Take speichern",exact=True).click()
             pw.expect(dlg).to_contain_text("Stimmverarbeitung zuerst abschließen")
+            context.close()
         finally:
-            browser.close()
-            server.shutdown()
-            worker.join(5)
+            try:
+                browser.close()
+            finally:
+                server.shutdown()
+                worker.join(5)
 
 
 def test_saved_local_gguf_rechecked_and_replaced(tmp_path, monkeypatch):
@@ -553,6 +555,7 @@ def test_game_batch_without_video(tmp_path, monkeypatch):
     calls = []
     def reply(route):
         data = route.request.post_data_json
+        assert data["backend"]=="vulkan"
         assert data["reference"]["scene"]
         calls.append(data["text"])
         route.fulfill(json=dict(audio=base64.b64encode(wav).decode(),samples=16000,rate=16000,window_ms=1000))
@@ -561,11 +564,11 @@ def test_game_batch_without_video(tmp_path, monkeypatch):
         route.fulfill(response=response,json={**response.json(),"model_setup":True})
     with make_server({},0) as server,pw.sync_playwright() as driver:
         server.browser_projects=BrowserProjects(tmp_path,server.workspaces,server.games)
-        browser=driver.chromium.launch(channel="msedge",headless=True)
+        browser=driver.chromium.launch(channel="msedge",headless=True,args=["--disable-gpu","--mute-audio"])
         worker=threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
         try:
-            page=browser.new_page(viewport={"width":390,"height":844})
+            page=browser.new_page(locale="de-DE",viewport={"width":390,"height":844})
             page.set_default_timeout(6000)
             page.add_init_script("window.showDirectoryPicker=()=>navigator.storage.getDirectory()")
             page.route("**/api/session",session)
@@ -580,7 +583,8 @@ def test_game_batch_without_video(tmp_path, monkeypatch):
             for name in ("A.wav","B.wav"):
                 data = "Datei\tOriginal\tZiel\nA.wav\tHello\tHallo\n"+name+"\tYes\tJa"
                 panel.locator("input[type=file]").last.set_input_files(dict(name="x.tsv",mimeType="text/plain",buffer=data.encode()))
-                panel.locator("button").nth(1).click()
+                panel.get_by_role("combobox",name="Ger\u00e4t",exact=True).select_option("vulkan")
+                panel.get_by_role("button",name="Pr\u00fcfen und Ausgabeordner w\u00e4hlen",exact=True).click()
                 if name=="A.wav":
                     assert not calls
                     assert "3" in panel.locator("[role=status]").inner_text()

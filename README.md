@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a4** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a5** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -108,6 +108,19 @@ panel, then choose **Start batch**. SAID detects the source language per clip
 and prepares German takes. Use Details to select a language or device, or
 use the immediate parent folders as role names. Each clip keeps its own voice
 reference until you choose another. Use recordings you have permission to dub.
+
+To use one recording as the voice for a role, open that recording and choose
+**Use original voice**. Review the role name and affected count first. This
+applies to matching role names across the batch, including other folders.
+Only changed lines are queued. Their original audio still guides timing and
+delivery. The previous take remains available for comparison.
+
+**Auto** uses the last successful speech device in this server session or
+starts on CPU. If Vulkan is unavailable, Auto retries on CPU. An explicit
+Vulkan choice pauses the batch and offers **Resume on CPU**. The interface
+language is independent of the source language and German output. Select
+**Automatic** to follow the browser language. A manual selection is saved
+in this browser for the current site and takes priority on the next visit.
 
 You can add up to 500 WAV, FLAC, MP3, OGG, M4A or OPUS clips, each 1 to 15
 seconds long and up to 5 MiB. Keep the tab open during processing. If a model

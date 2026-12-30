@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a14** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a15** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -107,13 +107,23 @@ Open **Dub audio** on the local start page. Drop files or a folder onto the
 panel, then choose **Start batch**. SAID detects the source language per clip
 and prepares German takes. Use Details to select a language or device, or
 use the immediate parent folders as role names. Each clip keeps its own voice
-reference until you choose another. Use recordings you have permission to dub.
+reference by default. Use recordings you have permission to dub.
+
+If each folder contains one character, enable folder roles and **One voice
+reference per folder**. Later clips reuse the first successful recording in
+that exact folder for the same role. Folders with the same name under
+different scenes stay separate. You can still change any line’s reference.
 
 To use one recording as the voice for a role, open that recording and choose
 **Use original voice**. Review the role name and affected count first. This
 applies to matching role names across the batch, including other folders.
 Only changed lines are queued. Their original audio still guides timing and
 delivery. The previous take remains available for comparison.
+
+When you edit the original transcript of a voice reference, SAID shows how
+many other takes use it. Saving the correction queues those takes for the
+next batch run and keeps the previous versions for comparison. Changing
+only the German translation or direction leaves the other takes intact.
 
 **Auto** uses the last successful speech device in this server session or
 starts on CPU. If Vulkan is unavailable, Auto retries on CPU. An explicit

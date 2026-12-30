@@ -205,6 +205,11 @@ def retire_take(row):
     row.update(take=False,delivery="")
 
 
+def queue_voice(row, index):
+    retire_take(row)
+    row.update(voice=index,issue="voice_pending")
+
+
 def assign_role_voice(rows, index, role):
     speaker = rows[index]
     if (not isinstance(role,str) or not role.strip() or role != speaker.get("role")
@@ -212,8 +217,7 @@ def assign_role_voice(rows, index, role):
         raise ValueError("invalid_selection")
     for pos, row in enumerate(rows):
         if row.get("role") == role and row.get("voice",pos) != index:
-            retire_take(row)
-            row.update(voice=index,issue="voice_pending")
+            queue_voice(row,index)
 
 
 def check_pronunciation(disc, row, raw):
@@ -231,11 +235,27 @@ def check_pronunciation(disc, row, raw):
         row["issue"] = "pronunciation_review"
 
 
+def folder_reference(doc, index):
+    row = doc["rows"][index]
+    if not doc.get("folder_voice") or not row.get("role"):
+        return index
+    parent = Path(row["path"]).parent
+    if parent == Path("."):
+        return index
+    for pos,candidate in enumerate(doc["rows"]):
+        if (candidate.get("take") and candidate.get("source") and candidate.get("voice")==pos
+                and candidate.get("role")==row["role"] and Path(candidate["path"]).parent==parent):
+            return pos
+    return index
+
+
 def process(server, root, doc, i, data):
     row = doc["rows"][i]
     disc = server.disc
     from ..native.runtime import DIRECTIONS
     voice = data.get("voice",row.get("voice",i))
+    if "voice" not in data and "voice" not in row and data.get("role",row.get("role"))==row.get("role"):
+        voice = folder_reference(doc,i)
     effect = data.get("effect",row.get("effect","none"))
     if effect not in ("none",*EFFECTS):
         raise ValueError("invalid_selection")
@@ -388,6 +408,8 @@ def action(server, data):
         folder.mkdir(parents=True)
         doc = dict(id=key,written_at=now(),count=data["count"],locale=locale,backend=backend,revision=0,rows=[],output=str(folder/"Output"),
                    folder_roles=data.get("folder_roles") is True)
+        if doc["folder_roles"] and data.get("folder_voice") is True:
+            doc["folder_voice"] = True
         if selection is not None:
             doc["selection"] = selection
         write_receipt(folder/"project.json",doc,create_only=True)
@@ -404,6 +426,7 @@ def action(server, data):
         rows = doc["rows"]
         if op == "open":
             return doc
+        linked = []
         if data.get("revision") != doc["revision"]:
             raise ValueError("stale")
         if op == "export":
@@ -428,6 +451,7 @@ def action(server, data):
                 return {"audio":base64.b64encode(decode(raw) if data["kind"]=="source" else raw).decode()}
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
+            old_prompt = (rows[i].get("source_hash"),rows[i].get("source"))
             if op == "role_voice":
                 assign_role_voice(rows,i,data["role"])
             elif op == "repair":
@@ -455,6 +479,12 @@ def action(server, data):
                     process(server,folder,doc,i,data)
             else:
                 raise ValueError("incomplete")
+            # Other takes use this clip's original PCM and transcript, never its translation.
+            if old_prompt != (rows[i].get("source_hash"),rows[i].get("source")):
+                for pos,other in enumerate(rows):
+                    if pos!=i and other.get("take") and other.get("voice")==i:
+                        queue_voice(other,i)
+                        linked.append(dict(index=pos,row=other))
         if len(rows)==doc["count"]:
             doc.pop("selection",None)
         doc["revision"] += 1
@@ -462,7 +492,7 @@ def action(server, data):
         if data.get("compact") is True and op in ("add","process","check_take","repair"):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
-                        locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"))
+                        locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked)
         return doc
 
 

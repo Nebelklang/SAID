@@ -170,6 +170,14 @@ export function quickAudio(request,t,setupView){
 
   const choice=items=>el("select",{},items.map(([value,name])=>el("option",{value},name)));
   const folderRoles=el("input",{type:"checkbox"});
+  const folderVoice=el("input",{type:"checkbox"});
+  const shareVoice=el("label",{hidden:true},folderVoice," ",label("folderVoice"));
+  function updateFolderOptions(){
+    folderRoles.disabled=folderVoice.disabled=!!doc;
+    shareVoice.hidden=!folderRoles.checked;
+    if(!folderRoles.checked)folderVoice.checked=false;
+  }
+  folderRoles.onchange=updateFolderOptions;
   const device=speechDevice(()=>label("device"));
   device.prepend(el("option",{value:"auto",selected:true},label("autoDevice")));
   const sourceLanguages=["de","en","fr","es","it","ja","ko","zh","pt","nl","pl"].map(code=>
@@ -198,7 +206,12 @@ export function quickAudio(request,t,setupView){
     const change=await api({...fields,action,id:doc.id,revision:doc.revision,compact:true});
     if(change.id!==doc.id||change.revision!==doc.revision+1||change.index!==index||
        change.row?.path!==(action==="add"?fields.path:doc.rows[index].path))throw Error(q("exportStale"));
+    const linked=change.linked||[];
+    if(!Array.isArray(linked)||linked.some(({index:pos,row})=>
+        !Number.isInteger(pos)||pos===index||doc.rows[pos]?.path!==row?.path||
+        row?.voice!==index||row.issue!=="voice_pending"||row.take))throw Error(q("exportStale"));
     doc.rows[index]=change.row;
+    for(const entry of linked)doc.rows[entry.index]=entry.row;
     Object.assign(doc,{revision:change.revision,locale:change.locale,backend:change.backend});
   }
   const start=button(label("start"),()=>run(async()=>{
@@ -230,9 +243,9 @@ export function quickAudio(request,t,setupView){
           throw Error(q("exportStale"));
         doc=saved;
       }else{
-        doc=await api({action:"create",count:files.length,selection,backend:device.value,locale:language.value,folder_roles:folderRoles.checked});
+        doc=await api({action:"create",count:files.length,selection,backend:device.value,locale:language.value,folder_roles:folderRoles.checked,folder_voice:folderVoice.checked});
         projects.add(new Option(selection[0].path+" · 0/"+doc.count+" · "+doc.id.slice(0,6),doc.id,true,true));
-        folderRoles.disabled=true;
+        updateFolderOptions();
       }
       for(const {file,path} of files.slice(doc.rows.length)){
         if(stop)return;
@@ -333,7 +346,10 @@ export function quickAudio(request,t,setupView){
       if(sorted.length!==doc.count||(doc.selection||doc.rows).some((row,i)=>row.path!==sorted[i].path)){
         throw Error(q("reselect"));
       }
-    }else{projects.value="";doc=null;noncommercial=false;}
+    }else{
+      if(doc)folderVoice.checked=false;
+      projects.value="";doc=null;noncommercial=false;
+    }
     resetOffer();
     if(!files.length)clearSkipped();
     files=sorted;
@@ -348,7 +364,7 @@ export function quickAudio(request,t,setupView){
     }
     assistance.hidden=setup.hidden=true;
     resetExport();
-    folderRoles.disabled=!!doc;
+    updateFolderOptions();
     clearRows();
     review.hidden=true;review.replaceChildren();
     flagDraft(panel,!!files.length);
@@ -359,11 +375,23 @@ export function quickAudio(request,t,setupView){
   }
   // Drafts belong to the open batch only. Never persist dialogue in browser storage.
   const drafts=new Map();
+  function editOrder(){
+    // Render an edited voice prompt before the lines that use it.
+    const order=[],seen=new Set();
+    function visit(index){
+      if(seen.has(index)||!drafts.has(index))return;
+      seen.add(index);
+      visit(Number(drafts.get(index).voice));
+      order.push(index);
+    }
+    [...drafts.keys()].sort((a,b)=>a-b).forEach(visit);
+    return order;
+  }
   const renderEdited=button(label("renderEdited"),()=>run(async()=>{
     stop=false;cancel.hidden=false;
     let current;
     try{
-      for(const index of [...drafts.keys()].sort((a,b)=>a-b)){
+      for(const index of editOrder()){
         if(stop)break;
         current=index;
         note.textContent=(index+1)+" / "+doc.count+" · "+doc.rows[index].path;
@@ -403,9 +431,12 @@ export function quickAudio(request,t,setupView){
     clearRows();
     review.hidden=true;review.replaceChildren();
     assistance.hidden=true;
-    folderRoles.disabled=!!doc;
+    if(doc){
+      folderRoles.checked=!!doc.folder_roles;
+      folderVoice.checked=!!doc.folder_voice;
+    }
+    updateFolderOptions();
     if(!doc){note.textContent="";return;}
-    folderRoles.checked=!!doc.folder_roles;
     if(doc.rows.length&&projects.selectedIndex>0)
       projects.options[projects.selectedIndex].text=doc.rows[0].path+" · "+doc.rows.filter(x=>x.take).length+"/"+doc.count+" · "+doc.id.slice(0,6);
     const count=doc.rows.filter(x=>x.take).length;
@@ -502,6 +533,9 @@ export function quickAudio(request,t,setupView){
         const initial=values();
         const draft=drafts.get(index);
         if(draft)for(const [key,value] of Object.entries(draft))fields[key].value=value;
+        const linked=doc.rows.filter((other,pos)=>pos!==index&&other.take&&other.voice===index).length;
+        const warning=el("strong",{hidden:!linked||source.value.trim()===initial.source},
+          ()=>q("linked",{count:linked}));
         const save=button(label("render"),()=>run(async()=>{
           await renderEdit(index,values());
           refreshEdits(index);
@@ -509,6 +543,7 @@ export function quickAudio(request,t,setupView){
         const discard=button(label("discard"),()=>{drafts.delete(index);refreshEdits(index);},{hidden:!draft});
         for(const node of Object.values(fields))node.oninput=()=>{
           const edit=values();
+          warning.hidden=!linked||edit.source.trim()===initial.source;
           const changed=Object.keys(fields).some(key=>edit[key]!==initial[key]);
           if(changed)drafts.set(index,edit);else drafts.delete(index);
           marker.hidden=discard.hidden=!changed;
@@ -528,7 +563,7 @@ export function quickAudio(request,t,setupView){
           row.previous_file&&play(label("previous"),"previous"),player,
           (row.take||row.previous_file)&&el("label",{},sync," ",label("samePosition"))),
           field(label("clipLanguage"),source_locale),el("small",{},label("keepText")),
-          field(label("original"),source),field(label("german"),target),
+          field(label("original"),source),warning,field(label("german"),target),
           el("div",{className:"row"},field(label("role"),role),field(label("voice"),voice),field(label("effect"),effect),field(label("direction"),direction),save,discard,applyRole));
       };
       rows.append(item);
@@ -548,6 +583,7 @@ export function quickAudio(request,t,setupView){
     resetOffer();
     clearSkipped();
     noncommercial=false;setup.hidden=true;
+    if(!doc)folderVoice.checked=false;
     language.value=doc?.locale||"auto";
     device.value=doc?.backend||"auto";
     show();
@@ -559,7 +595,7 @@ export function quickAudio(request,t,setupView){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ 500"),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),projects)),note,offer,excluded,review,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects)),note,offer,excluded,review,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
     e.preventDefault();

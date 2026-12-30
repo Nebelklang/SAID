@@ -388,6 +388,35 @@ def test_folder_roles_and_reopen_labels(tmp_path):
         assert projects["labels"][job["id"]].startswith("Scene/Guard/01.wav · 0/2")
 
 
+def test_folder_voice_is_scoped_and_overridable(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    prompts=[]
+    def render(server,setup,text,backend,current,ref):
+        prompts.append(ref.get("voice_prompt",{}).get("words"))
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"render_preview",render)
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Hallo")
+    names=("A/Guard/1.wav","A/Guard/2.wav","B/Guard/1.wav","B/Guard/2.wav",
+           "C.wav","D.wav","A/Guard/3.wav","A/Guard/4.wav")
+    for labels,share in ((False,True),(True,False),(True,True)):
+        prompts.clear()
+        key=call("create",count=len(names),folder_roles=labels,folder_voice=share)["id"]
+        for i,name in enumerate(names):
+            call("add",id=key,revision=i,path=name,audio=clip())
+        for i in range(len(names)):
+            extra={"voice":i} if i==6 else {}
+            call("process",index=i,id=key,revision=len(names)+i,locale="en",backend="cpu",
+                 source=f"Line {i}",target="Hallo",**extra)
+        saved=call("open",id=key)
+        if labels and share:
+            assert [r["voice"] for r in saved["rows"]]==[0,0,2,2,4,5,6,0]
+            assert prompts==[None,"Line 0",None,"Line 2",None,None,None,"Line 0"]
+        else:
+            assert prompts==[None]*len(names)
+
+
 def test_selection_binds_unfinished_files(tmp_path):
     import hashlib
     server = SimpleNamespace(disc=DiscSession(None,tmp_path))
@@ -489,7 +518,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 path = folder/name
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes(base64.b64decode(clip()))
-            panel.locator('input[type="checkbox"]').check()
+            panel.get_by_role("checkbox",name="Unterordner als Rollennamen").check()
             (folder/"Notes.txt").write_text("Production notes",encoding="utf8")
             (folder/"empty.wav").touch()
             with (folder/"large.ogg").open("wb") as stream:
@@ -729,6 +758,25 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert checked["rows"][1:]==latest["rows"][1:]
             pw.expect(jump.locator("option")).to_have_count(2)
             pw.expect(jump.locator("option").last).to_contain_text("Guard/b.wav")
+            if not line.evaluate("node=>node.open"):
+                line.locator("summary").press("Enter")
+            source_edit=line.locator("textarea").first
+            old_words=source_edit.input_value()
+            source_edit.fill("Korrigierter Originaltext")
+            warning=line.get_by_text("Stimmvorlage geändert. Weitere Aufnahmen zum Neuberechnen (1)")
+            pw.expect(warning).to_be_visible()
+            source_edit.fill(old_words)
+            pw.expect(warning).to_be_hidden()
+            source_edit.fill("Korrigierter Originaltext")
+            line.get_by_text("Diese Zeile neu rendern",exact=True).press("Enter")
+            pw.expect(second.locator("summary")).to_contain_text("Neue Stimme vorgemerkt")
+            pw.expect(panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren")).to_be_hidden()
+            assert len(calls)==10
+            start.press("Enter")
+            pw.expect(output).to_contain_text("Exports")
+            refreshed=quick.action(server,dict(action="open",id=projects.input_value()))
+            assert len(calls)==11 and refreshed["rows"][2]==checked["rows"][2]
+            assert refreshed["rows"][1]["previous_file"]==checked["rows"][1]["take_file"]
             # A damaged middle clip must not strand the rest of the batch.
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             monkeypatch.setattr(quick,"recognize_recording",
@@ -743,7 +791,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             broken_id = projects.input_value()
             before = quick.action(server,dict(action="open",id=broken_id))
             assert [r["take"] for r in before["rows"]]==[True,False,True]
-            assert len(calls)==11
+            assert len(calls)==13
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             projects.select_option(broken_id)
@@ -764,8 +812,28 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(output).to_contain_text("Exports",timeout=15000)
             after = quick.action(server,dict(action="open",id=broken_id))
             pw.expect(broken.locator("summary")).to_contain_text("Korrigierte Quelle")
-            assert len(calls)==12 and (Path(output.text_content())/"bad.wav").is_file()
+            assert len(calls)==14 and (Path(output.text_content())/"bad.wav").is_file()
             assert all(before["rows"][i]==after["rows"][i] for i in (0,2))
+            panel.get_by_role("button",name="Auswahl leeren").press("Enter")
+            roles=panel.get_by_role("checkbox",name="Unterordner als Rollennamen")
+            roles.check()
+            share=panel.get_by_role("checkbox",name="Eine Stimmvorlage pro Ordner")
+            pw.expect(share).not_to_be_checked()
+            share.press("Space")
+            picker.set_input_files(folder/"Guard")
+            start.press("Enter")
+            pw.expect(output).to_contain_text("Exports",timeout=15000)
+            shared_id=projects.input_value()
+            shared=quick.action(server,dict(action="open",id=shared_id))
+            assert [r["voice"] for r in shared["rows"]]==[0,0]
+            page.reload()
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            projects.select_option(shared_id)
+            pw.expect(share).to_be_checked()
+            pw.expect(share).to_be_disabled()
+            panel.get_by_role("button",name="Auswahl leeren").press("Enter")
+            pw.expect(share).to_be_enabled()
+            pw.expect(share).not_to_be_checked()
             server.disc.picker = False
             page.goto(server.url + "/")
             page.wait_for_url("**/#/models")
@@ -848,7 +916,7 @@ def test_role_change_is_atomic_and_resumable(tmp_path,monkeypatch):
             assert ref["words"]=="Second" and ref["direction"]=="joy"
             assert ref["pcm"] != ref["voice_prompt"]["pcm"]
             args=runtime.reference_args(ref,tmp_path)
-            assert args[-1]=="First"
+            assert args[-1]==expected_prompt
             with wave.open(args[1],"rb") as stream:
                 assert stream.readframes(1)==bytes([1,16])
             assert ref["words"]=="Second"
@@ -858,6 +926,7 @@ def test_role_change_is_atomic_and_resumable(tmp_path,monkeypatch):
                     engine="drama3",variant="test",model_sha256="0"*64,frame_budget=22)
     monkeypatch.setattr(runtime,"render_selected",native)
     monkeypatch.setattr(quick,"recognize_recording",lambda *args:"Hallo")
+    expected_prompt="First"
     for i,source in enumerate(("First","Second","Third")):
         job=call("process",index=i,id=key,revision=i+3,locale="en",backend="cpu",
                  source=source,target="Hallo",direction="joy")
@@ -874,6 +943,23 @@ def test_role_change_is_atomic_and_resumable(tmp_path,monkeypatch):
     assert done[1]["take"] and done[1]["voice"]==0 and done[1]["target"]=="Hallo"
     assert done[1]["previous_file"]==pending[1]["previous_file"]
     assert done[0]==pending[0] and done[2]==pending[2]
+    # The reference uses the original words, not the German line or its direction.
+    same=call("process",id=key,revision=8,index=0,locale="en",backend="cpu",
+              source="  First  ",target="Hallo!",direction="fear",compact=True)
+    assert not same.get("linked")
+    assert call("open",id=key)["rows"][1:]==done[1:]
+    expected_prompt="First corrected"
+    delta=call("process",id=key,revision=9,index=0,locale="en",backend="cpu",
+               source=expected_prompt,compact=True)
+    saved=call("open",id=key)
+    linked=saved["rows"][1]
+    assert not linked["take"] and linked["issue"]=="voice_pending"
+    assert linked["previous_file"]==done[1]["take_file"] and linked["target"]=="Hallo"
+    assert delta["linked"]==[dict(index=1,row=linked)] and saved["rows"][2]==done[2]
+    with pytest.raises(ValueError,match="incomplete"):
+        call("export",id=key,revision=10)
+    final=call("process",id=key,revision=10,index=1,locale="en",backend="cpu")
+    assert final["rows"][1]["take"] and final["rows"][2]==done[2]
 
 
 def test_quick_audio_catalogs():
@@ -890,7 +976,7 @@ def test_quick_audio_catalogs():
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
             expected = {"quick.applyRole":["count","role"], "quick.takes":["count"],
-                        "quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
+                        "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
 

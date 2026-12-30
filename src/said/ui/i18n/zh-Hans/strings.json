@@ -714,6 +714,7 @@
   "quick.asr": "设置语音识别",
   "quick.translation": "检查翻译模型",
   "quick.drama": "设置 Drama 3",
+  "quick.unsupportedSource": "此语言不支持自动翻译。请输入德语文本或更正原始语言。",
   "quick.language": "选择源语言",
   "quick.length": "检查时长（1–15 秒）",
   "quick.pronunciation": "检查发音",

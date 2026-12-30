@@ -1,4 +1,4 @@
-import {el,button,flagDraft,speechDevice} from "./dom.js";
+import {el,button,flagDraft,speechDevice,languageName} from "./dom.js";
 
 async function collect(entry,prefix,files){
   const path=prefix+entry.name;
@@ -49,7 +49,7 @@ export function quickAudio(request,t,setupView){
     speech_setup:label("asr"),
     translation:label("translation"),
     model_not_ready:label("drama"),
-    voice_language:label("language"),
+    voice_language:label("language"),unsupported_source:label("unsupportedSource"),
     voice_length:label("length"),
     pronunciation_review:label("pronunciation"),check_failed:label("checkFailed"),
     ending:label("ending"),timing:label("timing"),
@@ -85,7 +85,7 @@ export function quickAudio(request,t,setupView){
   function configure(issue,row){
     if(!setup.childElementCount)setup.append(setupView(savedModel));
     setup.hidden=issue?false:!setup.hidden;
-    const fixedLanguage=row&&(pendingCheck(row)||(row.source_locale||language.value)!=="auto");
+    const fixedLanguage=row&&parakeetLanguages.has(pendingCheck(row)?"de":row.source_locale||language.value);
     pendingSetup=issue?{issue,doc,revision:doc.revision,backend:device.value,locale:language.value,fixedLanguage}:null;
     if(setup.hidden)return;
     const key=needs[issue];
@@ -180,9 +180,13 @@ export function quickAudio(request,t,setupView){
   folderRoles.onchange=updateFolderOptions;
   const device=speechDevice(()=>label("device"));
   device.prepend(el("option",{value:"auto",selected:true},label("autoDevice")));
-  const sourceLanguages=["de","en","fr","es","it","ja","ko","zh","pt","nl","pl"].map(code=>
-    [code,()=>new Intl.DisplayNames([document.documentElement.lang||"en"],{type:"language"}).of(code)||code]);
-  const language=choice([["auto",label("auto")],...sourceLanguages]);
+  const sourceLanguages=[],parakeetLanguages=new Set(),languageNames=new Map();
+  function sourceName(code){
+    const key=document.documentElement.lang+":"+code;
+    if(!languageNames.has(key))languageNames.set(key,languageName(code==="zh"?"zh-Hans":code)||code);
+    return languageNames.get(key);
+  }
+  const language=choice([["auto",label("auto")]]);
   const field=(title,input)=>el("label",{className:"stack"},title,input);
   const projects=choice([["",label("new")]]);
   let files=[],doc,busy=false,dirty=false,stop=false;
@@ -526,7 +530,7 @@ export function quickAudio(request,t,setupView){
             rows.children[index].open=true;
             rows.children[index].firstChild.focus();
           }),{className:"role-voice",hidden:!affected,disabled:dirty});
-        const source_locale=choice([["batch",label("inherit")],...sourceLanguages]);
+        const source_locale=choice([["batch",label("inherit")],["auto",label("auto")],...sourceLanguages]);
         source_locale.value=row.source_locale||"batch";
         const fields={source,target,role,voice,effect,direction,source_locale};
         const values=()=>Object.fromEntries(Object.entries(fields).map(([key,node])=>[key,node.value]));
@@ -611,12 +615,22 @@ export function quickAudio(request,t,setupView){
   };
   run(async()=>{
     const result=await api({action:"list"});
+    for(const code of result.parakeet_languages||[])parakeetLanguages.add(code);
+    // A server still running the previous release has no language catalogue.
+    const codes=result.source_languages||["de","en","fr","es","it","ja","ko","zh","pt","nl","pl"];
+    const order=new Intl.Collator(document.documentElement.lang||"en");
+    for(const code of codes.sort((a,b)=>order.compare(sourceName(a),sourceName(b)))){
+      const name=()=>sourceName(code);
+      sourceLanguages.push([code,name]);
+      language.append(el("option",{value:code},name));
+    }
     for(const id of result.ids)projects.add(new Option(result.labels?.[id]||id,id));
     if(result.ids.length)note.replaceChildren(el("span",{},()=>q("saved",{count:result.ids.length})));
   });
   const cancel=button(label("stop"),()=>{stop=true;cancel.hidden=true;},{hidden:true});
   const view=el("div",{className:"stack"},panel,cancel,setup);
   view.hasDraft=()=>dirty||!offer.hidden||files.length>0;
-  view.hasWork=()=>busy||view.hasDraft()||!!doc||!setup.hidden;
+  view.hasWork=()=>busy||view.hasDraft()||!!doc||!setup.hidden||
+    language.value!=="auto"||device.value!=="auto"||folderRoles.checked;
   return view;
 }

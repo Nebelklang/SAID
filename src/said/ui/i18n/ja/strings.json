@@ -714,6 +714,7 @@
   "quick.asr": "文字起こしを設定",
   "quick.translation": "翻訳モデルを確認",
   "quick.drama": "Drama 3 を設定",
+  "quick.unsupportedSource": "この言語は自動翻訳できません。ドイツ語のテキストを入力するか、原語を修正してください。",
   "quick.language": "原文の言語を選択",
   "quick.length": "長さを確認（1～15 秒）",
   "quick.pronunciation": "発音を確認",

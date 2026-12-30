@@ -31,7 +31,27 @@ MAX_PASSAGES = 32
 SHORT_PASSAGE = 180
 MAX_PARAGRAPH = 800
 SOURCES = {"es":"spa_Latn", "pt":"por_Latn", "nl":"nld_Latn", "pl":"pol_Latn", "en": "eng_Latn", "ja": "jpn_Jpan", "fr": "fra_Latn", "it": "ita_Latn", "ko": "kor_Hang",
-           "zh-Hans": "zho_Hans", "zh-Hant": "zho_Hant"}
+           "zh-Hans": "zho_Hans", "zh-Hant": "zho_Hant",
+    "ru": "rus_Cyrl", "tr": "tur_Latn", "ca": "cat_Latn", "ar": "arb_Arab", "sv": "swe_Latn",
+    "id": "ind_Latn", "hi": "hin_Deva", "fi": "fin_Latn", "vi": "vie_Latn", "he": "heb_Hebr",
+    "uk": "ukr_Cyrl", "el": "ell_Grek", "ms": "zsm_Latn", "cs": "ces_Latn", "ro": "ron_Latn",
+    "da": "dan_Latn", "hu": "hun_Latn", "ta": "tam_Taml", "no": "nob_Latn", "th": "tha_Thai",
+    "ur": "urd_Arab", "hr": "hrv_Latn", "bg": "bul_Cyrl", "lt": "lit_Latn", "mi": "mri_Latn",
+    "ml": "mal_Mlym", "cy": "cym_Latn", "sk": "slk_Latn", "te": "tel_Telu", "fa": "pes_Arab",
+    "lv": "lvs_Latn", "bn": "ben_Beng", "sr": "srp_Cyrl", "az": "azj_Latn", "sl": "slv_Latn",
+    "kn": "kan_Knda", "et": "est_Latn", "mk": "mkd_Cyrl", "eu": "eus_Latn", "is": "isl_Latn",
+    "hy": "hye_Armn", "ne": "npi_Deva", "mn": "khk_Cyrl", "bs": "bos_Latn", "kk": "kaz_Cyrl",
+    "sq": "als_Latn", "sw": "swh_Latn", "gl": "glg_Latn", "mr": "mar_Deva", "pa": "pan_Guru",
+    "si": "sin_Sinh", "km": "khm_Khmr", "sn": "sna_Latn", "yo": "yor_Latn", "so": "som_Latn",
+    "af": "afr_Latn", "oc": "oci_Latn", "ka": "kat_Geor", "be": "bel_Cyrl", "tg": "tgk_Cyrl",
+    "sd": "snd_Arab", "gu": "guj_Gujr", "am": "amh_Ethi", "yi": "ydd_Hebr", "lo": "lao_Laoo",
+    "uz": "uzn_Latn", "fo": "fao_Latn", "ht": "hat_Latn", "ps": "pbt_Arab", "tk": "tuk_Latn",
+    "nn": "nno_Latn", "mt": "mlt_Latn", "sa": "san_Deva", "lb": "ltz_Latn", "my": "mya_Mymr",
+    "bo": "bod_Tibt", "tl": "tgl_Latn", "mg": "plt_Latn", "as": "asm_Beng", "tt": "tat_Cyrl",
+    "ln": "lin_Latn", "ha": "hau_Latn", "ba": "bak_Cyrl", "jw": "jav_Latn", "su": "sun_Latn",
+    "yue": "yue_Hant",
+}
+_RESERVED_TOKENS = frozenset((*SOURCES.values(), "deu_Latn", "</s>", "<s>"))
 
 
 def source_key(locale):
@@ -104,7 +124,7 @@ class CpuTranslator:
                 raise ValueError("Short passages only")
             tokens = self.tokenizer.encode(text, add_special_tokens=False).tokens
             if len(tokens) > 190 or any(
-                t in {*SOURCES.values(), "deu_Latn", "</s>", "<s>"} for t in tokens
+                t in _RESERVED_TOKENS for t in tokens
             ):
                 if rejected is not None:
                     rejected[text] = "too_long" if len(tokens) > 190 else "reserved_tokens"

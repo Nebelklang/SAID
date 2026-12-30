@@ -14,6 +14,7 @@ import wave
 
 from ..core.jobs import now, project_lock, rename_exclusive, write_receipt, JobLockedError
 from ..review.files import read_stable_bytes
+from ..text.print_translation import SOURCES, source_key
 from ..dialogue.cascade import recognize_recording
 from .dialogue_batch import guided_reference, reference
 from .text_editor import render_preview
@@ -187,11 +188,16 @@ def previous_cue(rows, index, language):
     return None
 
 
+# Keep the existing zh project code for simplified Chinese. Whisper hears
+# both script choices as zh, while translation needs the explicit script.
+SOURCE_LANGUAGES = ("de", *("zh" if key=="zh-Hans" else key for key in SOURCES))
+
+
 def batch_options(data):
     locale = data.get("locale","auto")
     backend = data.get("backend","cpu")
     if (backend not in ("auto","cpu","vulkan")
-            or locale not in ("auto","de","en","es","it","fr","nl","ko","ja","zh","pt","pl")):
+            or locale not in ("auto",*SOURCE_LANGUAGES)):
         raise ValueError("invalid_selection")
     return locale, backend
 
@@ -307,6 +313,8 @@ def process(server, root, doc, i, data):
         if not row["target"]:
             if locale == "auto":
                 raise ValueError("voice_language")
+            if locale != "de" and not source_key(locale):
+                raise ValueError("unsupported_source")
             if locale != "de" and data.get("noncommercial") is not True:
                 raise ValueError("translation_consent")
             _,row["target"] = disc._prepare_line(audio,row["source"],"",locale,
@@ -355,6 +363,7 @@ def process(server, root, doc, i, data):
     except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
         row["issue"] = str(error) if str(error) in {
             "voice_review","voice_length","voice_language","no_speech","speech_setup","translation","translation_consent",
+            "unsupported_source",
             "model_not_ready","vulkan_unavailable","invalid_reference","invalid_spoken_text",
             "native_render_timeout","preview_unavailable","stale"} else "audio_error"
 
@@ -397,7 +406,9 @@ def action(server, data):
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 projects.append((0,folder.name,folder.name))
         projects.sort(reverse=True)
-        return {"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects}}
+        from ..dialogue.nemo_asr import LANGUAGES
+        return {"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
+                "source_languages":list(SOURCE_LANGUAGES),"parakeet_languages":sorted(LANGUAGES)}
     if op == "create":
         if type(data["count"]) is not int or not 1 <= data["count"] <= 500:
             raise ValueError("invalid_count")

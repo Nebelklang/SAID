@@ -714,6 +714,7 @@
   "quick.asr": "Configurar la transcripción",
   "quick.translation": "Revisar el modelo de traducción",
   "quick.drama": "Configurar Drama 3",
+  "quick.unsupportedSource": "No hay traducción automática para este idioma. Escribe el texto en alemán o corrige el idioma de origen.",
   "quick.language": "Elegir el idioma de origen",
   "quick.length": "Revisar la duración (1–15 s)",
   "quick.pronunciation": "Revisar la pronunciación",

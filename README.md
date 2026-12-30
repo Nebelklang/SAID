@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a15** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a16** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -108,6 +108,15 @@ panel, then choose **Start batch**. SAID detects the source language per clip
 and prepares German takes. Use Details to select a language or device, or
 use the immediate parent folders as role names. Each clip keeps its own voice
 reference by default. Use recordings you have permission to dub.
+
+You can override the source language on a single line, including switching
+back to **Automatic** inside a fixed-language batch. The menu offers 98
+source choices, counting Simplified and Traditional Chinese separately.
+These are language mappings, not a quality rating. Detection and recognition
+depend on the installed multilingual model. If the detector reports an
+unmapped language, the transcript stays editable. Correct the language
+or enter the German line yourself. Clear existing text only when you want
+new recognition or translation.
 
 If each folder contains one character, enable folder roles and **One voice
 reference per folder**. Later clips reuse the first successful recording in

@@ -218,6 +218,71 @@ def test_batch(tmp_path,monkeypatch):
         call("listen",id=key,index=0,revision=5,kind="source")
 
 
+def test_quick_source_catalog(tmp_path):
+    from said.text.print_translation import SOURCES,source_key
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    result=quick.action(server,dict(action="list"))
+    languages=result["source_languages"]
+    assert len(languages)==len(set(languages))==98
+    for code in languages:
+        assert quick.batch_options(dict(locale=code))== (code,"cpu")
+        assert code=="de" or source_key(code) in SOURCES
+    assert set(result["parakeet_languages"])<=set(languages)
+    assert "ru" in result["parakeet_languages"] and "ja" not in result["parakeet_languages"]
+    assert SOURCES[source_key("zh-Hant")]=="zho_Hant" and SOURCES[source_key("zh")]=="zho_Hans"
+    with pytest.raises(ValueError,match="invalid_selection"):
+        quick.batch_options(dict(locale="la"))
+
+
+def test_translation_tokens_in_both_directions():
+    from said.text.print_translation import CpuTranslator,SOURCES
+    model=CpuTranslator.__new__(CpuTranslator)
+    model.tokenizer=SimpleNamespace(
+        encode=lambda text,**kw: SimpleNamespace(tokens=[text]),
+        token_to_id=lambda token: 1, decode=lambda ids,**kw:"translated")
+    def translate_batch(encoded,*,target_prefix,**kw):
+        assert encoded==[[source,"sample","</s>"]]
+        assert target_prefix==[[target]]
+        return [SimpleNamespace(hypotheses=[[target,"word"]])]
+    model.model=SimpleNamespace(translate_batch=translate_batch)
+    for code in SOURCES.values():
+        for source,target in ((code,"deu_Latn"),("deu_Latn",code)):
+            assert model.translate(["sample"],source_language=source,
+                                   target_language=target)=={"sample":"translated"}
+        with pytest.raises(ValueError,match="Invalid source tokens"):
+            model.translate([code])
+    with pytest.raises(ValueError,match="Unsupported translation direction"):
+        model.translate(["sample"],source_language="rus_Cyrl",target_language="ukr_Cyrl")
+
+
+def test_mixed_translation_languages(tmp_path,monkeypatch):
+    from said.ui import print_workspace
+    disc=DiscSession(None,tmp_path)
+    server=SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    inputs=[("Merhaba","tr"),("Привіт","uk"),("こんにちは","ja"),("Salve","la")]
+    spoken=iter(inputs)
+    seen=[]
+    def translate(lines,*,source_language):
+        seen.append((lines[0],source_language))
+        return {lines[0]:"Hallo"}
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:next(spoken))
+    monkeypatch.setattr(print_workspace,"_local_translation",lambda disc,opts,fn:fn(SimpleNamespace(translate=translate)))
+    monkeypatch.setattr(quick,"render_preview",lambda *a:(dict(error="model_not_ready"),409))
+    key=call("create",count=4,locale="en")["id"]
+    for i in range(4):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    for i,(text,code) in enumerate(inputs):
+        row=call("process",index=i,id=key,revision=i+4,locale="en",source_locale="auto",
+                 backend="cpu",noncommercial=i<3,direction="neutral")["rows"][i]
+        assert row["source"]==text and row["language"]==code
+        assert row["issue"]==("model_not_ready" if i<3 else "unsupported_source")
+    assert seen==[("Merhaba","tur_Latn"),("Привіт","ukr_Cyrl"),("こんにちは","jpn_Jpan")]
+    saved=call("process",index=3,id=key,revision=8,locale="en",backend="cpu",target="Sei gegrüßt")
+    assert saved["rows"][3]["issue"]=="model_not_ready" and saved["rows"][3]["source"]=="Salve"
+
+
 def test_language_confidence(monkeypatch):
     from said.dialogue import local_asr
     fake = SimpleNamespace(language="fr",language_probability=.91)
@@ -503,6 +568,15 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             device = panel.get_by_role("combobox", name="Ger\u00e4t", exact=True)
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             pw.expect(device).to_have_value("auto")
+            source_menu=panel.get_by_role("combobox",name="Original",exact=True)
+            pw.expect(source_menu.locator("option")).to_have_count(99)
+            pw.expect(source_menu).to_have_value("auto")
+            source_menu.select_option("uk")
+            pw.expect(source_menu.locator("option:checked")).to_have_text("Ukrainisch")
+            page.locator("#language").select_option("en")
+            pw.expect(panel.locator('option[value="uk"]:checked')).to_have_text("Ukrainian")
+            page.locator("#language").select_option("de")
+            source_menu.select_option("auto")
             device.select_option("vulkan")
             calls = []
             def render(server, setup, text, backend, current, ref):
@@ -726,6 +800,9 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             per_clip = line.get_by_label("Originalsprache dieser Zeile")
             pw.expect(per_clip).to_be_visible()
             pw.expect(line.get_by_text("Sprechfenster 1000 ms · DE 1000 ms (0 ms) · Original 1000 ms",exact=True)).to_be_visible()
+            pw.expect(per_clip.locator("option")).to_have_count(100)
+            per_clip.select_option("auto")
+            pw.expect(per_clip).to_have_value("auto")
             per_clip.select_option("fr")
             pw.expect(target).to_have_value("Korrektur A")
             def missing_check(*args):
@@ -834,6 +911,21 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             pw.expect(share).to_be_enabled()
             pw.expect(share).not_to_be_checked()
+            def previous_list(route):
+                if route.request.post_data_json["action"]!="list":
+                    return route.continue_()
+                response=route.fetch()
+                data=response.json()
+                for key in ("source_languages","parakeet_languages"):
+                    data.pop(key)
+                route.fulfill(response=response,json=data)
+            page.route("**/api/quick-audio",previous_list)
+            page.reload()
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            pw.expect(source_menu.locator("option")).to_have_count(12)
+            projects.select_option(shared_id)
+            pw.expect(share).to_be_checked()
+            page.unroute("**/api/quick-audio",previous_list)
             server.disc.picker = False
             page.goto(server.url + "/")
             page.wait_for_url("**/#/models")

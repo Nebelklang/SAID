@@ -714,6 +714,7 @@
   "quick.asr": "Spracherkennung einrichten",
   "quick.translation": "Übersetzungsmodell prüfen",
   "quick.drama": "Drama 3 einrichten",
+  "quick.unsupportedSource": "Keine automatische Übersetzung für diese Sprache. Deutsch eingeben oder Originalsprache korrigieren.",
   "quick.language": "Originalsprache auswählen",
   "quick.length": "Länge prüfen (1–15 s)",
   "quick.pronunciation": "Aussprache prüfen",

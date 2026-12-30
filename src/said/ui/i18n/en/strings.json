@@ -714,6 +714,7 @@
   "quick.asr": "Set up transcription",
   "quick.translation": "Check translation model",
   "quick.drama": "Set up Drama 3",
+  "quick.unsupportedSource": "Automatic translation unavailable for this language. Enter German text or correct the source language.",
   "quick.language": "Choose source language",
   "quick.length": "Check length (1–15 s)",
   "quick.pronunciation": "Check pronunciation",

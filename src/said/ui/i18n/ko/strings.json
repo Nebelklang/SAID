@@ -714,6 +714,7 @@
   "quick.asr": "음성 인식 설정",
   "quick.translation": "번역 모델 확인",
   "quick.drama": "Drama 3 설정",
+  "quick.unsupportedSource": "이 언어는 자동 번역을 지원하지 않습니다. 독일어를 입력하거나 원본 언어를 수정하세요.",
   "quick.language": "원본 언어 선택",
   "quick.length": "길이 확인(1~15초)",
   "quick.pronunciation": "발음 확인",

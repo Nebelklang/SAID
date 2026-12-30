@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a34** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a35** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -266,6 +266,14 @@ Enable **Keep playback position when switching** to compare the same moment.
 A shorter recording starts at the beginning if the position is past its end.
 Starting another clip pauses the current one. Changing the UI language keeps
 the loaded recording, playback position and export path.
+
+For a longer batch run, enable **Try one alternative for pronunciation
+mismatches** under Details before starting. This is off by default. It also
+checks existing flagged takes, skipping reviewed lines and comparison pairs.
+SAID selects the second take only if its automatic transcript matches the
+target and timing, ending and contour checks raise no warning. Otherwise the
+first take stays active. Compare either recording when a second take exists.
+The report records the decision in `retry_outcome`. Listen before final use.
 
 For a different reading of the same line, choose **Render alternative**.
 SAID tries a new set of random seeds with the saved text and direction.

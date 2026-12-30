@@ -176,6 +176,67 @@ def test_native_variants_use_new_seed_for_both_attempts(monkeypatch):
         runtime.render_selected(setup,"Hallo",reference={"take_variant":True})
 
 
+@pytest.mark.parametrize("candidate,outcome",[
+    ("clean","selected"),("mismatch","retained"),("timing","retained"),
+    ("contour","retained"),("ending","retained"),("failed","failed")])
+def test_one_batch_retry_and_no_repeat(tmp_path,monkeypatch,candidate,outcome):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),
+                           retiring=threading.Event(),quick_batch=quick.QuickBatch())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=2)["id"]
+    for i in range(2):
+        doc=call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    folder=tmp_path/"QuickAudio"/key
+    for row in doc["rows"]:
+        row.update(source="Hallo",target="Hallo",language="de")
+    quick.write_receipt(folder/"project.json",doc)
+    variants=[]
+    def render(*args):
+        variant=args[-1].get("take_variant")
+        variants.append(variant)
+        raw=base64.b64decode(clip())
+        if variant:
+            if candidate=="failed":
+                return dict(error="model_not_ready"),409
+            raw=raw[:-2]+b"xx"
+        return dict(audio=base64.b64encode(raw).decode(),samples=16000,rate=16000,
+                    reached_limit=bool(variant and candidate=="ending"),
+                    contour="unavailable" if variant and candidate=="contour" else "line",
+                    window_ms=800 if variant and candidate=="timing" else 1000),200
+    monkeypatch.setattr(quick,"render_preview",render)
+    def heard(*args):
+        if len(variants)==1 or (variants[-1] and candidate=="mismatch"):
+            return "Anders"
+        return "Hallo"
+    monkeypatch.setattr(quick,"recognize_recording",heard)
+    def batch(revision,option):
+        call("run_batch",id=key,revision=revision,retry_pronunciation=option)
+        server.quick_batch.worker.join(10)
+        state=server.quick_batch.snapshot()
+        assert state["state"]=="finished"
+        return call("open",id=key),Path(state["export"]["folder"])
+    first,output=batch(2,True)
+    result=first["rows"][0]
+    assert variants==[None,3,None] and result["retry_outcome"]==outcome
+    assert (output/"0.wav").read_bytes()==quick.read(folder,result,"take")
+    assert result["issue"]==("" if outcome=="selected" else "pronunciation_review")
+    assert (quick.read(folder,result,"take")==base64.b64decode(clip()))==(outcome!="selected")
+    if outcome!="failed":
+        assert quick.read(folder,result,"previous")!=quick.read(folder,result,"take")
+    assert batch(first["revision"],True)[0]==first
+    assert variants==[None,3,None]
+
+
+def test_retry_excludes_reviewed_and_existing_pairs():
+    original=dict(take=True,take_hash="f"*64,issue="pronunciation_review")
+    assert quick.retryable(original)
+    for skip in (dict(held=True),dict(reviewed_hash=original["take_hash"]),
+                 dict(previous_file="old.wav"),dict(check_pending=True),
+                 dict(issue="timing"),dict(issue="ending"),dict(retry_outcome="failed")):
+        assert not quick.retryable(original|skip)
+
+
 def test_window_and_pronunciation_are_independent(tmp_path,monkeypatch):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
     def call(op,**kw):
@@ -1689,6 +1750,17 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             undo.press("Enter")
             pw.expect(panel.get_by_role("button",name="Als geprüft markieren",exact=True)).to_be_visible()
             assert calls==before_review and download_report()["review"]==1
+            retry=panel.get_by_role("checkbox",name="Bei abweichender Aussprache")
+            pw.expect(retry).not_to_be_checked()
+            retry.check()
+            start.click()
+            pw.expect(output).to_contain_text("Exports",timeout=15000)
+            decision=download_report()
+            # This fake always returns identical bytes, so it must not replace the first take.
+            assert len(calls)==len(before_review)+1
+            assert decision["clips"][0]["retry_outcome"] is None
+            assert decision["clips"][1]["retry_outcome"]=="retained"
+            assert decision["clips"][1]["issue"]=="pronunciation_review"
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             projects.select_option(shared_id)

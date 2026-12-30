@@ -208,6 +208,7 @@ export function quickAudio(request,t,setupView){
       add(counts,status);
       if(row?.detected_language)add(languages,row.detected_language);
       return {path:row?.path??doc.selection?.[i]?.path??null,status,
+        retry_outcome:row?.retry_outcome||null,
         held:!!row?.held,held_for_language:row?.held_for_language||null,issue:row?.issue||null,
         source_hash:row?.source_hash??doc.selection?.[i]?.source_hash??null,
         exported_path:verifiedExport?.paths.get(row)??null,
@@ -378,6 +379,9 @@ export function quickAudio(request,t,setupView){
     const warnings=[];
     if(row.held)return row.held_for_language?q("languageHold"):q("held");
     if(reviewed(row))warnings.push(q("reviewed"));
+    if(row.retry_outcome==="selected")warnings.push(q("retrySelected"));
+    if(row.retry_outcome==="retained")warnings.push(q("retryRetained"));
+    if(row.retry_outcome==="failed")warnings.push(q("alternateFailed"));
     if(pendingCheck(row))warnings.push(q("checkFailed"));
     else if(row.issue)warnings.push(problems[row.issue]?.()||q("failed"));
     if(row.timing_review&&row.issue!=="timing")warnings.push(q("timing"));
@@ -497,6 +501,8 @@ export function quickAudio(request,t,setupView){
     doc=saved;
     return true;
   }
+  const retry=el("input",{type:"checkbox"});
+  const retryOption=el("label",{hidden:true},retry," ",label("retryPronunciation"));
   const start=button(label("start"),()=>begin(false));
   const transcribe=button(label("transcribe"),()=>begin(true),{hidden:true});
   const begin=scan=>run(async()=>{
@@ -553,7 +559,8 @@ export function quickAudio(request,t,setupView){
       let job;
       try{
         job=await api({action:scan?"transcribe_batch":"run_batch",id:doc.id,revision:doc.revision,
-          backend:device.value,locale:language.value,noncommercial});
+          backend:device.value,locale:language.value,noncommercial,
+          retry_pronunciation:!scan&&!retryOption.hidden&&retry.checked});
       }catch(error){
         throw Error(error.body?.error==="stale"?q("exportStale"):q("watchLost"));
       }
@@ -566,6 +573,7 @@ export function quickAudio(request,t,setupView){
   async function watchBatch(job){
     const token={id:job.id,run:job.run};
     watching=token;
+    if(!job.transcribe_only)retry.checked=job.retry_pronunciation===true;
     report.hidden=true;
     resetExport();
     recent.hidden=true;
@@ -575,7 +583,7 @@ export function quickAudio(request,t,setupView){
       while(job.state==="running"){
         if(job.exporting)cancel.hidden=true;
         const line=(job.index+1)+" / "+job.total+" · "+(job.path||"");
-        note.replaceChildren(el("span",{},job.transcribe_only?label("transcribe"):label("background")," · ",job.exporting?label("exporting"):line));
+        note.replaceChildren(el("span",{},job.retrying?label("alternate"):job.transcribe_only?label("transcribe"):label("background")," · ",job.exporting?label("exporting"):line));
         await new Promise(resolve=>setTimeout(resolve,500));
         if(!panel.isConnected)return;
         job=await api({...token,action:"batch_status"});
@@ -1025,6 +1033,7 @@ export function quickAudio(request,t,setupView){
     }
   }
   projects.onchange=()=>run(async()=>{
+    retry.checked=false;
     try{doc=projects.value?await api({action:"open",id:projects.value}):null;}
     catch(error){projects.value=doc?.id||"";throw error;}
     resetOffer();
@@ -1083,7 +1092,7 @@ export function quickAudio(request,t,setupView){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects)),note,recent,missingList,fileList,offer,excluded,report,groupPanel,review,heldLines,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption),note,recent,missingList,fileList,offer,excluded,report,groupPanel,review,heldLines,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>{
     e.preventDefault();
     if(busy||dirty)e.dataTransfer.dropEffect="none";
@@ -1116,6 +1125,7 @@ export function quickAudio(request,t,setupView){
       language.append(el("option",{value:code},name));
     }
     for(const id of result.ids)projects.add(new Option(result.labels?.[id]||id,id));
+    retryOption.hidden=result.retry_pronunciation!==true;
     canAlternate=result.alternate_take===true;
     canGroup=result.language_holds===true;
     serverBatch=result.server_batch===true;

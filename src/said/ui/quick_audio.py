@@ -252,7 +252,7 @@ def take_state(row):
 def retire_take(row):
     if row.get("take"):
         row.update(previous_file=row["take_file"],previous_hash=row["take_hash"])
-    for old in (*TAKE_FIELDS,"previous_take"):
+    for old in (*TAKE_FIELDS,"previous_take","retry_outcome"):
         row.pop(old,None)
     row.update(take=False,delivery="")
 
@@ -477,6 +477,37 @@ def change_take(server, folder, doc, i, data):
         if not row.get("take"):
             raise ValueError("alternative_failed")
     row["previous_take"] = current
+    row.pop("retry_outcome",None)
+
+
+def retryable(row):
+    return (row.get("issue")=="pronunciation_review" and reviewable(row)
+            and not row.get("previous_file") and not row.get("take_variant")
+            and not row.get("retry_outcome") and row.get("take_hash")!=row.get("reviewed_hash"))
+
+
+def retry_pronunciation(server, folder, doc, i, data):
+    row = doc["rows"][i]
+    if not retryable(row):
+        raise ValueError("invalid_selection")
+    first = row.copy()
+    try:
+        change_take(server,folder,doc,i,dict(data,action="alternate_take"))
+    except ValueError as exc:
+        if str(exc)!="alternative_failed":
+            raise
+        row.clear()
+        row.update(first,retry_outcome="failed")
+        return
+    if (row["take_hash"]!=first["take_hash"] and not row.get("issue")
+            and row.get("heard") and not row.get("check_pending")
+            and not row.get("timing_review") and row.get("contour")!="unavailable"):
+        row["retry_outcome"] = "selected"
+    else:
+        candidate = take_state(row)
+        row.clear()
+        row.update(first,previous_file=candidate["take_file"],previous_hash=candidate["take_hash"],
+                   previous_take=candidate,retry_outcome="retained")
 
 
 def input_bytes(data):
@@ -540,7 +571,8 @@ class QuickBatch:
                 raise ValueError("batch_busy")
             self.stop.clear()
             self.status = dict(id=doc["id"],run=uuid.uuid4().hex,state="running",
-                               revision=doc["revision"],total=doc["count"],index=0,transcribe_only=scan)
+                               revision=doc["revision"],total=doc["count"],index=0,transcribe_only=scan,
+                               retry_pronunciation=not scan and data.get("retry_pronunciation") is True)
             try:
                 self.worker = threading.Thread(target=self._run,args=(server,doc,options,owner),
                                                name="SAID quick audio",daemon=False)
@@ -559,6 +591,7 @@ class QuickBatch:
         result = {"state":"failed"}
         try:
             scan = self.status["transcribe_only"]
+            retry = self.status["retry_pronunciation"]
             with recording_batch():
                 for index in range(doc["count"]):
                     if stopping():
@@ -568,15 +601,26 @@ class QuickBatch:
                     check = row.get("take") and (row.get("check_pending") or row.get("issue")=="speech_setup")
                     if scan and (row.get("source") or row.get("take")):
                         continue
-                    if row.get("held") or (row.get("take") and not check):
+                    if row.get("held"):
                         continue
-                    with self.lock:
-                        self.status.update(index=index,path=row["path"])
-                    op = "transcribe" if scan else "check_take" if check else "process"
-                    doc = action(server,dict(action=op,
-                        id=doc["id"],revision=doc["revision"],index=index,**options))
-                    with self.lock:
-                        self.status["revision"] = doc["revision"]
+                    if not row.get("take") or check:
+                        with self.lock:
+                            self.status.update(index=index,path=row["path"],retrying=False)
+                        op = "transcribe" if scan else "check_take" if check else "process"
+                        doc = action(server,dict(action=op,
+                            id=doc["id"],revision=doc["revision"],index=index,**options))
+                        with self.lock:
+                            self.status["revision"] = doc["revision"]
+                    elif not (retry and retryable(row)):
+                        continue
+                    row = doc["rows"][index]
+                    if retry and retryable(row) and not stopping():
+                        with self.lock:
+                            self.status.update(index=index,path=row["path"],retrying=True)
+                        doc = action(server,dict(action="retry_take",id=doc["id"],index=index,
+                            revision=doc["revision"],take_hash=row["take_hash"],**options))
+                        with self.lock:
+                            self.status.update(revision=doc["revision"],retrying=False)
                     if doc["rows"][index].get("issue") in (
                             "vulkan_unavailable","speech_setup","model_not_ready","translation","translation_consent"):
                         result = {"state":"paused"}
@@ -648,7 +692,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"alternate_take":True,"language_holds":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
@@ -737,6 +781,10 @@ def action(server, data):
                     row.pop("held_for_language",None)
             elif rows[i].get("held"):
                 raise ValueError("invalid_selection")
+            elif op=="retry_take":
+                if not batch or threading.current_thread() is not batch.worker:
+                    raise ValueError("invalid_selection")
+                retry_pronunciation(server,folder,doc,i,data)
             elif op in ("alternate_take","swap_take"):
                 change_take(server,folder,doc,i,data)
             elif op == "set_review":

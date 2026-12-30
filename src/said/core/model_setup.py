@@ -1,5 +1,6 @@
 """Host-owned model paths and explicit local installation for the SAID UI."""
 import json
+from importlib.util import find_spec
 from http.client import HTTPException
 import os
 import shutil
@@ -31,14 +32,16 @@ def hardware_advice(hw):
     """Conservative download shortlist, never a claim about generation speed."""
     ram = getattr(hw, "ram_mib", 0) or 0
     gpu = hw.gpu_mib or 0
-    q4 = next((p for p in drama_presets() if p.get("standard")), None)
+    sizes = {p["id"]:p["size"] for p in drama_presets()}
     # Keep one quarter of host RAM outside the mapped weights. Do not add
     # VRAM to RAM: some devices share memory with the host.
-    fits = q4 is not None and ram * 3 * 1024**2 // 4 >= q4["size"]
-    advice = "unknown" if not ram else "drama3" if fits and gpu else "reverb"
+    budget = ram * 3 * 1024**2 // 4
+    variant = next((key for key in ("q4","q3","q2") if key in sizes and 0 < sizes[key] <= budget), None)
+    advice = "unknown" if not ram else "drama3" if variant=="q4" and gpu else "reverb"
     return {"summary": hw.gpu_name or hw.system, "vram_mib": gpu,
             "physical_cores": hw.physical_cores, "ram_mib": ram,
             "threads": runtime_tune.rule_threads(hw) if hw.physical_cores and hw.gpu_mib is not None else None,
+            "drama_variant": variant,
             "suggestion": advice, "precision": "fp16" if gpu else "fp32"}
 
 
@@ -352,6 +355,9 @@ class ModelSetup:
                     elif presets.get("standard") == "unavailable" and any(entry.values()):
                         state = "unavailable"
                 if name == "asr":
+                    # Discovery only. A model folder cannot supply missing interpreter packages.
+                    entry = {**entry, "adapter_available": all(find_spec(package) is not None
+                             for package in ("faster_whisper","ctranslate2"))}
                     if _supported_asr_directory(entry) is not None:
                         state = "asr_ready"
                     elif entry["existing"]:

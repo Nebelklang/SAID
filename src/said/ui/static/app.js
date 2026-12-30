@@ -867,7 +867,7 @@ addEventListener("beforeunload",event=>{
 function appendQuickAudio(){
   if(!canUseQuickAudio())return;
   if(!audioBatch?.hasWork()){
-    audioBatch=quickAudio(request,t,onSaved=>modelSetupView({t,request,session,onSaved}));
+    audioBatch=quickAudio(request,t,onSaved=>modelSetupView({t,request,session,onSaved,quickAudio:true}));
   }else{
     localize(audioBatch);
     audioBatch.refreshLanguage();

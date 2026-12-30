@@ -72,7 +72,7 @@ export function quickAudio(request,t,setupView){
         data.texture_presets?.some(pin=>pin.id===texture&&pin.task==="print-translation")&&
         data.texture_status?.[texture]==="sizes_match"
       : waiting.issue==="speech_setup"
-        ? data.models.asr?.state==="asr_ready"||
+        ? (data.models.asr?.state==="asr_ready"&&data.models.asr.adapter_available!==false)||
           (waiting.fixedLanguage&&data.models.parakeet?.state==="asr_ready")
         : waiting.issue==="model_not_ready"&&
           (data.drama_selection_saved||data.models.drama3?.state==="available");

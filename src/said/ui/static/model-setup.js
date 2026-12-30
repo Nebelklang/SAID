@@ -580,7 +580,7 @@ export function speechPanel(l,render,input=null){
   return panel;
 }
 
-export function modelSetupView({t, request, session, demo, onSaved}) {
+export function modelSetupView({t, request, session, demo, onSaved, quickAudio=false}) {
   const l=(de,en)=>document.documentElement.lang==="de"?de:en;
   const size=bytes=>bytes<1e6?Math.ceil(bytes/1000)+" KB":bytes>=1e9?(bytes/1e9).toFixed(2)+" GB":(bytes/1e6).toFixed(1)+" MB";
   const benchmark=benchmarkPanel({request,l,demo,identify:(existing,note)=>{
@@ -603,7 +603,7 @@ export function modelSetupView({t, request, session, demo, onSaved}) {
     }
   },{className:"primary"});
   const advice=el("div",{className:"model-advice stack",hidden:true},suggestion,auto);
-  let reverbPins=[],recommended;
+  let reverbPins=[],recommended,quickVariant;
   const precision=el("select",{"aria-label":"Reverb TTS"});
   const destination=el("input",{type:"text",autocomplete:"off",spellcheck:false});
   const feedback=el("div",{role:"status",className:"model-outcome"});
@@ -689,11 +689,11 @@ export function modelSetupView({t, request, session, demo, onSaved}) {
         "Dubbing a game? Studio includes the tools. Text editing needs no voice model. Choose one recognizer for recordings and one voice model for generated speech. You can select existing models.")),
       el("p",{},l("Für lokale Übersetzungsvorschläge wähle Sprache oder Studio. Zum Wechseln SAID schließen und Choose-SAID.cmd im entpackten Ordner öffnen. Projekte bleiben erhalten.",
         "For local translation suggestions choose Speech or Studio. To switch, close SAID and open Choose-SAID.cmd in the extracted folder. Projects are kept."))),
-    message,restored,queue,pause,hardware,advice,benchmark.panel,extra.panel,form,reverb,status,retry);
+    message,restored,queue,pause,hardware,!quickAudio&&advice,benchmark.panel,extra.panel,form,reverb,status,retry);
   if(!demo && !session?.model_setup?.read_only){
     root.insertBefore(speechPanel(l, data=>request("/api/drama-preview",data)),queue);
   }
-  if(!demo){
+  if(!quickAudio&&!demo){
     const source=el("input",{name:"profile-source",value:"folder"});
     const key=el("input",{name:"profile-key",maxLength:64});
     const pin=el("input",{name:"profile-pin",maxLength:64});
@@ -749,7 +749,8 @@ export function modelSetupView({t, request, session, demo, onSaved}) {
   function describe() {
     const pin=pick();
     if(!pin) return;
-    description.textContent=pin.standard ?
+    if(quickAudio)description.replaceChildren(el("span",{},()=>t("modelSetup.quickBuild")));
+    else description.textContent=pin.standard ?
       l(saidGermanCopy["model-setup.recommended_by_default_local_preview_builds_the_runt"],
         "Recommended. First local build requires CMake and a C++17 compiler.") :
       (["q4-speech","q5","q6","q8","f16"].includes(pin.id)?l("CPU und Vulkan verwenden die eigene C++-Laufzeit. Der erste Start braucht CMake und einen C++17-Compiler. ",
@@ -818,6 +819,7 @@ export function modelSetupView({t, request, session, demo, onSaved}) {
     const card=el("fieldset",{className:"setup-card"},
       el("legend",{},icon(drama?"brand":"takes"),drama?t("modelSetup."+id):whisperTitle),
       drama ? el("p",{},l(saidGermanCopy["model-setup.creates_spoken_dialogue_from_text_"],"Creates spoken dialogue from text.")) : whisperHint,
+      drama && quickAudio && advice,
       el("label",{},t("modelSetup.existing"),existing),modelState,
       el("div",{className:"download-options stack"},drama?[variant,detail]:asrInfo,
         el("label",{},t("modelSetup.destination"),installDir),useDefault,check,start,progress,outcome,choose));
@@ -1099,8 +1101,17 @@ export function modelSetupView({t, request, session, demo, onSaved}) {
       hw.ram_mib && formatBytes(hw.ram_mib*1048576)+" RAM",
       hw.vram_mib && formatBytes(hw.vram_mib*1048576)+" VRAM"].filter(Boolean).join(" · ");
     const rev=data.reverb_install;
-    advice.hidden=reverb.hidden=!canCheck || !data.reverb_presets?.length || !data.installation_supported.length;
-    if(!advice.hidden) {
+    reverb.hidden=quickAudio || !canCheck || !data.reverb_presets?.length || !data.installation_supported.length;
+    advice.hidden=quickAudio ? false : reverb.hidden;
+    if(quickAudio){
+      const pin=data.drama_presets?.find(p=>p.id===hw.drama_variant);
+      quickVariant=pin?.id;
+      auto.hidden=true;
+      suggestion.replaceChildren(el("span",{},()=>pin ? "Drama 3 "+pin.id.toUpperCase()+" · "+size(pin.size)+" · "+t("modelSetup.quickFit")
+        : t(hw.ram_mib?"modelSetup.quickLimited":"modelSetup.quickUnknown")));
+      const hint=data.models.asr.adapter_available===false?"modelSetup.quickMissing":"modelSetup.quickWhisper";
+      whisperHint.replaceChildren(el("span",{},()=>t(hint)));
+    }else if(!advice.hidden) {
       reverbPins=data.reverb_presets;
       if(populate) {
         precision.replaceChildren(...reverbPins.map(p=>el("option",{value:p.id},p.id.toUpperCase()+" · "+formatBytes(p.bytes))));
@@ -1130,7 +1141,7 @@ export function modelSetupView({t, request, session, demo, onSaved}) {
       if(asr) inputs.asr.start.textContent=/small$/i.test(asr.repository) ? t("modelSetup.asrInstall") :
         asr.repository.split("/").pop()+" · "+l(saidGermanCopy["model-setup.download_and_install"],"Download and install");
       variant.replaceChildren(...pins.map(row=>el("option",{value:row.id},(row.label||names[row.id]||row.id.toUpperCase())+" · "+size(row.size))));
-      variant.value=pins.some(p=>p.id===data.drama_install?.variant)?data.drama_install.variant:"q4";
+      variant.value=pins.some(p=>p.id===data.drama_install?.variant)?data.drama_install.variant:(quickVariant||"q4");
       describe();
       if(asr) asrInfo.replaceChildren(el("strong",{},size(asr.bytes)+" · Hugging Face · "+asr.repository),
         el("p",{},t("modelSetup.asrHint")),

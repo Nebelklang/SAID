@@ -824,6 +824,22 @@ def test_compact_updates_match_reopened_project(tmp_path,monkeypatch):
     assert job["rows"][4]["issue"]=="model_not_ready"
 
 
+def test_quick_hardware_thresholds():
+    from said.core import model_setup
+    def variant(ram,gpu=None):
+        hw=SimpleNamespace(gpu_mib=gpu,gpu_name=None,system="test",physical_cores=2,ram_mib=ram)
+        return model_setup.hardware_advice(hw)["drama_variant"]
+    assert variant(None) is None
+    assert variant(16*1024,24*1024) is None
+    assert variant(24*1024)=="q2"
+    assert variant(28*1024)=="q3"
+    assert variant(32*1024)=="q4"
+    sizes={pin["id"]:pin["size"] for pin in model_setup.drama_presets()}
+    for key in ("q4","q3","q2"):
+        minimum=(sizes[key]*4+3*1024**2-1)//(3*1024**2)
+        assert variant(minimum)==key and variant(minimum-1)!=key
+
+
 def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
     import os
     from said.core import model_setup
@@ -834,7 +850,9 @@ def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
         pytest.skip("Edge unavailable")
     monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
     setup=model_setup.ModelSetup(tmp_path/"model-setup.json")
-    setup.hardware=model_setup.hardware_advice(SimpleNamespace(gpu_mib=None,gpu_name=None,
+    packages=set()
+    monkeypatch.setattr(model_setup,"find_spec",lambda package:package in packages or None)
+    setup.hardware=model_setup.hardware_advice(SimpleNamespace(ram_mib=24*1024,gpu_mib=None,gpu_name=None,
                                                               system="test",physical_cores=2))
     placeholder=tmp_path/"asr"
     placeholder.mkdir()
@@ -867,6 +885,13 @@ def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
             card=page.locator('[data-quick-model="asr"]')
             pw.expect(card).to_be_visible()
             assert calls==["auto"]
+            drama=page.locator('[data-quick-model="drama3"]')
+            pw.expect(drama.locator("select")).to_have_value("q2")
+            pw.expect(drama.locator(".model-advice")).to_contain_text("Drama 3 Q2")
+            pw.expect(drama.locator(".model-advice")).to_contain_text("25%")
+            pw.expect(page.get_by_label("Reverb TTS")).to_be_hidden()
+            pw.expect(card).to_contain_text("missing Python packages")
+            assert not setup.downloads.rows and setup.drama_install["state"]=="idle"
             entry=card.locator("input").first
             save=page.locator(".model-setup button[type=submit].primary").first
             with page.expect_response(lambda r:r.url.endswith("/api/model-setup") and r.request.method=="POST") as response:
@@ -876,6 +901,27 @@ def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
             pw.expect(card).to_be_visible()
             assert calls==["auto"]
             entry.fill(str(placeholder))
+            import json
+            from said.ui.locales import interface_locales
+            for tag in (*interface_locales(),"de"):
+                page.locator("#language").select_option(tag)
+                labels=json.loads((Path(quick.__file__).parent/"i18n"/tag/"strings.json").read_bytes())
+                pw.expect(card).to_contain_text(labels["modelSetup.quickMissing"])
+                pw.expect(drama.locator(".model-advice")).to_contain_text(labels["modelSetup.quickFit"])
+                pw.expect(drama).to_contain_text(labels["modelSetup.quickBuild"])
+                pw.expect(entry).to_have_value(str(placeholder))
+            pw.expect(card).to_contain_text("fehlen Python-Pakete")
+            pw.expect(drama.locator(".model-advice")).to_contain_text("25 % Reserve")
+            pw.expect(entry).to_have_value(str(placeholder))
+            page.locator("#language").select_option("en")
+            pw.expect(card).to_contain_text("missing Python packages")
+            with page.expect_response(lambda r:r.url.endswith("/api/model-setup") and r.request.method=="POST") as response:
+                save.click()
+            assert response.value.ok
+            pw.expect(save).to_be_enabled()
+            pw.expect(card).to_contain_text("missing Python packages")
+            assert calls==["auto"] and not setup.downloads.rows
+            packages.update(("faster_whisper","ctranslate2"))
             save.click()
             pw.expect(panel.locator("code")).to_contain_text("Exports",timeout=12000)
             assert calls==["auto","auto","de"]

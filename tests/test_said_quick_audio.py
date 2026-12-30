@@ -1760,7 +1760,9 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             # Analysis is explicit and keeps going after an unrecognizable clip.
             detections=iter([("Bridge","en"),("Brücke","de")])
             monkeypatch.setattr(quick,"recognize_recording",lambda *a:next(detections))
-            individual.set_input_files([wav("first.wav",source_bytes),wav("bad.wav",b"bad"),wav("last.wav",source_bytes)])
+            with page.expect_file_chooser() as picker:
+                panel.get_by_role("button",name="Dateien",exact=True).click()
+            picker.value.set_files([wav("first.wav",source_bytes),wav("bad.wav",b"bad"),wav("last.wav",source_bytes)])
             scan=panel.get_by_role("button",name="Nur transkribieren",exact=True)
             pw.expect(scan).to_be_enabled()
             before_scan=list(calls)
@@ -1783,6 +1785,23 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             compare_folder(False)
             pw.expect(counts.locator("li")).to_have_text(["Englisch · 1 / 2","Deutsch · 1 / 2"])
             assert download_report()==analysis
+            pending=panel.get_by_role("combobox",name="Offene Zeilen nach erkannter Sprache")
+            pending.select_option("en")
+            apply_language=panel.get_by_role("button",name="Andere und unklare zurückstellen · 2")
+            apply_language.press("Enter")
+            pw.expect(start).to_be_focused()
+            grouped=download_report()
+            assert grouped["by_status"]=={"transcribed":1,"language_hold":2}
+            assert {r["path"]:r["held_for_language"] for r in grouped["clips"]}=={
+                "bad.wav":"en","first.wav":None,"last.wav":"en"}
+            page.reload()
+            recent.press("Enter")
+            clear_language=panel.get_by_role("button",name="Sprachauswahl aufheben · 2")
+            pw.expect(clear_language).to_be_visible()
+            assert download_report()==grouped
+            clear_language.press("Enter")
+            pw.expect(pending).to_be_visible()
+            assert download_report()["clips"]==analysis["clips"] and calls==before_scan
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             # A bare filename shared across two roles cannot identify the missing path.
             import hashlib
@@ -1880,6 +1899,49 @@ def test_auto_backend_after_native_preview(tmp_path,monkeypatch,failure,expected
         assert job["rows"][i]["take"]
         assert job["rows"][i]["backend"]==expected[-1]
     assert calls==expected
+
+
+def test_language_holds_are_atomic_and_only_apply_to_pending_lines(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
+                           quick_batch=quick.QuickBatch(),model_setup=object())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    key=call("create",count=5)["id"]
+    for i in range(5):
+        doc=call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    path=tmp_path/"QuickAudio"/key/"project.json"
+    rows=doc["rows"]
+    rows[0].update(held=True)
+    rows[1].update(issue="no_activity")
+    rows[2].update(detected_language="fr",source="Bonjour")
+    rows[3].update(detected_language="de",source="Hallo",voice=2)
+    rows[4].update(take=True,detected_language="fr",source="Salut")
+    quick.write_receipt(path,doc)
+    fields=dict(id=key,revision=5,language="de",count=2)
+    with pytest.raises(ValueError,match="voice_in_use"):
+        call("language_holds",**fields)
+    assert call("open",id=key)==doc
+    rows[3].pop("voice")
+    quick.write_receipt(path,doc)
+    for invalid in (dict(language="zz"),dict(revision=4),dict(count=3),dict(count=True)):
+        with pytest.raises(ValueError):
+            call("language_holds",**(fields|invalid))
+    assert call("open",id=key)==doc
+    chosen=call("language_holds",**fields)
+    assert [r.get("held_for_language") for r in chosen["rows"]]==[None,"de","de",None,None]
+    processed=[]
+    def record(server,folder,doc,index,data):
+        processed.append(index)
+        doc["rows"][index]["issue"]="model_not_ready"
+    monkeypatch.setattr(quick,"process",record)
+    call("run_batch",id=key,revision=6)
+    server.quick_batch.worker.join(10)
+    assert processed==[3] and server.quick_batch.snapshot()["state"]=="paused"
+    call("set_hold",id=key,index=2,held=False,revision=7)
+    with pytest.raises(ValueError):
+        call("language_holds",id=key,language="",count=2,revision=8)
+    restored=call("language_holds",id=key,language="",count=1,revision=8)
+    assert restored["rows"][:3]==rows[:3] and restored["rows"][4]==rows[4]
 
 
 def test_skip_decision_is_reversible_and_cannot_break_voice_links(tmp_path):

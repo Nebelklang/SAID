@@ -255,6 +255,28 @@ def queue_voice(row, index):
     row.update(voice=index,issue="voice_pending")
 
 
+def set_language_holds(rows, language, count):
+    """Change one group atomically, retaining individual holds and all renders."""
+    if type(count) is not int or count<1 or not isinstance(language,str):
+        raise ValueError("invalid_selection")
+    marked = [row for row in rows if row.get("held_for_language")]
+    if language:
+        pending = [i for i,row in enumerate(rows) if not row.get("take") and not row.get("held")]
+        excluded = {i for i in pending if rows[i].get("detected_language") != language}
+        if marked or len(excluded)!=count or count>=len(pending):
+            raise ValueError("invalid_selection")
+        if any(row.get("voice",i)!=i and row["voice"] in excluded for i,row in enumerate(rows)):
+            raise ValueError("voice_in_use")
+        for i in excluded:
+            rows[i].update(held=True,held_for_language=language)
+    else:
+        if len(marked)!=count or any(not row.get("held") or row.get("take") for row in marked):
+            raise ValueError("invalid_selection")
+        for row in marked:
+            row.pop("held")
+            row.pop("held_for_language")
+
+
 def assign_role_voice(rows, index, role):
     speaker = rows[index]
     if (not isinstance(role,str) or not role.strip() or role != speaker.get("role")
@@ -588,7 +610,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"language_holds":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
@@ -638,7 +660,11 @@ def action(server, data):
             return export_batch(folder,doc,partial_count=data["count"])
         if op == "export":
             return export_batch(folder,doc)
-        if op == "add":
+        if op == "language_holds":
+            if len(rows)!=doc["count"]:
+                raise ValueError("incomplete")
+            set_language_holds(rows,data["language"],data["count"])
+        elif op == "add":
             name = clip_path(data["path"])
             if len(rows)>=doc["count"] or any(x["path"].casefold()==name.casefold() for x in rows):
                 raise ValueError("duplicate")
@@ -670,6 +696,7 @@ def action(server, data):
                     row["held"] = True
                 else:
                     row.pop("held")
+                    row.pop("held_for_language",None)
             elif rows[i].get("held"):
                 raise ValueError("invalid_selection")
             elif op == "set_review":
@@ -743,4 +770,4 @@ def handle(handler, data):
 
 def error_code(exc):
     return str(exc) if str(exc) in {"duplicate","stale","voice_length","digital_silence","invalid_path","incomplete",
-        "selection_changed","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"
+        "selection_changed","voice_in_use","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"

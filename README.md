@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a32** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a33** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -165,6 +165,14 @@ Check the detected languages, silence, unreadable files and uncertain lines
 in the report. A transcript alone does not prove a clip contains dialogue.
 Use **Start batch** to dub the same selection using the saved transcripts.
 It retries missing text and asks for any required setup or consent.
+
+After automatic transcription, use **Pending lines by detected language**
+to choose which language to dub. The button shows how many remaining lines
+will be held, including unidentified clips. Confirm with **Hold other and
+unidentified languages**, then **Start batch**. Existing takes and manually
+held lines stay untouched. A line used as a voice reference cannot be held.
+Use the partial export to save available takes. Restore individual lines or
+use **Undo language selection** to bring back just the group you held.
 
 Open **Batch report** for a breakdown of the saved selection, including
 pending uploads. **Save report as JSON** records relative clip paths, hashes,

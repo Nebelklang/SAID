@@ -711,6 +711,8 @@
   "quick.length": "Verifica la durata (1–15 s)",
   "quick.pronunciation": "Verifica la pronuncia",
   "quick.ending": "Verifica il finale",
+  "quick.window": "Durata prevista del parlato",
+  "quick.noContour": "Adattamento di tono e volume non disponibile",
   "quick.timing": "Verifica la sincronizzazione",
   "quick.audio": "Verifica l’audio e FFmpeg",
   "quick.cpu": "Continua con la CPU",

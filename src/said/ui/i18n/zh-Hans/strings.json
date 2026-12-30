@@ -711,6 +711,8 @@
   "quick.length": "检查时长（1–15 秒）",
   "quick.pronunciation": "检查发音",
   "quick.ending": "检查句尾",
+  "quick.window": "目标语音时长",
+  "quick.noContour": "无法匹配音高和音量",
   "quick.timing": "检查时间同步",
   "quick.audio": "检查音频和 FFmpeg",
   "quick.cpu": "改用 CPU 继续",

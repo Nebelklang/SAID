@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a9** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a10** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -136,7 +136,12 @@ If an upload loses its reply, start the batch again to check what was saved.
 
 Use **Open a line for review** to jump to a warning or a missing take.
 If pronunciation checking was interrupted, **Start batch** retries that check
-on the saved recording. Check flagged takes by ear before using the export.
+on the saved recording. Each new take shows the expected speech window, the
+German duration and the original clip length in milliseconds. If SAID detects
+trailing silence, the speech window can be shorter than the original. A
+difference over 80 ms is flagged separately from the pronunciation check.
+Missing optional pitch analysis leaves the rendered voice intact. Check
+flagged takes by ear before using the export.
 
 Set **Source language for this line** to correct one clip in a mixed-language
 batch. This keeps existing text. Clear the original for a fresh transcription

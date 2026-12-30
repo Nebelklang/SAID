@@ -43,6 +43,93 @@ def test_effect_stays_out_of_native_reference(tmp_path, monkeypatch, effect):
     assert len(checked) == 1 and ref["effect"] == effect
 
 
+@pytest.mark.parametrize("direction,tag", [
+    ("whisper","<whisper>Hallo</whisper>"),
+    ("emphasis","<emphasis>Hallo</emphasis>"),
+    ("joy","[with bright eager excitement] Hallo"),
+])
+def test_role_to_native_command_and_marked_effect(tmp_path,monkeypatch,direction,tag):
+    import json
+    import math
+    import struct
+    import subprocess
+    import sys
+    from said.native import runtime
+    from said.core.wav_mark import restore_wav
+    model=tmp_path/"fixture.gguf"
+    model.write_bytes(b"fixture")
+    exe=tmp_path/"test-engine"
+    item=runtime.DRAMA_VARIANTS["q3"]
+    setup=SimpleNamespace(lock=threading.Lock(),provider=None,benchmark_target=lambda:(model,item.sha256,"q3"))
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=setup,retiring=threading.Event())
+    monkeypatch.setattr(runtime,"store_path",lambda:tmp_path/"store")
+    monkeypatch.setattr(runtime,"identify",lambda f: ("q3",item))
+    monkeypatch.setattr(runtime,"ensure_runtime",lambda root,backend:exe)
+    monkeypatch.setitem(sys.modules,"parselmouth",None)
+    monkeypatch.setitem(sys.modules,"numpy",None)
+    monkeypatch.setattr(quick,"guided_reference",lambda *a:pytest.fail("unexpected translation"))
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Hallo")
+    original_run=subprocess.run
+    native=[]
+    signal=b"".join(struct.pack("<h",round(8000*math.sin(2*math.pi*220*i/44100))) for i in range(22*2048))
+    def run(cmd,**kwargs):
+        if cmd[0]=="ffmpeg":
+            return original_run(cmd,**kwargs)
+        assert cmd[0]==str(exe)
+        native.append(cmd)
+        assert cmd[cmd.index("--model")+1]==str(model)
+        assert cmd[cmd.index("--backend")+1]=="cpu"
+        assert cmd[cmd.index("--reference-text")+1]=="Role sample"
+        with wave.open(cmd[cmd.index("--voice-ref")+1],"rb") as prompt:
+            assert prompt.readframes(32000)==b"\x02\x10"*32000
+        assert cmd[cmd.index("--text")+1]==tag+" [language: de] [audio tokens: 26]"
+        with wave.open(cmd[cmd.index("--out")+1],"wb") as stream:
+            stream.setparams((1,2,44100,0,"NONE","NONE"))
+            stream.writeframes(signal)
+        receipt={"schema":"drama3_generation_v1","data":{"frames":22,"failed_chunks":0,"reached_limit":False}}
+        return subprocess.CompletedProcess(cmd,0,b"custom_schema_output="+json.dumps(receipt).encode())
+    monkeypatch.setattr(runtime.subprocess,"run",run)
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=2)["id"]
+    buf=io.BytesIO()
+    with wave.open(buf,"wb") as stream:
+        stream.setparams((1,2,16000,0,"NONE","NONE"))
+        stream.writeframes(b"\x02\x10"*32000)
+    call("add",id=key,revision=0,path="role.wav",audio=base64.b64encode(buf.getvalue()).decode())
+    call("add",id=key,revision=1,path="scene.wav",audio=clip())
+    # Preparing the sample can pause at translation consent, retaining the source.
+    call("process",id=key,revision=2,index=0,source="Role sample",backend="cpu",locale="en")
+    doc=call("process",id=key,revision=3,index=1,locale="en",backend="cpu",source="Scene",
+             target="Hallo",direction=direction,effect="phone",voice=0)
+    row=doc["rows"][1]
+    assert len(native)==1 and row["take"] and row["heard"]=="Hallo"
+    assert row["contour"]=="unavailable" and row["delivery"]==direction
+    assert row["window_ms"]==row["slot_ms"]==1000 and row["duration_ms"]==1022
+    raw=base64.b64decode(call("listen",id=key,revision=4,index=1,kind="take")["audio"])
+    with wave.open(io.BytesIO(restore_wav(raw))) as result:
+        assert result.getnframes()==22*2048 and result.readframes(22*2048)!=signal
+
+
+def test_window_and_pronunciation_are_independent(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=1)["id"]
+    call("add",id=key,revision=0,path="a.wav",audio=clip())
+    monkeypatch.setattr(quick,"guided_reference",lambda *a:pytest.fail("missing consent"))
+    windows=iter([920,919,919])
+    monkeypatch.setattr(quick,"render_preview",lambda *a:(dict(audio=clip(),reached_limit=False,
+        window_ms=next(windows),samples=16000,rate=16000),200))
+    answers=iter(["Hallo","Falsch","Hallo"])
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:next(answers))
+    for rev,issue in enumerate(["","pronunciation_review","timing"],1):
+        row=call("process",id=key,revision=rev,index=0,locale="en",backend="cpu",
+                 source="Hello",target="Hallo",noncommercial="true")["rows"][0]
+        assert row["issue"]==issue and row["timing_review"]==(rev>1)
+        assert row["heard"]==("Falsch" if rev==2 else "Hallo")
+
+
 def test_batch(tmp_path,monkeypatch):
     server = SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
     def call(op,**kw):
@@ -509,6 +596,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert len(list(revised.rglob("*.wav")))==3
             per_clip = line.get_by_label("Originalsprache dieser Zeile")
             pw.expect(per_clip).to_be_visible()
+            pw.expect(line.get_by_text("Sprechfenster 1000 ms · DE 1000 ms (0 ms) · Original 1000 ms",exact=True)).to_be_visible()
             per_clip.select_option("fr")
             pw.expect(target).to_have_value("Korrektur A")
             def missing_check(*args):

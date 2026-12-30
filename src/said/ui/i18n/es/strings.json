@@ -711,6 +711,8 @@
   "quick.length": "Revisar la duración (1–15 s)",
   "quick.pronunciation": "Revisar la pronunciación",
   "quick.ending": "Revisar el final",
+  "quick.window": "Intervalo de voz",
+  "quick.noContour": "Ajuste de tono y volumen no disponible",
   "quick.timing": "Revisar la sincronización",
   "quick.audio": "Revisar el audio y FFmpeg",
   "quick.cpu": "Continuar con CPU",

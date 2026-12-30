@@ -199,7 +199,8 @@ def batch_options(data):
 def retire_take(row):
     if row.get("take"):
         row.update(previous_file=row["take_file"],previous_hash=row["take_hash"])
-    for old in ("take_file","take_hash","heard","check_pending"):
+    for old in ("take_file","take_hash","heard","check_pending","window_ms","duration_ms",
+                "slot_ms","timing_review","contour"):
         row.pop(old,None)
     row.update(take=False,delivery="")
 
@@ -225,8 +226,9 @@ def check_pronunciation(disc, row, raw):
         return
     row.pop("check_pending")
     row["heard"] = heard
-    row["issue"] = "" if re.sub(r"\W","",heard.casefold()) == re.sub(
-        r"\W","",row["target"].casefold()) else "pronunciation_review"
+    row["issue"] = "timing" if row.get("timing_review") else ""
+    if re.sub(r"\W","",heard.casefold()) != re.sub(r"\W","",row["target"].casefold()):
+        row["issue"] = "pronunciation_review"
 
 
 def process(server, root, doc, i, data):
@@ -288,7 +290,11 @@ def process(server, root, doc, i, data):
         speaker = doc["rows"][voice]
         if not speaker.get("source"):
             raise ValueError("voice_review")
-        ref = guided_reference(disc,audio,row["source"],row["target"],locale)
+        # Optional translated anchors require the same consent as translating the line.
+        if direction == "auto" and data.get("noncommercial") is True:
+            ref = guided_reference(disc,audio,row["source"],row["target"],locale)
+        else:
+            ref = reference(audio,row["source"])
         if voice != i:
             ref["voice_prompt"] = reference(decode(read(root,speaker,"source")),speaker["source"])
         ref["window_ms"] = round((len(audio)-44)/32)
@@ -310,10 +316,14 @@ def process(server, root, doc, i, data):
         store(local_path(root,name),raw)
         row.update(take=True,take_file=name,take_hash=hashlib.sha256(raw).hexdigest(),
                    delivery=take.get("delivery",direction))
+        window = take.get("window_ms",ref["window_ms"])
+        samples_ms = take["samples"]*1000
+        row.update(window_ms=window,slot_ms=ref["window_ms"],
+                   duration_ms=round(samples_ms/take["rate"]),
+                   timing_review=abs(samples_ms-window*take["rate"]) > 80*take["rate"],
+                   contour=take.get("contour",""))
         if take["reached_limit"]:
             row["issue"] = "ending"
-        elif abs(take["samples"]/take["rate"] - ref["window_ms"]/1000) > .08:
-            row["issue"] = "timing"
         else:
             check_pronunciation(disc,row,raw)
     except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:

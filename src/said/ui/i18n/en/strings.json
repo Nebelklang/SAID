@@ -711,6 +711,8 @@
   "quick.length": "Check length (1–15 s)",
   "quick.pronunciation": "Check pronunciation",
   "quick.ending": "Check ending",
+  "quick.window": "Speech window",
+  "quick.noContour": "Pitch and volume matching unavailable",
   "quick.timing": "Check timing",
   "quick.audio": "Check audio and FFmpeg",
   "quick.cpu": "Resume on CPU",

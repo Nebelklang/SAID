@@ -145,10 +145,14 @@ export function quickAudio(request,t,setupView){
     item.firstChild.focus();
     item.firstChild.scrollIntoView({block:"center"});
   };
+  const needsReview=row=>row.issue||!row.take||row.timing_review||row.contour==="unavailable";
   function rowStatus(row){
-    if(pendingCheck(row))return q("checkFailed");
-    if(row.issue)return problems[row.issue]?.()||q("failed");
-    return row.take?row.delivery||"…":q("notRendered");
+    const warnings=[];
+    if(pendingCheck(row))warnings.push(q("checkFailed"));
+    else if(row.issue)warnings.push(problems[row.issue]?.()||q("failed"));
+    if(row.timing_review&&row.issue!=="timing")warnings.push(q("timing"));
+    if(row.contour==="unavailable")warnings.push(q("noContour"));
+    return warnings.join(" · ")||(row.take?row.delivery||"…":q("notRendered"));
   }
 
   const choice=items=>el("select",{},items.map(([value,name])=>el("option",{value},name)));
@@ -343,11 +347,11 @@ export function quickAudio(request,t,setupView){
     result.hidden=dirty||!doc.rows.every(row=>row.take);
     const blocked=doc.rows.find(row=>needs[row.issue]);
     if(blocked)help(blocked);
-    const flagged=doc.rows.filter(row=>row.issue||!row.take);
+    const flagged=doc.rows.filter(needsReview);
     review.hidden=!flagged.length;
     review.append(el("option",{value:""},()=>q("reviewLines")+" ("+flagged.length+")"));
     doc.rows.forEach((row,index)=>{
-      if(row.issue||!row.take)
+      if(needsReview(row))
         review.append(el("option",{value:String(index)},()=>rowStatus(row)+" · "+row.path));
       const item=el("details",{},el("summary",{},()=>row.path+" · "+(row.language||"?")+" → DE · "+
         (row.backend?row.backend.toUpperCase()+" · ":"")+rowStatus(row)));
@@ -405,6 +409,11 @@ export function quickAudio(request,t,setupView){
         };
         for(const other of [doc.rows[index-1],doc.rows[index+1]]){
           if(other?.source)item.append(el("small",{},other.path+" · "+other.source+" → "+(other.target||"…")));
+        }
+        if(Number.isFinite(row.duration_ms)&&Number.isFinite(row.window_ms)){
+          const delta=row.duration_ms-row.window_ms;
+          item.append(el("small",{},label("window")," "+row.window_ms+" ms · DE "+row.duration_ms+
+            " ms ("+(delta>0?"+":"")+delta+" ms) · ",label("original")," "+row.slot_ms+" ms"));
         }
         if(row.take_file)item.append(el("small",{},row.take_file));
         if(row.heard)item.append(el("small",{},q("heard")+": "+row.heard));

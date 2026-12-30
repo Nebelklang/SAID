@@ -711,6 +711,8 @@
   "quick.length": "Länge prüfen (1–15 s)",
   "quick.pronunciation": "Aussprache prüfen",
   "quick.ending": "Satzende prüfen",
+  "quick.window": "Sprechfenster",
+  "quick.noContour": "Tonhöhen- und Lautstärkeanpassung nicht verfügbar",
   "quick.timing": "Timing prüfen",
   "quick.audio": "Audio und FFmpeg prüfen",
   "quick.cpu": "Mit CPU fortsetzen",

@@ -196,9 +196,13 @@ def guide_delivery(reference, pcm, rate, output, plan):
     if not .75 <= seconds/duration <= 1.25:
         plan["contour"] = "timing"
         return
-    import numpy as np
-    import parselmouth
-    from . import prosody_transfer as pt
+    try:
+        import numpy as np
+        import parselmouth
+        from . import prosody_transfer as pt
+    except ImportError:
+        plan["contour"] = "unavailable"
+        return
     raw = base64.b64decode(reference["pcm"], validate=True)
     src = np.frombuffer(raw, "<i2")/32768.
     dry = np.frombuffer(pcm, "<i2")/32768.
@@ -338,8 +342,11 @@ def whisper_penalty(measured, active):
 def _fit_quiet(row, reference):
     """Remove only excess stillness. Preserve the dry render for later edits."""
     import io
-    import numpy as np
     if row["reached_limit"] or not row.get("audio"):
+        return row
+    try:
+        import numpy as np
+    except ImportError:
         return row
     rate = row["rate"]
     target = round(row["window_ms"]*rate/1000)

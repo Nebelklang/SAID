@@ -405,7 +405,7 @@ export function quickAudio(request,t,setupView){
     if(!languageNames.has(key))languageNames.set(key,languageName(code==="zh"?"zh-Hans":code)||code);
     return languageNames.get(key);
   }
-  let canGroup=false;
+  let canGroup=false,canAlternate=false;
   const groupPanel=el("div",{className:"row",hidden:true});
   function showLanguageGroup(){
     if(!canGroup)return;
@@ -787,7 +787,7 @@ export function quickAudio(request,t,setupView){
     flagDraft(panel,dirty||!!files.length);
     transcribe.disabled=start.disabled=projects.disabled=dirty;
     groupPanel.hidden=dirty||!groupPanel.childElementCount;
-    for(const action of rows.querySelectorAll(".role-voice,.repair-source,.hold-line,.mark-reviewed"))action.disabled=dirty;
+    for(const action of rows.querySelectorAll(".role-voice,.repair-source,.hold-line,.mark-reviewed,.alternate-take"))action.disabled=dirty;
     showExport();
     report.hidden=dirty;
   }
@@ -922,6 +922,22 @@ export function quickAudio(request,t,setupView){
         item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
           row.previous_file&&play(label("previous"),"previous"),player,
           (row.take||row.previous_file)&&el("label",{},sync," ",label("samePosition"))));
+        if(canAlternate&&row.take&&row.source&&row.target&&!held){
+          const change=(title,action)=>button(title,()=>run(async()=>{
+            if(dirty||!item.isConnected||doc.rows[index]!==row)return;
+            pauseOthers(null);
+            note.replaceChildren(el("span",{},title," · ",row.path));
+            try{
+              await update(action,{index,take_hash:row.take_hash,noncommercial});
+            }catch(error){
+              if(error.body?.error==="alternative_failed")throw Error(q("alternateFailed"));
+              throw Error(q("exportStale"));
+            }
+            refreshEdits(index);
+          }),{className:"alternate-take",disabled:dirty});
+          item.append(el("div",{className:"row"},change(label("alternate"),"alternate_take"),
+            row.previous_take&&change(label("swapTake"),"swap_take")));
+        }
         if(reviewable(row)){
           const marked=reviewed(row);
           const toggle=button(marked?label("undoReview"):label("markReviewed"),()=>run(async()=>{
@@ -1100,6 +1116,7 @@ export function quickAudio(request,t,setupView){
       language.append(el("option",{value:code},name));
     }
     for(const id of result.ids)projects.add(new Option(result.labels?.[id]||id,id));
+    canAlternate=result.alternate_take===true;
     canGroup=result.language_holds===true;
     serverBatch=result.server_batch===true;
     transcribe.hidden=!serverBatch||result.transcribe_batch!==true;

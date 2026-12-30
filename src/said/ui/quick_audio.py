@@ -241,11 +241,18 @@ def reviewable(row):
             and (row.get("issue") or row.get("timing_review") or row.get("contour")=="unavailable"))
 
 
+TAKE_FIELDS = ("take_file","take_hash","heard","check_pending","window_ms","duration_ms",
+               "slot_ms","timing_review","contour","reviewed_hash","take_variant")
+
+
+def take_state(row):
+    return {k:row[k] for k in (*TAKE_FIELDS,"delivery","issue","backend") if k in row}
+
+
 def retire_take(row):
     if row.get("take"):
         row.update(previous_file=row["take_file"],previous_hash=row["take_hash"])
-    for old in ("take_file","take_hash","heard","check_pending","window_ms","duration_ms",
-                "slot_ms","timing_review","contour","reviewed_hash"):
+    for old in (*TAKE_FIELDS,"previous_take"):
         row.pop(old,None)
     row.update(take=False,delivery="")
 
@@ -405,6 +412,8 @@ def process(server, root, doc, i, data):
         ref["window_ms"] = round((len(audio)-44)/32)
         ref["direction"] = direction
         ref["effect"] = effect
+        if data.get("action")=="alternate_take":
+            ref["take_variant"] = row["take_variant"] = doc["revision"]
         def render(device):
             return render_preview(server,server.model_setup,row["target"],device,
                                   lambda: not server.retiring.is_set(),ref)
@@ -439,6 +448,35 @@ def process(server, root, doc, i, data):
             "native_render_timeout","preview_unavailable","stale"} else "audio_error"
         if row["issue"]=="voice_review" and not row.get("source"):
             row["issue"]="transcript_review"
+
+
+def change_take(server, folder, doc, i, data):
+    row = doc["rows"][i]
+    if (not row.get("take") or not row.get("source") or not row.get("target")
+            or not row.get("take_hash") or data.get("take_hash")!=row["take_hash"]):
+        raise ValueError("stale")
+    read(folder,row,"take")
+    current = take_state(row)
+    if data["action"]=="swap_take":
+        saved = row.get("previous_take")
+        if (not isinstance(saved,dict) or saved!=take_state(saved)
+                or not saved.get("take_file") or saved["take_file"]!=row.get("previous_file")
+                or not saved.get("take_hash") or saved["take_hash"]!=row.get("previous_hash")):
+            raise ValueError("stale")
+        read(folder,row,"previous")
+        for key in current:
+            row.pop(key)
+        row.update(saved)
+        row.update(previous_file=current["take_file"],previous_hash=current["take_hash"])
+    else:
+        # Reuse the saved performance settings. Never take edits from this request.
+        options = dict(action="alternate_take",backend=doc["backend"],locale=doc["locale"],
+                       noncommercial=data.get("noncommercial") is True)
+        with server.disc.lock:
+            process(server,folder,doc,i,options)
+        if not row.get("take"):
+            raise ValueError("alternative_failed")
+    row["previous_take"] = current
 
 
 def input_bytes(data):
@@ -610,7 +648,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"language_holds":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"alternate_take":True,"language_holds":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
@@ -699,6 +737,8 @@ def action(server, data):
                     row.pop("held_for_language",None)
             elif rows[i].get("held"):
                 raise ValueError("invalid_selection")
+            elif op in ("alternate_take","swap_take"):
+                change_take(server,folder,doc,i,data)
             elif op == "set_review":
                 row = rows[i]
                 mark = data.get("reviewed")
@@ -753,7 +793,7 @@ def action(server, data):
         # A concurrent batch listing may briefly hold the receipt on Windows.
         # Retry the atomic replacement only, never the upload or render.
         write_receipt(path,doc,full_snapshot=True,replace_wait=0.25)
-        if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold","set_review"):
+        if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold","set_review","alternate_take","swap_take"):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
                         locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked)
@@ -770,4 +810,4 @@ def handle(handler, data):
 
 def error_code(exc):
     return str(exc) if str(exc) in {"duplicate","stale","voice_length","digital_silence","invalid_path","incomplete",
-        "selection_changed","voice_in_use","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"
+        "selection_changed","voice_in_use","alternative_failed","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"

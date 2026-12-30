@@ -302,12 +302,18 @@ def render_selected(setup, text, *, backend="cpu", reference=None):
             model = None
     if not model:
         raise ValueError("model_not_ready")
+    variation = 0
+    if isinstance(reference,dict) and "take_variant" in reference:
+        reference = reference.copy()
+        variation = reference.pop("take_variant")
+        if type(variation) is not int or not 1 <= variation <= 2_000_000:
+            raise ValueError("invalid_reference")
     def attempt(seed):
         duration = 8
         if isinstance(reference,dict) and reference.get("scene") and isinstance(reference.get("pcm"),str):
             duration = min(30, max(8, len(reference["pcm"])*.75/32000*1.35))
         return render(model, text, backend=backend, seconds=duration, provider=provider, expected_sha256=digest,
-                      _verified=verified, reference=reference, seed=seed)
+                      _verified=verified, reference=reference, seed=seed+1024*variation)
     first = attempt(123)
     if not reference or first.get("attempts") or not first.get("window_ms"):
         return first
@@ -512,7 +518,9 @@ def render(model, text, *, seconds=8, backend="cpu", threads=4, root=None, provi
             seeds = []
             if (plan.get("delivery")=="possible_whisper" and 1000<=plan["window_ms"]<=4000
                     and "--text-chunk-size" in cmd and backend=="cpu"):
-                seeds = [seed,71,983]
+                # Keep the entire whisper candidate pool distinct for each alternative.
+                offset = seed//1024*1024
+                seeds = [seed,71+offset,983+offset]
                 cmd.extend(["--request-option","batch_seeds="+",".join(map(str,seeds)),
                             "--request-option","batch_out="+str(Path(work)/"candidate")])
             started = time.monotonic()

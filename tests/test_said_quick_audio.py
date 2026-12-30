@@ -111,6 +111,71 @@ def test_role_to_native_command_and_marked_effect(tmp_path,monkeypatch,direction
         assert result.getnframes()==22*2048 and result.readframes(22*2048)!=signal
 
 
+def test_alternate_take_preserves_review_and_voice_on_swap(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=2)["id"]
+    for i in range(2):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    variants=[]
+    def render(*args):
+        variants.append(args[-1].get("take_variant"))
+        audio=base64.b64decode(clip())
+        if variants[-1]:
+            audio=audio[:-2]+b"xx"
+        return dict(audio=base64.b64encode(audio).decode(),reached_limit=False,
+                    window_ms=1000,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"render_preview",render)
+    heard=iter(["Anders","Hallo","Hallo"])
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:next(heard))
+    doc=call("process",id=key,revision=2,index=0,locale="en",backend="cpu",source="Hello",target="Hallo")
+    first=doc["rows"][0]
+    doc=call("set_review",id=key,revision=3,index=0,reviewed=True,take_hash=first["take_hash"])
+    first=doc["rows"][0]
+    alt=call("alternate_take",id=key,revision=4,index=0,take_hash=first["take_hash"],target="Ignored",voice=1)
+    other=alt["rows"][0]
+    assert variants==[None,4] and other["take_hash"]!=first["take_hash"]
+    assert other["target"]=="Hallo" and other["voice"]==0 and alt["rows"][1]==doc["rows"][1]
+    assert not other["issue"] and "reviewed_hash" not in other
+    assert other["previous_take"]==quick.take_state(first)
+    with pytest.raises(ValueError,match="stale"):
+        call("swap_take",id=key,revision=5,index=0,take_hash=first["take_hash"])
+    for rev,expected in [(5,first),(6,other)]:
+        change=call("swap_take",id=key,revision=rev,index=0,take_hash=other["take_hash"],compact=True)
+        other=change["row"]
+        assert quick.take_state(other)==quick.take_state(expected)
+        assert "previous_take" not in other["previous_take"]
+    current=call("open",id=key)
+    with monkeypatch.context() as failed:
+        failed.setattr(quick,"render_preview",lambda *a:({"error":"model_not_ready"},409))
+        with pytest.raises(ValueError,match="alternative_failed"):
+            call("alternate_take",id=key,revision=7,index=0,take_hash=other["take_hash"])
+    assert call("open",id=key)==current
+    (tmp_path/"QuickAudio"/key/other["previous_file"]).write_bytes(b"modified")
+    with pytest.raises(ValueError,match="stale"):
+        call("swap_take",id=key,revision=7,index=0,take_hash=other["take_hash"])
+    edited=call("process",id=key,revision=7,index=0,locale="en",backend="cpu",target="Hallo")
+    assert "previous_take" not in edited["rows"][0]
+
+
+def test_native_variants_use_new_seed_for_both_attempts(monkeypatch):
+    from said.native import runtime
+    setup=SimpleNamespace(lock=threading.Lock(),provider=None,benchmark_target=lambda:("model","digest","q4"))
+    seeds=[]
+    def render(*args,**kw):
+        seeds.append(kw["seed"])
+        assert "take_variant" not in kw["reference"]
+        return dict(samples=8000,rate=16000,window_ms=1000,reached_limit=False)
+    monkeypatch.setattr(runtime,"render",render)
+    monkeypatch.setattr(runtime,"select_scene",lambda pool,ref:pool[0])
+    for ref in ({"scene":True},{"scene":True,"take_variant":2}):
+        runtime.render_selected(setup,"Hallo",reference=ref)
+    assert seeds==[123,347,2171,2395]
+    with pytest.raises(ValueError,match="invalid_reference"):
+        runtime.render_selected(setup,"Hallo",reference={"take_variant":True})
+
+
 def test_window_and_pronunciation_are_independent(tmp_path,monkeypatch):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
     def call(op,**kw):
@@ -1756,6 +1821,22 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert corrected["clips"][1]["take_hash"]==original_take
             assert "held" not in corrected["by_status"]
             assert corrected["clips"][0]["detected_language"] is None
+            variant=radio.get_by_role("button",name="Alternative rendern",exact=True)
+            swap=radio.get_by_role("button",name="Vorherige Aufnahme übernehmen",exact=True)
+            pw.expect(variant).to_be_enabled()
+            with page.expect_response(lambda r:r.url.endswith("/api/quick-audio") and
+                                      r.request.post_data_json["action"]=="alternate_take") as response:
+                variant.press("Enter")
+            assert response.value.json()["row"]["take_variant"]==corrected["revision"]
+            pw.expect(swap).to_be_enabled()
+            swap.press("Enter")
+            pw.expect(radio.locator("summary")).to_be_focused()
+            assert download_report()["clips"]==corrected["clips"]
+            radio.get_by_label("Deutsch",exact=True).fill("Weitere Änderung")
+            pw.expect(swap).to_be_disabled()
+            pw.expect(variant).to_be_disabled()
+            radio.get_by_label("Deutsch",exact=True).fill("Hallo")
+            pw.expect(swap).to_be_enabled()
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             # Analysis is explicit and keeps going after an unrecognizable clip.
             detections=iter([("Bridge","en"),("Brücke","de")])

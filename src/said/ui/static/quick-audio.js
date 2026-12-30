@@ -30,15 +30,15 @@ export function quickAudio(request,t,setupView){
   async function publish(){
     if(dirty||!doc||result.hidden)return;
     cancel.hidden=true;
-    exportPath.textContent=q("exporting");
+    exportPath.replaceChildren(el("span",{},label("exporting")));
     try{
       const data=await api({action:"export",id:doc.id,revision:doc.revision});
       if(data.revision!==doc.revision||data.count!==doc.count||!data.folder)throw Error();
       exportPath.textContent=data.folder;
     }catch(error){
-      const why={export_space:q("exportSpace"),export_changed:q("exportChanged"),
-        export_collision:q("exportCollision"),stale:q("exportStale")};
-      exportPath.textContent=why[error.body?.error]||q("exportFailed");
+      const why={export_space:label("exportSpace"),export_changed:label("exportChanged"),
+        export_collision:label("exportCollision"),stale:label("exportStale")};
+      exportPath.replaceChildren(el("span",{},why[error.body?.error]||label("exportFailed")));
     }
   }
   const problems={
@@ -110,8 +110,8 @@ export function quickAudio(request,t,setupView){
   function help(row){
     if(row.issue==="vulkan_unavailable"){
       assistance.hidden=false;
-      assistance.replaceChildren(el("strong",{},row.path+" · "+problems[row.issue]?.()),
-        button(q("cpu"),()=>{
+      assistance.replaceChildren(el("strong",{},row.path+" · ",problems[row.issue]),
+        button(label("cpu"),()=>{
           if(dirty||busy)return;
           device.value="cpu";
           start.click();
@@ -122,20 +122,29 @@ export function quickAudio(request,t,setupView){
     const which={speech_setup:"Faster Whisper",model_not_ready:"Drama 3",translation:"NLLB · CC BY-NC 4.0"}[row.issue];
     if(!consent&&!which)return false;
     assistance.hidden=false;
-    const resume=button(consent?q("accept"):
-      q("resume"),()=>{
+    const resume=button(consent?label("accept"):label("resume"),()=>{
         if(dirty||busy)return;
         if(consent)noncommercial=true;
         setup.hidden=true;
         start.click();
       });
-    assistance.replaceChildren(el("strong",{},row.path+" · "+problems[row.issue]?.()),
-      el("small",{},consent?q("terms"):
+    assistance.replaceChildren(el("strong",{},row.path+" · ",problems[row.issue]),
+      el("small",{},()=>consent?q("terms"):
       which+" · "+q("path")),
       el("div",{className:"row"},!consent&&button(label("setup"),()=>configure(row.issue,row)),resume));
     return true;
   }
   const rows=el("div",{className:"stack"});
+  function clearRows(){
+    for(const player of rows.querySelectorAll("audio[src]")){
+      player.pause();
+      URL.revokeObjectURL(player.src);
+    }
+    rows.replaceChildren();
+  }
+  function pauseOthers(current){
+    for(const player of rows.querySelectorAll("audio[src]"))if(player!==current)player.pause();
+  }
   const review=el("select",{"aria-label":label("reviewLines"),hidden:true});
   review.onchange=()=>{
     if(!review.value)return;
@@ -145,6 +154,8 @@ export function quickAudio(request,t,setupView){
     item.firstChild.focus();
     item.firstChild.scrollIntoView({block:"center"});
   };
+  const delivery={auto:label("fromSource"),neutral:label("neutral"),whisper:label("whisper"),
+    emphasis:label("emphasis"),joy:label("joy"),sad:label("sad"),fear:label("fear"),anger:label("anger")};
   const needsReview=row=>row.issue||!row.take||row.timing_review||row.contour==="unavailable";
   function rowStatus(row){
     const warnings=[];
@@ -152,7 +163,9 @@ export function quickAudio(request,t,setupView){
     else if(row.issue)warnings.push(problems[row.issue]?.()||q("failed"));
     if(row.timing_review&&row.issue!=="timing")warnings.push(q("timing"));
     if(row.contour==="unavailable")warnings.push(q("noContour"));
-    return warnings.join(" · ")||(row.take?row.delivery||"…":q("notRendered"));
+    const style=delivery[row.delivery]?.()||({possible_whisper:label("possibleWhisper"),
+      unmeasured:label("unmeasured")})[row.delivery]?.();
+    return warnings.join(" · ")||(row.take?style||q("german"):q("notRendered"));
   }
 
   const choice=items=>el("select",{},items.map(([value,name])=>el("option",{value},name)));
@@ -283,7 +296,7 @@ export function quickAudio(request,t,setupView){
     assistance.hidden=setup.hidden=true;
     resetExport();
     folderRoles.disabled=!!doc;
-    rows.replaceChildren();
+    clearRows();
     review.hidden=true;review.replaceChildren();
     flagDraft(panel,!!files.length);
     note.textContent=files.length+" · "+files.map(x=>x.path).join(", ");
@@ -330,8 +343,7 @@ export function quickAudio(request,t,setupView){
   }
   function show(){
     resetExport();
-    for(const player of rows.querySelectorAll("audio[src]"))URL.revokeObjectURL(player.src);
-    rows.replaceChildren();
+    clearRows();
     review.hidden=true;review.replaceChildren();
     assistance.hidden=true;
     folderRoles.disabled=!!doc;
@@ -339,11 +351,11 @@ export function quickAudio(request,t,setupView){
     folderRoles.checked=!!doc.folder_roles;
     if(doc.rows.length&&projects.selectedIndex>0)
       projects.options[projects.selectedIndex].text=doc.rows[0].path+" · "+doc.rows.filter(x=>x.take).length+"/"+doc.count+" · "+doc.id.slice(0,6);
-    note.textContent=doc.rows.length+" / "+doc.count+" · "+q("takes",{count:doc.rows.filter(x=>x.take).length})+" · "+doc.output;
-    if(doc.rows.length<doc.count){
-      note.textContent+=" · "+q("again");
-      return;
-    }
+    const count=doc.rows.filter(x=>x.take).length;
+    const incomplete=doc.rows.length<doc.count;
+    note.replaceChildren(el("span",{},doc.rows.length+" / "+doc.count+" · ",
+      ()=>q("takes",{count})," · "+doc.output,incomplete&&[" · ",label("again")]));
+    if(incomplete)return;
     result.hidden=dirty||!doc.rows.every(row=>row.take);
     const blocked=doc.rows.find(row=>needs[row.issue]);
     if(blocked)help(blocked);
@@ -358,7 +370,8 @@ export function quickAudio(request,t,setupView){
       const marker=el("strong",{hidden:!drafts.has(index)}," · ",label("draft"));
       item.firstChild.append(marker);
       item.ontoggle=()=>{
-        if(!item.open||item.childElementCount>1)return;
+        if(!item.open){item.querySelector("audio")?.pause();return;}
+        if(item.childElementCount>1)return;
         const source=el("textarea",{value:row.source||"",maxLength:400});
         const target=el("textarea",{value:row.target||"",maxLength:400});
         const role=el("input",{value:row.role||"",maxLength:80,placeholder:label("unknown")});
@@ -366,17 +379,32 @@ export function quickAudio(request,t,setupView){
         voice.value=String(row.voice??index);
         const effect=choice([["none",label("none")],["phone",label("phone")],["radio",label("radio")]]);
         effect.value=row.effect||"none";
-        const direction=choice([["auto",label("fromSource")],["neutral",label("neutral")],["whisper",label("whisper")],
-          ["emphasis",label("emphasis")],["joy",label("joy")],["sad",label("sad")],
-          ["fear",label("fear")],["anger",label("anger")]]);
+        const direction=choice(Object.entries(delivery));
         direction.value=row.direction||"auto";
-        const play=(name,kind)=>button(name,()=>run(async()=>{
-          const {audio}=await api({action:"listen",id:doc.id,index,kind,revision:doc.revision});
-          const player=item.querySelector("audio");
-          if(player.src)URL.revokeObjectURL(player.src);
-          player.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
-          await player.play();
-        }));
+        const player=el("audio",{controls:true,onplay:()=>pauseOthers(player)});
+        const sync=el("input",{type:"checkbox"});
+        const play=(name,kind)=>{
+          const control=button(name,async()=>{
+            if(busy)return;
+            await run(async()=>{
+              const offset=sync.checked&&!player.ended&&player.dataset.kind!==kind?player.currentTime:0;
+              pauseOthers(null);
+              const {audio}=await api({action:"listen",id:doc.id,index,kind,revision:doc.revision});
+              if(!item.open||!item.isConnected||document.querySelector("dialog:modal"))return;
+              if(player.src)URL.revokeObjectURL(player.src);
+              player.dataset.kind=kind;
+              player.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
+              for(const peer of item.querySelectorAll("button[aria-pressed]"))
+                peer.setAttribute("aria-pressed",String(peer===control));
+              player.onloadedmetadata=()=>{
+                if(offset>0&&offset<player.duration)player.currentTime=offset;
+              };
+              await player.play();
+            });
+            if(item.open&&control.isConnected)control.focus({preventScroll:true});
+          },{"aria-pressed":"false"});
+          return control;
+        };
         const affected=row.role&&row.source?doc.rows.filter((other,pos)=>
           other.role===row.role&&(other.voice??pos)!==index).length:0;
         const applyRole=button(()=>q("applyRole",{role:row.role,count:affected}),()=>run(async()=>{
@@ -416,9 +444,10 @@ export function quickAudio(request,t,setupView){
             " ms ("+(delta>0?"+":"")+delta+" ms) · ",label("original")," "+row.slot_ms+" ms"));
         }
         if(row.take_file)item.append(el("small",{},row.take_file));
-        if(row.heard)item.append(el("small",{},q("heard")+": "+row.heard));
+        if(row.heard)item.append(el("small",{},label("heard")," · "+row.heard));
         item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
-          row.previous_file&&play(label("previous"),"previous"),el("audio",{controls:true})),
+          row.previous_file&&play(label("previous"),"previous"),player,
+          (row.take||row.previous_file)&&el("label",{},sync," ",label("samePosition"))),
           field(label("clipLanguage"),source_locale),el("small",{},label("keepText")),
           field(label("original"),source),field(label("german"),target),
           el("div",{className:"row"},field(label("role"),role),field(label("voice"),voice),field(label("effect"),effect),field(label("direction"),direction),save,discard,applyRole));
@@ -466,17 +495,11 @@ export function quickAudio(request,t,setupView){
   run(async()=>{
     const result=await api({action:"list"});
     for(const id of result.ids)projects.add(new Option(result.labels?.[id]||id,id));
-    if(result.ids.length)note.textContent=q("saved",{count:result.ids.length});
+    if(result.ids.length)note.replaceChildren(el("span",{},()=>q("saved",{count:result.ids.length})));
   });
   const cancel=button(label("stop"),()=>{stop=true;cancel.hidden=true;},{hidden:true});
   const view=el("div",{className:"stack"},panel,cancel,setup);
   view.hasDraft=()=>dirty||files.length>0;
   view.hasWork=()=>busy||view.hasDraft()||!!doc||!setup.hidden;
-  let displayed=document.documentElement.lang;
-  view.refreshLanguage=()=>{
-    if(displayed===document.documentElement.lang)return;
-    displayed=document.documentElement.lang;
-    if(!busy&&!view.hasDraft()&&doc)show();
-  };
   return view;
 }

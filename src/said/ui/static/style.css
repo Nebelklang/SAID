@@ -2254,5 +2254,5 @@ body:has(#startup) .shell {display:block}
 .quick-audio {min-inline-size:0;margin:0 0 1rem;padding:1rem;border:1px dashed var(--mint);border-radius:1rem;overflow-wrap:anywhere}
 .quick-audio :is(select,label,audio,textarea,details,output,.row,.stack) {min-width:0;max-width:100%}
 .quick-audio .row {flex-wrap:wrap}
-.quick-audio .row > button:nth-of-type(3) {background:#115643;color:white}
+.quick-audio .row > button:nth-of-type(3):not([aria-pressed]) {background:#115643;color:white}
 .quick-audio output {max-height:6rem;overflow:auto}

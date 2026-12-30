@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a11** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a12** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -154,8 +154,14 @@ Set **Source language for this line** to correct one clip in a mixed-language
 batch. This keeps existing text. Clear the original for a fresh transcription
 or clear German to request a new translation. Clear both to redo both steps.
 
-Open a row to compare the original and the German take, check timing and pronunciation, or
-change the translation, voice, delivery and effect. Rendering one row leaves
+Open a row and play **A** for the original or **B** for the German take.
+Enable **Keep playback position when switching** to compare the same moment.
+A shorter recording starts at the beginning if the position is past its end.
+Starting another clip pauses the current one. Changing the UI language keeps
+the loaded recording, playback position and export path.
+
+Check timing and pronunciation or change the translation, voice, delivery
+and effect. Rendering one row leaves
 the others alone. Use **Render edited lines** to apply several corrections.
 Unrendered drafts stay in the current tab. The panel lists unsupported files
 from mixed folders.

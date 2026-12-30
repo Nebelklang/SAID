@@ -525,6 +525,51 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 "Scene/Guard/a.wav","Scene/Guard/b.wav","Scene/Other/c.wav"]
             line = panel.locator("details").filter(has=page.locator("summary").filter(has_text="Guard/a.wav"))
             line.locator("summary").press("Enter")
+            import re
+            player = line.locator("audio")
+            original_button = line.get_by_role("button",name="A · Original",exact=True)
+            original_button.press("Enter")
+            pw.expect(player).to_have_attribute("src",re.compile("^blob:"))
+            page.wait_for_function("() => document.querySelector('.quick-audio audio').readyState >= 2")
+            src = player.get_attribute("src")
+            player.evaluate("a=>{a.pause();a.currentTime=0.25}")
+            page.locator("#language").select_option("fr")
+            pw.expect(panel.locator("legend")).to_have_text(json.loads((catalog.parent.parent/"fr/strings.json").read_bytes())["quick.title"])
+            pw.expect(output).to_have_text(str(initial))
+            pw.expect(player).to_be_visible()
+            assert player.get_attribute("src")==src
+            assert abs(player.evaluate("a=>a.currentTime")-.25)<.02
+            pw.expect(panel.locator("output")).to_contain_text("Prises : 3")
+            page.locator("#language").select_option("de")
+            pw.expect(panel.locator("output")).to_contain_text("3 Aufnahmen")
+            pw.expect(original_button).to_have_attribute("aria-pressed","true")
+            same_position=line.get_by_label("Beim Wechsel an derselben Stelle weiterhören")
+            same_position.check()
+            german_button=line.get_by_role("button",name="B · DE",exact=True)
+            player.evaluate("""a=>a.addEventListener("playing",()=>{
+                a.dataset.position=String(a.currentTime); a.pause();
+            },{once:true})""")
+            german_button.press("Enter")
+            pw.expect(german_button).to_be_focused()
+            pw.expect(german_button).to_have_attribute("aria-pressed","true")
+            pw.expect(original_button).to_have_attribute("aria-pressed","false")
+            pw.expect(player).to_have_attribute("data-position",re.compile(".+"))
+            assert .23<=float(player.get_attribute("data-position"))<.5
+            assert player.get_attribute("src")!=src
+            same_position.uncheck()
+            another=panel.locator("details").filter(has=page.locator("summary").filter(has_text="Other/c.wav"))
+            another.locator("summary").press("Enter")
+            other_player=another.locator("audio")
+            original_button.press("Enter")
+            pw.expect(original_button).to_be_focused()
+            player.evaluate("a=>{a.loop=true;a.play()}")
+            another.get_by_role("button",name="B · DE",exact=True).press("Enter")
+            pw.expect(other_player).to_have_attribute("data-kind","take")
+            assert player.evaluate("a=>a.paused")
+            another.locator("summary").press("Enter")
+            pw.expect(other_player).to_be_hidden()
+            pw.expect(other_player).to_have_js_property("paused",True)
+            assert len(calls)==4
             apply = line.get_by_role("button",name="Originalstimme",exact=False)
             pw.expect(apply).to_contain_text("Guard")
             pw.expect(apply).to_contain_text("(1)")

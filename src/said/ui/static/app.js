@@ -870,7 +870,6 @@ function appendQuickAudio(){
     audioBatch=quickAudio(request,t,onSaved=>modelSetupView({t,request,session,onSaved,quickAudio:true}));
   }else{
     localize(audioBatch);
-    audioBatch.refreshLanguage();
   }
   main.prepend(audioBatch);
 }

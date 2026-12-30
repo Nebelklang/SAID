@@ -732,6 +732,8 @@
   "quick.autoDevice": "自动 · 上次成功合成语音的设备或 CPU",
   "quick.auto": "自动",
   "quick.new": "新建批次",
+  "quick.transcribe": "仅转写",
+  "quick.transcribed": "已有转写文本",
   "quick.start": "开始批处理",
   "quick.uploadPaused": "导入中断。请重新启动批处理，检查已保存的文件并继续。",
   "quick.changed": "源文件已更改",

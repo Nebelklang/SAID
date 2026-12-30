@@ -851,6 +851,51 @@ def test_selection_binds_unfinished_files(tmp_path):
     assert call(action="open",id=key)==done
 
 
+def test_transcribe_mixed_batch_then_dub_without_repeating_asr(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
+                           quick_batch=quick.QuickBatch(),model_setup=object())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    assert call("list")["transcribe_batch"]
+    key=call("create",count=4,folder_roles=True,folder_voice=True)["id"]
+    for i in range(4):
+        call("add",id=key,revision=i,path=f"Guard/{i}.wav",audio=clip())
+    calls=[]
+    def recognize(*args):
+        calls.append(args[-1])
+        if len(calls)==1:
+            raise ValueError("speech_setup")
+        if len(calls)==3:
+            raise ValueError("no_activity")
+        return "Door closed","en"
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(server.disc,"_prepare_line",lambda *a:pytest.fail("unexpected translation"))
+    monkeypatch.setattr(quick,"render_preview",lambda *a:pytest.fail("unexpected render"))
+    def run(op,revision,**kw):
+        job=call(op,id=key,revision=revision,**kw)
+        server.quick_batch.worker.join(10)
+        assert not server.quick_batch.worker.is_alive()
+        return call("batch_status",id=key,run=job["run"])
+    with pytest.raises(ValueError,match="invalid_selection"):
+        call("transcribe",id=key,index=0,revision=4)
+    assert run("transcribe_batch",4)["state"]=="paused"
+    assert call("open",id=key)["transcribe_only"]
+    result=run("transcribe_batch",5,noncommercial=True)
+    assert result["state"]=="transcribed" and "export" not in result
+    rows=call("open",id=key)["rows"]
+    assert [r["issue"] for r in rows]==["","no_activity","",""]
+    assert all(not r.get("take") and not r["target"] and "voice" not in r for r in rows)
+    assert calls==["auto"]*5
+    assert run("transcribe_batch",9)["revision"]==10
+    assert calls==["auto"]*6
+    assert run("transcribe_batch",10)["revision"]==10
+    assert run("run_batch",10)["state"]=="paused"
+    saved=call("open",id=key)
+    assert saved["rows"][0]["issue"]=="translation_consent"
+    assert not saved.get("transcribe_only") and calls==["auto"]*6
+    assert not (tmp_path/"QuickAudio"/key/"Output").exists()
+
+
 def test_quick_worker_lifecycle_consent_and_revision(tmp_path,monkeypatch):
     from said.ui.lifecycle import Lifecycle
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
@@ -1650,6 +1695,21 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert "held" not in corrected["by_status"]
             assert corrected["clips"][0]["detected_language"] is None
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
+            # Analysis is explicit and keeps going after an unrecognizable clip.
+            monkeypatch.setattr(quick,"recognize_recording",lambda *a:("Bridge","en"))
+            individual.set_input_files([wav("first.wav",source_bytes),wav("bad.wav",b"bad"),wav("last.wav",source_bytes)])
+            scan=panel.get_by_role("button",name="Nur transkribieren",exact=True)
+            pw.expect(scan).to_be_enabled()
+            before_scan=list(calls)
+            scan.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Transkript vorhanden · 2 / 3",timeout=15000)
+            analysis=download_report()
+            assert analysis["by_status"]=={"transcribed":2,"audio_error":1}
+            assert analysis["review"]==1 and analysis["transcripts"]==2
+            assert analysis["takes"]==0 and analysis["verified_export"] is None
+            assert "Bridge" not in json.dumps(analysis)
+            assert calls==before_scan and analysis["detected_languages"]=={"en":2}
+            panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             # A bare filename shared across two roles cannot identify the missing path.
             import hashlib
             plan=[dict(path=f"Actors/{role}/line.wav",source_hash=hashlib.sha256(source_bytes).hexdigest())
@@ -1669,7 +1729,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                     return route.continue_()
                 response=route.fetch()
                 data=response.json()
-                for key in ("source_languages","parakeet_languages","unfinished","review_batch"):
+                for key in ("source_languages","parakeet_languages","unfinished","review_batch","transcribe_batch"):
                     data.pop(key)
                 route.fulfill(response=response,json=data)
             page.route("**/api/quick-audio",previous_list)
@@ -1677,6 +1737,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             pw.expect(source_menu.locator("option")).to_have_count(12)
             pw.expect(recent).to_have_count(0)
+            pw.expect(scan).to_have_count(0)
             projects.select_option(shared_id)
             pw.expect(share).to_be_checked()
             page.unroute("**/api/quick-audio",previous_list)

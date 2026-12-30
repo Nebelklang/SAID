@@ -732,6 +732,8 @@
   "quick.autoDevice": "자동 · 마지막으로 음성 합성에 성공한 장치 또는 CPU",
   "quick.auto": "자동",
   "quick.new": "새 일괄 작업",
+  "quick.transcribe": "받아쓰기만 실행",
+  "quick.transcribed": "받아쓰기 완료",
   "quick.start": "일괄 작업 시작",
   "quick.uploadPaused": "가져오기가 중단되었습니다. 일괄 처리를 다시 시작하면 저장된 파일을 확인한 후 계속합니다.",
   "quick.changed": "원본이 변경됨",

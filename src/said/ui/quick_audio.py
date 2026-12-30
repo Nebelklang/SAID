@@ -329,8 +329,15 @@ def process(server, root, doc, i, data):
         row.pop("source_locale",None)
     else:
         row["source_locale"] = override
-    retire_take(row)
-    row.update(voice=voice,effect=effect,direction=direction,backend=backend,issue="")
+    scan = data.get("action")=="transcribe"
+    if scan:
+        # Keep folder voice assignment for the render pass, once references exist.
+        doc["transcribe_only"] = True
+        row["issue"] = ""
+    else:
+        doc.pop("transcribe_only",None)
+        retire_take(row)
+        row.update(voice=voice,effect=effect,direction=direction,backend=backend,issue="")
     row.pop("source_error",None)
     try:
         raw = read(root,row,"source")
@@ -350,6 +357,8 @@ def process(server, root, doc, i, data):
         elif locale == "auto":
             locale = row.get("detected_language",row.get("language","auto"))
         row["language"] = locale
+        if scan:
+            return
         if not row["target"]:
             if locale == "auto":
                 raise ValueError("voice_language")
@@ -449,7 +458,7 @@ class QuickBatch:
     def control(self,server,data):
         with self.lock:
             op = data["action"]
-            if op!="run_batch":
+            if op not in ("run_batch","transcribe_batch"):
                 if not self.status or data.get("run")!=self.status["run"] or data.get("id")!=self.status["id"]:
                     raise ValueError("stale")
                 if op=="stop_batch":
@@ -464,13 +473,14 @@ class QuickBatch:
                 raise ValueError("stale")
             if len(doc["rows"])!=doc["count"]:
                 raise ValueError("incomplete")
-            options = dict(locale=locale,backend=backend,noncommercial=data.get("noncommercial") is True)
+            scan = op=="transcribe_batch"
+            options = dict(locale=locale,backend=backend,noncommercial=not scan and data.get("noncommercial") is True)
             owner = getattr(server,"lifecycle",None)
             if owner and not owner.enter():
                 raise ValueError("batch_busy")
             self.stop.clear()
             self.status = dict(id=doc["id"],run=uuid.uuid4().hex,state="running",
-                               revision=doc["revision"],total=doc["count"],index=0)
+                               revision=doc["revision"],total=doc["count"],index=0,transcribe_only=scan)
             try:
                 self.worker = threading.Thread(target=self._run,args=(server,doc,options,owner),
                                                name="SAID quick audio",daemon=False)
@@ -488,6 +498,7 @@ class QuickBatch:
             return self.stop.is_set() or server.retiring.is_set() or (owner and owner.closing)
         result = {"state":"failed"}
         try:
+            scan = self.status["transcribe_only"]
             with recording_batch():
                 for index in range(doc["count"]):
                     if stopping():
@@ -495,11 +506,14 @@ class QuickBatch:
                         return
                     row = doc["rows"][index]
                     check = row.get("take") and (row.get("check_pending") or row.get("issue")=="speech_setup")
+                    if scan and (row.get("source") or row.get("take")):
+                        continue
                     if row.get("held") or (row.get("take") and not check):
                         continue
                     with self.lock:
                         self.status.update(index=index,path=row["path"])
-                    doc = action(server,dict(action="check_take" if check else "process",
+                    op = "transcribe" if scan else "check_take" if check else "process"
+                    doc = action(server,dict(action=op,
                         id=doc["id"],revision=doc["revision"],index=index,**options))
                     with self.lock:
                         self.status["revision"] = doc["revision"]
@@ -509,6 +523,8 @@ class QuickBatch:
                         return
             if stopping():
                 result = {"state":"stopped"}
+            elif scan:
+                result = {"state":"transcribed"}
             elif all(row.get("take") for row in doc["rows"]):
                 with self.lock:
                     self.status["exporting"] = True
@@ -529,7 +545,7 @@ def action(server, data):
     root = plain(Path(server.disc.output)/"QuickAudio")
     op = data["action"]
     batch = getattr(server,"quick_batch",None)
-    if batch and op in ("run_batch","batch_status","stop_batch"):
+    if batch and op in ("run_batch","transcribe_batch","batch_status","stop_batch"):
         return batch.control(server,data)
     if op == "list":
         projects = []
@@ -572,7 +588,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"server_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
@@ -690,7 +706,10 @@ def action(server, data):
                 raw = read(folder,row,"take")
                 with server.disc.lock:
                     check_pronunciation(server.disc,row,raw)
-            elif op == "process":
+            elif op in ("process","transcribe"):
+                if op=="transcribe" and (not batch or threading.current_thread() is not batch.worker
+                                         or rows[i].get("take") or rows[i].get("source")):
+                    raise ValueError("invalid_selection")
                 with server.disc.lock:
                     process(server,folder,doc,i,data)
             else:

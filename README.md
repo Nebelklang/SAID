@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a30** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a31** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -157,6 +157,14 @@ modified unfinished batch without starting a render. If an upload stopped,
 expand **Missing files**. Select the original folder again or select all
 missing files together. Individual file names must be unique within the
 batch. For repeated names use the original folder to preserve paths.
+
+For a mixed folder, **Transcribe only** runs the local recognizer on clips
+without saved text. It skips held lines and existing takes. This pass needs
+no translation consent or voice model and produces no audio export.
+Check the detected languages, silence, unreadable files and uncertain lines
+in the report. A transcript alone does not prove a clip contains dialogue.
+Use **Start batch** to dub the same selection using the saved transcripts.
+It retries missing text and asks for any required setup or consent.
 
 Open **Batch report** for a breakdown of the saved selection, including
 pending uploads. **Save report as JSON** records relative clip paths, hashes,

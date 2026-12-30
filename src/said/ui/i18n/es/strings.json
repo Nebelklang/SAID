@@ -732,6 +732,8 @@
   "quick.autoDevice": "Automático · última síntesis correcta o CPU",
   "quick.auto": "Automático",
   "quick.new": "Nuevo lote",
+  "quick.transcribe": "Solo transcribir",
+  "quick.transcribed": "Transcripción disponible",
   "quick.start": "Iniciar lote",
   "quick.uploadPaused": "Importación interrumpida. Vuelve a iniciar el lote para comprobar los archivos guardados y continuar.",
   "quick.changed": "El original ha cambiado",

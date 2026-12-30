@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a29** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a30** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -222,6 +222,11 @@ can verify only previously uploaded clips.
 If an upload loses its reply, start the batch again to check what was saved.
 
 Use **Open a line for review** to jump to a warning or a missing take.
+After a restart the home screen also offers the most recent completed batch
+with unresolved warnings. Open it to jump directly to the first flagged take.
+After comparing A and B, use **Mark as reviewed** to remove a checked take from
+the queue. The report retains the original warning and records your decision.
+**Undo review** restores it. Rendering a new take clears the decision.
 If pronunciation checking was interrupted, **Start batch** retries that check
 on the saved recording. Each new take shows the expected speech window, the
 German duration and the original clip length in milliseconds. If SAID detects

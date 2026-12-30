@@ -778,8 +778,50 @@ def test_recent_unfinished_ignores_finished_and_held_batches(tmp_path):
     assert call("list")["unfinished"]==older["id"]
     save(older,check_pending=False,issue="speech_setup")
     assert call("list")["unfinished"]==older["id"]
-    save(older,issue="")
-    assert call("list")["unfinished"] is None
+    assert call("list")["review_batch"] is None
+    for flags in (dict(issue="pronunciation_review"),dict(issue="ending"),
+                  dict(issue="",timing_review=True),dict(timing_review=False,contour="unavailable")):
+        save(older,**flags)
+        assert call("list")["unfinished"] is None
+        assert call("list")["review_batch"]==dict(id=older["id"],count=1)
+    save(newer,held=False)
+    assert call("list")["unfinished"]==newer["id"]
+    assert call("list")["review_batch"]["id"]==older["id"]
+    save(older,held=True)
+    assert call("list")["review_batch"] is None
+    save(older,held=False,contour="line")
+    assert call("list")["review_batch"] is None
+
+
+def test_review_is_bound_to_the_actual_take(tmp_path):
+    import hashlib
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=1)["id"]
+    doc=call("add",id=key,revision=0,path="a.wav",audio=clip())
+    folder=tmp_path/"QuickAudio"/key
+    raw=base64.b64decode(clip())
+    digest=hashlib.sha256(raw).hexdigest()
+    row=doc["rows"][0]
+    row.update(take=True,take_hash=digest,take_file="Output/1/a.wav",issue="pronunciation_review")
+    target=folder/row["take_file"]
+    quick.store(target,raw)
+    quick.write_receipt(folder/"project.json",doc)
+    fields=dict(id=key,index=0,revision=doc["revision"],take_hash=digest,reviewed=True)
+    for wrong in (dict(take_hash="f"*64),dict(reviewed=1),dict(revision=0)):
+        with pytest.raises(ValueError):
+            call("set_review",**(fields|wrong))
+    target.write_bytes(b"changed")
+    with pytest.raises(ValueError,match="stale"):
+        call("set_review",**fields)
+    target.write_bytes(raw)
+    updated=call("set_review",**fields)
+    assert call("list")["review_batch"] is None
+    reviewed=updated["rows"][0]
+    assert reviewed["reviewed_hash"]==digest
+    quick.retire_take(reviewed)
+    assert "reviewed_hash" not in reviewed
 
 
 def test_selection_binds_unfinished_files(tmp_path):
@@ -1459,6 +1501,31 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             shared_id=projects.input_value()
             shared=quick.action(server,dict(action="open",id=shared_id))
             assert [r["voice"] for r in shared["rows"]]==[0,0]
+            # A completed export can still need review after the browser is closed.
+            receipt=tmp_path/"QuickAudio"/shared_id/"project.json"
+            flagged=quick.read_json(receipt)
+            for row in flagged["rows"]:
+                row.update(issue="",timing_review=False,contour="line")
+            flagged["rows"][1]["issue"]="pronunciation_review"
+            quick.write_receipt(receipt,flagged)
+            before_review=list(calls)
+            page.reload()
+            panel.get_by_role("button",name="Zeile zur Prüfung öffnen (1)",exact=True).press("Enter")
+            pw.expect(panel.locator("summary").filter(has_text=flagged["rows"][1]["path"]).last).to_be_focused()
+            assert calls==before_review and quick.read_json(receipt)==flagged
+            panel.get_by_role("button",name="Als geprüft markieren",exact=True).press("Enter")
+            undo=panel.get_by_role("button",name="Prüfung zurücknehmen",exact=True)
+            pw.expect(undo).to_be_visible()
+            reviewed=download_report()
+            assert reviewed["review"]==0 and reviewed["clips"][1]["reviewed"]
+            assert reviewed["clips"][1]["issue"]=="pronunciation_review"
+            page.reload()
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            projects.select_option(shared_id)
+            panel.locator("summary").filter(has_text=flagged["rows"][1]["path"]).last.click()
+            undo.press("Enter")
+            pw.expect(panel.get_by_role("button",name="Als geprüft markieren",exact=True)).to_be_visible()
+            assert calls==before_review and download_report()["review"]==1
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             projects.select_option(shared_id)
@@ -1602,7 +1669,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                     return route.continue_()
                 response=route.fetch()
                 data=response.json()
-                for key in ("source_languages","parakeet_languages","unfinished"):
+                for key in ("source_languages","parakeet_languages","unfinished","review_batch"):
                     data.pop(key)
                 route.fulfill(response=response,json=data)
             page.route("**/api/quick-audio",previous_list)

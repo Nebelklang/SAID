@@ -235,11 +235,17 @@ def batch_options(data):
     return locale, backend
 
 
+def reviewable(row):
+    return (row.get("take") and not row.get("held") and not row.get("check_pending")
+            and row.get("issue") in (None,"","timing","pronunciation_review","ending")
+            and (row.get("issue") or row.get("timing_review") or row.get("contour")=="unavailable"))
+
+
 def retire_take(row):
     if row.get("take"):
         row.update(previous_file=row["take_file"],previous_hash=row["take_hash"])
     for old in ("take_file","take_hash","heard","check_pending","window_ms","duration_ms",
-                "slot_ms","timing_review","contour"):
+                "slot_ms","timing_review","contour","reviewed_hash"):
         row.pop(old,None)
     row.update(take=False,delivery="")
 
@@ -260,6 +266,7 @@ def assign_role_voice(rows, index, role):
 
 
 def check_pronunciation(disc, row, raw):
+    row.pop("reviewed_hash",None)
     row["check_pending"] = True
     row.pop("heard",None)
     try:
@@ -527,6 +534,7 @@ def action(server, data):
     if op == "list":
         projects = []
         unfinished = set()
+        reviews = {}
         for folder in root.glob("*"):
             if not re.fullmatch("[a-f0-9]{32}",folder.name):
                 continue
@@ -547,6 +555,14 @@ def action(server, data):
                                 not row.get("held") and (not row.get("take") or row.get("check_pending")
                                 or row.get("issue")=="speech_setup") for row in rows):
                             unfinished.add(folder.name)
+                        else:
+                            # Completed renders can still need human review after restart.
+                            count = sum(1 for row in rows if not row.get("held")
+                                and not (row.get("take_hash") and row.get("reviewed_hash")==row["take_hash"]
+                                         and reviewable(row)) and (
+                                row.get("issue") or row.get("timing_review") or row.get("contour")=="unavailable"))
+                            if count:
+                                reviews[folder.name] = count
                 projects.append((stamp.st_mtime_ns,folder.name,label))
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 projects.append((0,folder.name,folder.name))
@@ -558,6 +574,7 @@ def action(server, data):
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
         return {"server_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,
+                "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
                 "unfinished":next((key for _,key,_ in projects if key in unfinished),None),
                 "source_languages":list(SOURCE_LANGUAGES),"parakeet_languages":sorted(LANGUAGES)}
@@ -639,6 +656,18 @@ def action(server, data):
                     row.pop("held")
             elif rows[i].get("held"):
                 raise ValueError("invalid_selection")
+            elif op == "set_review":
+                row = rows[i]
+                mark = data.get("reviewed")
+                if (type(mark) is not bool or not reviewable(row) or not row.get("take_hash")
+                        or data.get("take_hash")!=row["take_hash"]
+                        or mark==(row.get("reviewed_hash")==row["take_hash"])):
+                    raise ValueError("invalid_selection")
+                if mark:
+                    read(folder,row,"take")
+                    row["reviewed_hash"] = row["take_hash"]
+                else:
+                    row.pop("reviewed_hash")
             elif op == "role_voice":
                 assign_role_voice(rows,i,data["role"])
             elif op == "repair":
@@ -678,7 +707,7 @@ def action(server, data):
         # A concurrent batch listing may briefly hold the receipt on Windows.
         # Retry the atomic replacement only, never the upload or render.
         write_receipt(path,doc,full_snapshot=True,replace_wait=0.25)
-        if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold"):
+        if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold","set_review"):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
                         locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked)

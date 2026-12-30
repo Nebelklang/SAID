@@ -185,7 +185,11 @@ export function quickAudio(request,t,setupView){
   };
   const delivery={auto:label("fromSource"),neutral:label("neutral"),whisper:label("whisper"),
     emphasis:label("emphasis"),joy:label("joy"),sad:label("sad"),fear:label("fear"),anger:label("anger")};
-  const needsReview=row=>!row.held&&(row.issue||!row.take||row.timing_review||row.contour==="unavailable");
+  const flaggedTake=row=>row.issue||row.timing_review||row.contour==="unavailable";
+  const reviewable=row=>row.take&&row.take_hash&&!row.held&&!pendingCheck(row)&&flaggedTake(row)&&
+    (!row.issue||["timing","pronunciation_review","ending"].includes(row.issue));
+  const reviewed=row=>!!reviewable(row)&&row.reviewed_hash===row.take_hash;
+  const needsReview=row=>!row.held&&(!row.take||pendingCheck(row)||(flaggedTake(row)&&!reviewed(row)));
   // Report only the saved batch. Local paths, transcripts and voice data stay out.
   const report=el("details",{hidden:true,className:"batch-report"});
   function batchReport(){
@@ -204,7 +208,7 @@ export function quickAudio(request,t,setupView){
         exported_path:verifiedExport?.paths.get(row)??null,
         original_hash:row?.original_hash,detected_language:row?.detected_language??null,
         source_language:row?.language??null,take:!!row?.take,take_hash:row?.take?row.take_hash:null,
-        needs_review:!!row&&!!needsReview(row),source_error:!!row?.source_error,
+        needs_review:!!row&&!!needsReview(row),reviewed:!!row&&reviewed(row),source_error:!!row?.source_error,
         timing_review:!!row?.timing_review,check_pending:!!row&&!!pendingCheck(row),
         contour_unavailable:row?.contour==="unavailable"};
     });
@@ -330,6 +334,7 @@ export function quickAudio(request,t,setupView){
   function rowStatus(row){
     const warnings=[];
     if(row.held)return q("held");
+    if(reviewed(row))warnings.push(q("reviewed"));
     if(pendingCheck(row))warnings.push(q("checkFailed"));
     else if(row.issue)warnings.push(problems[row.issue]?.()||q("failed"));
     if(row.timing_review&&row.issue!=="timing")warnings.push(q("timing"));
@@ -695,7 +700,7 @@ export function quickAudio(request,t,setupView){
     renderEdited.hidden=!dirty;
     flagDraft(panel,dirty||!!files.length);
     start.disabled=projects.disabled=dirty;
-    for(const action of rows.querySelectorAll(".role-voice,.repair-source,.hold-line"))action.disabled=dirty;
+    for(const action of rows.querySelectorAll(".role-voice,.repair-source,.hold-line,.mark-reviewed"))action.disabled=dirty;
     showExport();
     report.hidden=dirty;
   }
@@ -820,6 +825,15 @@ export function quickAudio(request,t,setupView){
         item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
           row.previous_file&&play(label("previous"),"previous"),player,
           (row.take||row.previous_file)&&el("label",{},sync," ",label("samePosition"))));
+        if(reviewable(row)){
+          const marked=reviewed(row);
+          const toggle=button(marked?label("undoReview"):label("markReviewed"),()=>run(async()=>{
+            if(dirty||!item.isConnected||doc.rows[index]!==row)return;
+            await update("set_review",{index,reviewed:!marked,take_hash:row.take_hash});
+            refreshEdits(index);
+          }),{className:"mark-reviewed",disabled:dirty});
+          item.append(toggle);
+        }
         if(held)return;
         const source=el("textarea",{value:row.source||"",maxLength:400});
         const target=el("textarea",{value:row.target||"",maxLength:400});
@@ -917,15 +931,18 @@ export function quickAudio(request,t,setupView){
   const recent=el("div",{className:"row",hidden:true});
   function showRecent(saved){
     recent.replaceChildren();
-    const last=saved.last_export;
-    if(last&&saved.ids.includes(last.id))addRecent(saved,last.id,last);
+    const last=saved.last_export,pending=saved.review_batch;
+    if(last&&saved.ids.includes(last.id))
+      addRecent(saved,last.id,last,pending?.id===last.id?pending.count:0);
     if(saved.unfinished&&saved.unfinished!==last?.id)addRecent(saved,saved.unfinished);
+    if(pending&&pending.id!==last?.id&&saved.ids.includes(pending.id))
+      addRecent(saved,pending.id,null,pending.count);
     hasRecent=recent.childElementCount>0;
   }
-  function addRecent(saved,id,last){
+  function addRecent(saved,id,last,count){
     if(!Array.from(projects.options).some(option=>option.value===id))
       projects.add(new Option(saved.labels[id],id));
-    recent.append(button(last?label("openExport"):label("openPending"),async()=>{
+    const open=async jump=>{
       if(busy||dirty||files.length||doc||!offer.hidden)return;
       projects.value=id;
       await projects.onchange();
@@ -933,9 +950,17 @@ export function quickAudio(request,t,setupView){
       if(last&&last.revision===doc.revision&&!result.hidden){
         // This is the last location, not a fresh verification of files on disk.
         exportPath.replaceChildren(el("span",{},label("lastExport")," · ",last.folder));
-        exportBatch.focus();
+        if(!jump)return exportBatch.focus();
+      }
+      if(jump&&!review.hidden){
+        review.selectedIndex=1;
+        review.onchange();
       }else (start.disabled?chooseFiles:start).focus();
-    }),el("span",{dir:"auto"},saved.labels[id]));
+    };
+    const group=el("div",{className:"row"},el("span",{dir:"auto"},saved.labels[id]));
+    if(last||!count)group.append(button(last?label("openExport"):label("openPending"),()=>open(false)));
+    if(count)group.append(button(()=>q("reviewLines")+" ("+count+")",()=>open(true)));
+    recent.append(group);
   }
   const chooseFiles=button(label("files"),()=>input.click());
   const capacity=el("span",{},String(maxClips));

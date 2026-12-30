@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a21** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a22** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -172,6 +172,11 @@ detector finds none, the original stays available to listen to and transcribe
 manually. This can happen with whispers and distorted radio calls as well as
 sound effects. When the recognizer returns both strong and uncertain segments,
 the line is held for review to avoid dubbing a partial transcript.
+
+The standalone Faster Whisper recognizer keeps up to 128 recent short-clip
+results in memory. Matching PCM and language settings can reuse recognition
+within the same model session. Each line keeps its own path, translation,
+direction, voice and edits. Nothing is added to browser storage.
 
 If a clip is silent, cannot be decoded or is outside the duration limit, open that
 line and choose **Choose corrected audio**. SAID checks the replacement

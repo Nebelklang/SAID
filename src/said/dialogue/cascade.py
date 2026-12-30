@@ -168,7 +168,9 @@ def recognize_recording(session, raw, locale):
             paths.append(model / CHECKPOINT if model.is_dir() else model)
         if fallback:
             paths.append(Path(fallback)/"model.bin")
-        identity = (locale == "auto", tuple((path, stamp(path.stat())) for path in paths))
+        # When both modes use Whisper alone, a pronunciation check must
+        # not evict the same model loaded for automatic source detection.
+        identity = (bool(primary), tuple((path, stamp(path.stat())) for path in paths))
         with tempfile.TemporaryDirectory(prefix="said-asr-") as folder:
             path = Path(folder)/"cue.wav"
             path.write_bytes(raw)
@@ -187,7 +189,7 @@ def recognize_recording(session, raw, locale):
                             if not islands(pcm,recognizer_defaults=True):
                                 raise ValueError("no_activity")
             if getattr(session, "_asr_path", None) != identity:
-                session._asr = recognizer(fallback) if locale == "auto" else recognizer()
+                session._asr = recognizer() if primary else recognizer(fallback)
                 session._asr_path = identity
             job = SimpleNamespace(locale=locale, expected_text_sha256=None, detect_language=True)
             result = session._asr(job, window)

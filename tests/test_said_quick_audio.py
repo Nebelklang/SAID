@@ -350,7 +350,54 @@ def test_auto_activity_precedes_model_and_keeps_quiet_speech(tmp_path,monkeypatc
     assert cascade.recognize_recording(session,quiet,"auto")==("Wait","en")
     with pytest.raises(ValueError,match="no_activity"):
         cascade.recognize_recording(session,noise,"auto")
+    assert cascade.recognize_recording(session,quiet,"en")=="Wait"
+    assert cascade.recognize_recording(session,quiet,"auto")==("Wait","en")
     assert calls==[tmp_path]
+
+
+def test_short_recording_reuse_checks_audio_language_and_model(tmp_path,monkeypatch):
+    import hashlib
+    from said.dialogue import asr_backend, spoken_reference as spoken
+    model = tmp_path/"model.bin"
+    model.write_bytes(b"fixture")
+    decoder = tmp_path/"decoder"
+    decoder.write_bytes(b"test")
+    monkeypatch.setattr(spoken,"which",lambda _:str(decoder))
+    monkeypatch.setattr(spoken,"version",lambda _:"fixture")
+    monkeypatch.setattr(asr_backend,"BACKEND","standalone-1")
+    monkeypatch.setattr(asr_backend,"resolve_faster_whisper_model",lambda p:p)
+    monkeypatch.setattr(asr_backend,"faster_whisper_artifact_hashes",
+                        lambda p,h:{"model":hashlib.sha256((p/"model.bin").read_bytes()).hexdigest()})
+    calls=[]
+    def transcribe(path,language,**options):
+        calls.append((language,options.get("detect_language")))
+        word=SimpleNamespace(text="Wait",start_seconds=0,end_seconds=.5)
+        return [SimpleNamespace(text="Wait",words=[word],detected_language="en")]
+    engine=spoken.Recognizer(tmp_path)
+    engine.engine=SimpleNamespace(transcribe_window=transcribe)
+    def hear(name,raw,locale="auto",detect=True):
+        path=tmp_path/name
+        path.write_bytes(raw)
+        window=spoken.pcm_window(path,hashlib.sha256(raw).hexdigest(),{})
+        job=SimpleNamespace(locale=locale,detect_language=detect)
+        return engine._transcribe(job,window,SimpleNamespace(step=lambda _:None))
+    raw=base64.b64decode(clip())
+    first=hear("first.wav",raw)
+    first["words"][0]["text"]="edited"
+    assert hear("second.wav",raw)["words"][0]["text"]=="Wait"
+    assert len(calls)==1
+    hear("changed.wav",raw[:-2]+b"xx")
+    hear("fixed.wav",raw,"en")
+    hear("other.wav",raw,"en",False)
+    assert len(calls)==4
+    model.write_bytes(b"replacement")
+    with pytest.raises(ValueError,match="ASR model changed"):
+        hear("copy.wav",raw)
+    model.write_bytes(b"fixture")
+    decoder.write_bytes(b"replacement decoder")
+    with pytest.raises(ValueError,match="audio decoder changed"):
+        hear("copy.wav",raw)
+    assert len(calls)==4
 
 
 def test_language_confidence(monkeypatch):

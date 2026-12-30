@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from threading import Lock
 from hashlib import sha256
 from importlib.metadata import version
 import math
@@ -119,6 +120,8 @@ class Recognizer:
         if segments:
             self.identity = hash_json([self.identity, "segments-v1"])
         self.engine = None
+        self._recent = {}
+        self._recent_lock = Lock()
 
     def __call__(self, job, window):
         with diagnostics.job("whisper") as run:
@@ -146,7 +149,19 @@ class Recognizer:
             from .asr_backend import BACKEND
             if BACKEND != "studio":
                 bounds["detect_language"] = True
-        spans = self.engine.transcribe_window(window.path, job.locale.split("-")[0], ffmpeg_bin=self.ffmpeg, **bounds)
+        # For short standalone recordings, keep only model observations in
+        # memory. Rebuild the text and word coordinates for every occurrence.
+        key = None
+        spans = None
+        if (bounds.get("detect_language") and not self.segments
+                and window.start_sample == 0 and window.length <= 15 * window.sample_rate
+                and (window.sample_rate,window.sample_width,window.channels)==(16000,2,1)):
+            key = (tuple(window.key),window.exact_samples,job.locale,self.identity)
+            with self._recent_lock:
+                spans = self._recent.get(key)
+        cached = spans is not None
+        if not cached:
+            spans = self.engine.transcribe_window(window.path, job.locale.split("-")[0], ffmpeg_bin=self.ffmpeg, **bounds)
         run.step("validate")
         if regular_file_generation(window.path, reference=window.path.name,
                                    purpose="original dialogue audio") != window.generation:
@@ -166,6 +181,11 @@ class Recognizer:
                 end = min(window.length, round(span.end_seconds * window.sample_rate))
                 if start < end and span.text.strip():
                     result["segments"].append({"start_sample": start, "end_sample": end, "text": span.text.strip()})
+        if key is not None and not cached and result["text"] and result["words"]:
+            with self._recent_lock:
+                if len(self._recent) >= 128:
+                    self._recent.pop(next(iter(self._recent)))
+                self._recent[key] = spans
         return result
 
 

@@ -768,6 +768,8 @@
   "quick.digitalSilence": "解码后的信号为静音",
   "quick.awaitingUpload": "等待上传",
   "quick.rendered": "已生成录音",
+  "quick.selectionCount": "已将 {total} 个文件中的 {count} 个加入批次",
+  "quick.selectionUnknown": "未记录原始文件数",
   "quick.batchReport": "批次报告",
   "quick.detected": "自动检测到的语言",
   "quick.saveReport": "将报告保存为 JSON",

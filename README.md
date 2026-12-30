@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a22** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a23** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -162,7 +162,11 @@ Keep this file private if names or folder structure identify your material.
 Each selected clip has one primary status. A rendered take can still need
 review. Only a verified export of this revision in the current view populates
 `verified_export`. After reopening, export again to verify the existing files.
-Files excluded before project creation are outside the report.
+The report’s `intake` section counts files in accepted selections before
+upload. It separates duplicate paths, empty files, oversized files and other
+formats from the selected clips. Only counts are saved for exclusions.
+Cancelled additions and repeat selections during recovery do not count again.
+Older projects without these counts show an unknown original total.
 
 If the decoded signal is entirely silent, SAID skips recognition and keeps
 the original for correction. Quiet recordings still go through recognition.

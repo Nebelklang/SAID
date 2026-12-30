@@ -768,6 +768,8 @@
   "quick.digitalSilence": "Decoded signal is silent",
   "quick.awaitingUpload": "Awaiting upload",
   "quick.rendered": "Take rendered",
+  "quick.selectionCount": "{count} of {total} files selected for the batch",
+  "quick.selectionUnknown": "Original file count not recorded",
   "quick.batchReport": "Batch report",
   "quick.detected": "Automatically detected languages",
   "quick.saveReport": "Save report as JSON",

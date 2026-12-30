@@ -768,6 +768,8 @@
   "quick.digitalSilence": "디코딩된 신호가 무음입니다",
   "quick.awaitingUpload": "업로드 대기 중",
   "quick.rendered": "음성 생성 완료",
+  "quick.selectionCount": "파일 {total}개 중 {count}개를 일괄 작업에 추가함",
+  "quick.selectionUnknown": "원래 파일 수가 기록되지 않았습니다",
   "quick.batchReport": "일괄 작업 보고서",
   "quick.detected": "자동 감지된 언어",
   "quick.saveReport": "보고서를 JSON으로 저장",

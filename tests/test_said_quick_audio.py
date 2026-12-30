@@ -612,6 +612,22 @@ def test_folder_voice_is_scoped_and_overridable(tmp_path,monkeypatch):
             assert prompts==[None]*len(names)
 
 
+def test_intake_counts_and_legacy_batches(tmp_path):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def create(**options):
+        return quick.action(server,dict(action="create",count=2,**options))
+    counts=dict(empty=1,oversized=2,duplicate=3,unsupported=4)
+    for malformed in (None, {}, dict(counts,path="secret.txt"),dict(counts,empty=-1),
+                      dict(counts,empty=True),dict(counts,empty=1.5),dict(counts,empty=2**53)):
+        with pytest.raises(ValueError,match="invalid_selection"):
+            create(excluded=malformed)
+    assert not quick.action(server,dict(action="list"))["ids"]
+    assert "intake" not in create()
+    key=create(excluded=counts)["id"]
+    saved=quick.action(server,dict(action="open",id=key))
+    assert saved["intake"]==dict(presented=12,selected=2,excluded=counts)
+
+
 def test_large_selection_resume_and_limit(tmp_path):
     import hashlib
     server = SimpleNamespace(disc=DiscSession(None,tmp_path))
@@ -801,6 +817,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             start.press("Enter")
             pw.expect(start).to_be_enabled(timeout=12000)
             page.unroute("**/api/quick-audio",interrupt_upload)
+            pw.expect(panel.locator(".batch-report")).to_be_visible()
+            pw.expect(panel.locator(".intake")).to_contain_text("3 von 6 Dateien")
             assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==1
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
@@ -808,6 +826,24 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(saved.locator("option")).to_have_count(2)
             saved.select_option(index=1)
             pw.expect(panel.locator("output")).to_contain_text("1 / 3")
+            report = panel.locator(".batch-report")
+            def download_report():
+                if not report.evaluate("node=>node.open"):
+                    report.locator("summary").press("Enter")
+                save_report = report.get_by_role("button",name="Bericht als JSON speichern")
+                pw.expect(save_report).to_be_enabled()
+                with page.expect_download() as download:
+                    save_report.press("Enter")
+                return json.loads(download.value.path().read_bytes())
+            initial_report = download_report()
+            assert initial_report["uploaded"]==1 and initial_report["total"]==3
+            assert initial_report["intake"]==dict(presented=6,selected=3,
+                excluded=dict(empty=1,oversized=1,duplicate=0,unsupported=1))
+            for name in ("Notes.txt","empty.wav","large.ogg"):
+                assert name not in json.dumps(initial_report)
+            pw.expect(report.locator(".intake")).to_contain_text("3 von 6 Dateien")
+            pw.expect(report.locator(".intake li")).to_have_count(3)
+            report.locator("summary").press("Enter")
             last = folder/"Other/c.wav"
             last.write_bytes(b"changed")
             picker = panel.locator('input[webkitdirectory]')
@@ -829,8 +865,29 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             start.press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("Import unterbrochen")
             page.unroute("**/api/quick-audio",lose_receipt)
+            recovered = download_report()
+            assert recovered["uploaded"]==2 and recovered["by_status"]["awaiting_upload"]==1
+            assert recovered["intake"]==initial_report["intake"]
+            report.locator("summary").press("Enter")
             assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==2
             assert not calls
+            # Reopening succeeds first, then both upload and verification are offline.
+            offline = False
+            def unavailable(route):
+                nonlocal offline
+                if route.request.post_data_json["action"]=="add":
+                    offline = True
+                if offline:
+                    route.abort()
+                else:
+                    route.continue_()
+            page.route("**/api/quick-audio",unavailable)
+            start.press("Enter")
+            pw.expect(start).to_be_enabled(timeout=12000)
+            assert offline
+            pw.expect(report).to_be_hidden()
+            pw.expect(panel.locator("output")).to_contain_text("Import unterbrochen")
+            page.unroute("**/api/quick-audio",unavailable)
             start.press("Enter")
             resume = panel.get_by_text("Mit CPU fortsetzen",exact=True)
             pw.expect(resume).to_be_visible(timeout=15000)
@@ -846,6 +903,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             resume.press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("3 Aufnahmen",timeout=15000)
             assert calls == ["vulkan","vulkan","cpu","cpu"]
+            assert download_report()["intake"]==initial_report["intake"]
+            report.locator("summary").press("Enter")
             pw.expect(device).to_have_value("cpu")
             output = panel.locator("code")
             pw.expect(output).to_contain_text("Exports")
@@ -1040,15 +1099,9 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             before = quick.action(server,dict(action="open",id=broken_id))
             assert [r["take"] for r in before["rows"]]==[True,False,True]
             assert len(calls)==13
-            report = panel.locator(".batch-report")
-            def download_report():
-                if not report.evaluate("node=>node.open"):
-                    report.locator("summary").press("Enter")
-                with page.expect_download() as download:
-                    report.get_by_role("button",name="Bericht als JSON speichern").press("Enter")
-                return json.loads(download.value.path().read_bytes())
             partial = download_report()
             assert partial["total"]==partial["uploaded"]==3 and partial["takes"]==2
+            assert partial["intake"]["presented"]==3 and not any(partial["intake"]["excluded"].values())
             assert partial["verified_export"] is None
             assert partial["detected_languages"]=={"de":2}
             assert sum(partial["by_status"].values())==3
@@ -1313,7 +1366,7 @@ def test_quick_audio_catalogs():
         assert {k for k in labels if k.startswith("quick.")} == keys, tag
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
-            expected = {"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"], "quick.takes":["count"],
+            expected = {"quick.selectionCount":["count","total"],"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"], "quick.takes":["count"],
                         "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]

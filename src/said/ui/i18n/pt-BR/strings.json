@@ -768,6 +768,8 @@
   "quick.digitalSilence": "Sinal decodificado em silêncio",
   "quick.awaitingUpload": "Envio pendente",
   "quick.rendered": "Gravação gerada",
+  "quick.selectionCount": "{count} de {total} arquivos selecionados para o lote",
+  "quick.selectionUnknown": "Quantidade original de arquivos não registrada",
   "quick.batchReport": "Relatório do lote",
   "quick.detected": "Idiomas detectados automaticamente",
   "quick.saveReport": "Salvar relatório em JSON",

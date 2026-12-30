@@ -36,6 +36,15 @@ def clip_path(value):
     return value
 
 
+def selection_counts(excluded, count):
+    # The browser reports counts only. Never persist rejected paths or contents.
+    if (not isinstance(excluded,dict) or set(excluded)!={"duplicate","empty","oversized","unsupported"}
+            or any(type(n) is not int or n<0 for n in excluded.values())
+            or sum(excluded.values())+count > 2**53-1):
+        raise ValueError("invalid_selection")
+    return dict(presented=count+sum(excluded.values()),selected=count,excluded=excluded)
+
+
 def selection_plan(entries, count):
     if not isinstance(entries,list) or len(entries)!=count:
         raise ValueError("invalid_selection")
@@ -439,6 +448,7 @@ def action(server, data):
             raise ValueError("invalid_count")
         locale, backend = batch_options(data)
         selection = selection_plan(data["selection"],data["count"]) if "selection" in data else None
+        intake = selection_counts(data["excluded"],data["count"]) if "excluded" in data else None
         key = uuid.uuid4().hex
         folder = local_path(root,key)
         folder.mkdir(parents=True)
@@ -446,6 +456,8 @@ def action(server, data):
                    folder_roles=data.get("folder_roles") is True)
         if doc["folder_roles"] and data.get("folder_voice") is True:
             doc["folder_voice"] = True
+        if intake is not None:
+            doc["intake"] = intake
         if selection is not None:
             doc["selection"] = selection
         write_receipt(folder/"project.json",doc,create_only=True)

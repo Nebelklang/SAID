@@ -768,6 +768,8 @@
   "quick.digitalSilence": "デコード後の信号は無音です",
   "quick.awaitingUpload": "アップロード待ち",
   "quick.rendered": "音声生成済み",
+  "quick.selectionCount": "全{total}件中{count}件のファイルをバッチに追加",
+  "quick.selectionUnknown": "元のファイル数は記録されていません",
   "quick.batchReport": "バッチレポート",
   "quick.detected": "自動検出された言語",
   "quick.saveReport": "レポートを JSON で保存",

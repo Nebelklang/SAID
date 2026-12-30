@@ -197,7 +197,7 @@ export function quickAudio(request,t,setupView){
         contour_unavailable:row?.contour==="unavailable"};
     });
     return {schema:"said.quick_audio.batch.v1",revision:doc.revision,total:doc.count,
-      uploaded:doc.rows.length,takes:clips.filter(c=>c.take).length,
+      intake:doc.intake??null,uploaded:doc.rows.length,takes:clips.filter(c=>c.take).length,
       review:clips.filter(c=>c.needs_review).length,by_status:Object.fromEntries(counts),
       detected_languages:Object.fromEntries(languages),
       verified_export:verifiedExport?.receipt.count===doc.count?verifiedExport.receipt:null,
@@ -210,8 +210,17 @@ export function quickAudio(request,t,setupView){
     const list=el("ul",{});
     for(const [key,n] of Object.entries(summary.by_status))
       list.append(el("li",{},n+" · ",states[key]||label("failed")));
+    const intake=summary.intake;
+    const selection=el("div",{className:"intake"},intake?
+      ()=>q("selectionCount",{count:intake.selected,total:intake.presented}):label("selectionUnknown"));
+    if(intake&&intake.presented>intake.selected){
+      const reasons=el("ul",{});
+      for(const [key,n] of Object.entries(intake.excluded))
+        if(n)reasons.append(el("li",{},n+" · ",exclusionLabels[key]));
+      selection.append(reasons);
+    }
     const languages=Object.entries(summary.detected_languages);
-    report.replaceChildren(el("summary",{},label("batchReport")," · "+summary.total),list,
+    report.replaceChildren(el("summary",{},label("batchReport")," · "+summary.total),selection,list,
       languages.length?el("p",{},label("detected")," · ",
         ()=>languages.map(([code,n])=>sourceName(code)+" × "+n).join(", ")):null,
       button(label("saveReport"),()=>run(async()=>{
@@ -286,6 +295,23 @@ export function quickAudio(request,t,setupView){
     for(const entry of linked)doc.rows[entry.index]=entry.row;
     Object.assign(doc,{revision:change.revision,locale:change.locale,backend:change.backend});
   }
+  async function refreshUpload(selection,optional=false){
+    // A dropped response can leave the server exactly one upload ahead.
+    let saved;
+    try{saved=await api({action:"open",id:doc.id});}
+    catch(error){
+      if(!optional||[401,403,409].includes(error.status))throw error;
+      return false;
+    }
+    const added=saved.rows.length-doc.rows.length;
+    if(saved.id!==doc.id||saved.count!==selection.length||added<0||added>1||
+       saved.revision!==doc.revision+added||saved.rows.some((row,i)=>
+         row.path!==selection[i]?.path||row.source_hash!==selection[i]?.source_hash)||
+       saved.selection?.some((row,i)=>row.path!==selection[i]?.path||row.source_hash!==selection[i]?.source_hash))
+      throw Error(q("exportStale"));
+    doc=saved;
+    return true;
+  }
   const start=button(label("start"),()=>run(async()=>{
     pendingSetup=null;
     stop=false;cancel.hidden=false;assistance.hidden=true;
@@ -305,27 +331,26 @@ export function quickAudio(request,t,setupView){
       }
       if(stop)return;
       if(doc){
-        // A dropped response can leave the server exactly one upload ahead.
-        const saved=await api({action:"open",id:doc.id});
-        const added=saved.rows.length-doc.rows.length;
-        if(saved.id!==doc.id||saved.count!==selection.length||added<0||added>1||
-           saved.revision!==doc.revision+added||saved.rows.some((row,i)=>
-             row.path!==selection[i]?.path||row.source_hash!==selection[i]?.source_hash)||
-           saved.selection?.some((row,i)=>row.path!==selection[i]?.path||row.source_hash!==selection[i]?.source_hash))
-          throw Error(q("exportStale"));
-        doc=saved;
+        await refreshUpload(selection);
       }else{
-        doc=await api({action:"create",count:files.length,selection,backend:device.value,locale:language.value,folder_roles:folderRoles.checked,folder_voice:folderVoice.checked});
+        doc=await api({action:"create",count:files.length,selection,excluded:exclusionCounts,backend:device.value,locale:language.value,folder_roles:folderRoles.checked,folder_voice:folderVoice.checked});
         projects.add(new Option(selection[0].path+" · 0/"+doc.count+" · "+doc.id.slice(0,6),doc.id,true,true));
         updateFolderOptions();
       }
       for(const {file,path} of files.slice(doc.rows.length)){
-        if(stop)return;
+        if(stop){
+          showReport();
+          note.textContent=doc.rows.length+" / "+doc.count;
+          return;
+        }
         note.textContent=path;
-        const audio=await encodedAudio(file);
-        try{await update("add",{path,audio});}
-        catch(error){
-          if(error.status===403)throw error;
+        try{
+          const audio=await encodedAudio(file);
+          await update("add",{path,audio});
+        }catch(error){
+          report.hidden=true;
+          if(error.status===401||error.status===403)throw error;
+          if(await refreshUpload(selection,true))showReport();
           throw Error(q("uploadPaused")+" · "+path);
         }
       }
@@ -356,7 +381,11 @@ export function quickAudio(request,t,setupView){
     offer.hidden=true;
     offer.replaceChildren();
   }
+  const exclusionLabels={duplicate:label("duplicatePath"),empty:label("emptyFile"),
+    oversized:label("tooLarge"),unsupported:label("skipped")};
+  const exclusionCounts={};
   function clearSkipped(){
+    for(const key of Object.keys(exclusionLabels))exclusionCounts[key]=0;
     excluded.hidden=true;
     excluded.lastChild.replaceChildren();
     skipped.hidden=true;
@@ -378,9 +407,9 @@ export function quickAudio(request,t,setupView){
     }
     const accepted=[],rejected=[];
     for(const entry of audio){
-      const reason=counts.get(entry.path.toLowerCase())>1?label("duplicatePath"):
-        !entry.file.size?label("emptyFile"):entry.file.size>5*1024*1024?label("tooLarge"):null;
-      if(reason)rejected.push(el("li",{},entry.path+" · ",reason));
+      const reason=counts.get(entry.path.toLowerCase())>1?"duplicate":
+        !entry.file.size?"empty":entry.file.size>5*1024*1024?"oversized":null;
+      if(reason)rejected.push({reason,item:el("li",{},entry.path+" · ",exclusionLabels[reason])});
       else accepted.push(entry);
     }
     if(files.length+accepted.length>maxClips)throw Error(q("maxClips",{count:maxClips}));
@@ -401,7 +430,7 @@ export function quickAudio(request,t,setupView){
           else show();
         });
         (start.disabled?chooseFiles:start).focus();
-      }),el("ul",{},rejected));
+      }),el("ul",{},rejected.map(row=>row.item)));
       note.replaceChildren(el("span",{},label("rejected")));
       return;
     }
@@ -429,9 +458,13 @@ export function quickAudio(request,t,setupView){
     if(rejected.length){
       excluded.hidden=false;
       excluded.open=true;
-      for(const row of rejected)excluded.lastChild.append(row);
+      for(const {reason,item} of rejected){
+        exclusionCounts[reason]++;
+        excluded.lastChild.append(item);
+      }
     }
     if(unsupported.length){
+      exclusionCounts.unsupported+=unsupported.length;
       skipped.hidden=false;
       for(const entry of unsupported)skipped.lastChild.append(el("li",{},entry.path));
     }

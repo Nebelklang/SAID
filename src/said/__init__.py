@@ -1,3 +1,3 @@
 """SAID: standalone text localization, context and review."""
 
-__version__ = "0.2.0a22"
+__version__ = "0.2.0a23"

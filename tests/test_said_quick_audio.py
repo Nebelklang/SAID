@@ -323,6 +323,91 @@ def test_mixed_translation_languages(tmp_path,monkeypatch):
     assert saved["rows"][3]["issue"]=="model_not_ready" and saved["rows"][3]["source"]=="Salve"
 
 
+def test_batch_worker_lease_expires_on_switch_and_exception():
+    from said.dialogue import cascade,nemo_asr
+    def worker():
+        engine=object.__new__(nemo_asr.LocalEngine)
+        engine.lock=threading.RLock()
+        engine.process=engine.idle=None
+        engine.depth=0
+        engine.close=lambda:setattr(engine,"process",None)
+        combined=object.__new__(cascade.Cascade)
+        combined.primary=SimpleNamespace(engine=engine)
+        return combined,engine
+    first,a=worker()
+    second,b=worker()
+    with pytest.raises(RuntimeError,match="stop"):
+        with cascade.recording_batch():
+            with cascade._recording_scope(first):
+                with a.resident():
+                    a.process=object()
+            assert a.process is not None and a.idle is not None and a.depth==0
+            with cascade._recording_scope(object()):
+                assert a.process is not None
+            with cascade._recording_scope(second):
+                assert a.process is None and a.idle is None
+                b.process=object()
+            assert b.process is not None
+            raise RuntimeError("stop")
+    assert b.process is None and b.idle is None and b.depth==0
+    with cascade._recording_scope(first):
+        assert a.depth==0
+
+
+def test_mixed_recordings_share_whisper_until_model_changes(tmp_path,monkeypatch):
+    from said.core import model_setup
+    from said.dialogue import asr_backend, cascade, speech_windows
+    model=tmp_path/"model.bin"
+    model.write_bytes(b"first")
+    primary=tmp_path/"first.nemo"
+    primary.write_bytes(b"primary")
+    monkeypatch.setattr(model_setup,"configured_parakeet",lambda:primary)
+    monkeypatch.setattr(model_setup,"configured_faster_whisper_directory",lambda:tmp_path)
+    monkeypatch.setattr(asr_backend,"BACKEND","standalone-1")
+    monkeypatch.setattr(speech_windows,"islands",lambda *a,**kw:[(0,16000)])
+    loaded=[]
+    def answer(word):
+        return dict(text=word,language="en",words=[dict(text=word,start_sample=0,end_sample=16000)])
+    class Whisper:
+        identity="whisper"
+        def __init__(self,path,**kwargs):
+            assert path==tmp_path
+            loaded.append("whisper")
+        def __call__(self,job,window):
+            assert job.locale=="auto"
+            return answer("Wait")
+    from said.dialogue import parakeet
+    class Primary:
+        identity="primary"
+        def __init__(self,path):
+            assert path==primary
+            loaded.append("parakeet")
+        def transcribe(self,window,locale,ffmpeg):
+            assert locale=="de"
+            return [dict(text="Warte",words=[dict(text="Warte",start_seconds=0,end_seconds=1)])]
+    monkeypatch.setattr(cascade.spoken_reference,"Recognizer",Whisper)
+    monkeypatch.setattr(parakeet,"Parakeet",Primary)
+    session=SimpleNamespace()
+    raw=base64.b64decode(clip())
+    for _ in range(3):
+        assert cascade.recognize_recording(session,raw,"auto")==("Wait","en")
+        assert cascade.recognize_recording(session,raw,"de")=="Warte"
+    assert loaded==["whisper","parakeet"]
+    primary.write_bytes(b"new primary")
+    assert cascade.recognize_recording(session,raw,"de")=="Warte"
+    assert loaded==["whisper","parakeet","parakeet"]
+    model.write_bytes(b"second model")
+    assert cascade.recognize_recording(session,raw,"auto")==("Wait","en")
+    assert loaded==["whisper","parakeet","parakeet","whisper"]
+    assert cascade.recognize_recording(session,raw,"de")=="Warte"
+    assert loaded[-1]=="parakeet"
+    primary=None
+    assert cascade.recognize_recording(session,raw,"auto")==("Wait","en")
+    monkeypatch.setattr(model_setup,"configured_faster_whisper_directory",lambda:None)
+    with pytest.raises(ValueError,match="speech_setup"):
+        cascade.recognize_recording(session,raw,"auto")
+
+
 def test_auto_activity_precedes_model_and_keeps_quiet_speech(tmp_path,monkeypatch):
     from said.core import model_setup
     from said.dialogue import asr_backend, cascade, speech_windows

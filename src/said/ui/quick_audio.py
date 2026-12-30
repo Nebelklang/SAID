@@ -16,7 +16,7 @@ import wave
 from ..core.jobs import now, project_lock, read_json, rename_exclusive, write_receipt, JobLockedError
 from ..review.files import read_stable_bytes
 from ..text.print_translation import SOURCES, source_key
-from ..dialogue.cascade import recognize_recording
+from ..dialogue.cascade import recognize_recording, recording_batch
 from .dialogue_batch import guided_reference, reference
 from .text_editor import render_preview
 from .workspaces import local_path, plain
@@ -481,24 +481,25 @@ class QuickBatch:
             return self.stop.is_set() or server.retiring.is_set() or (owner and owner.closing)
         result = {"state":"failed"}
         try:
-            for index in range(doc["count"]):
-                if stopping():
-                    result = {"state":"stopped"}
-                    return
-                row = doc["rows"][index]
-                check = row.get("take") and (row.get("check_pending") or row.get("issue")=="speech_setup")
-                if row.get("held") or (row.get("take") and not check):
-                    continue
-                with self.lock:
-                    self.status.update(index=index,path=row["path"])
-                doc = action(server,dict(action="check_take" if check else "process",
-                    id=doc["id"],revision=doc["revision"],index=index,**options))
-                with self.lock:
-                    self.status["revision"] = doc["revision"]
-                if doc["rows"][index].get("issue") in (
-                        "vulkan_unavailable","speech_setup","model_not_ready","translation","translation_consent"):
-                    result = {"state":"paused"}
-                    return
+            with recording_batch():
+                for index in range(doc["count"]):
+                    if stopping():
+                        result = {"state":"stopped"}
+                        return
+                    row = doc["rows"][index]
+                    check = row.get("take") and (row.get("check_pending") or row.get("issue")=="speech_setup")
+                    if row.get("held") or (row.get("take") and not check):
+                        continue
+                    with self.lock:
+                        self.status.update(index=index,path=row["path"])
+                    doc = action(server,dict(action="check_take" if check else "process",
+                        id=doc["id"],revision=doc["revision"],index=index,**options))
+                    with self.lock:
+                        self.status["revision"] = doc["revision"]
+                    if doc["rows"][index].get("issue") in (
+                            "vulkan_unavailable","speech_setup","model_not_ready","translation","translation_consent"):
+                        result = {"state":"paused"}
+                        return
             if stopping():
                 result = {"state":"stopped"}
             elif all(row.get("take") for row in doc["rows"]):

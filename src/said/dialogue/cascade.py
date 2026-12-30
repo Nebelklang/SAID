@@ -1,4 +1,6 @@
 """Use local Parakeet first and keep both hypotheses when a cue needs review."""
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 import itertools
 from pathlib import Path
 from shutil import which
@@ -147,6 +149,40 @@ class Cascade:
                 "alternatives": {"parakeet-v3": first, "faster-whisper": second}}
 
 
+_batch_primary = ContextVar("said_batch_primary",default=None)
+
+
+@contextmanager
+def recording_batch():
+    """Reuse the optional local worker without holding its lock across clips."""
+    primary = []
+    token = _batch_primary.set(primary)
+    try:
+        yield
+    finally:
+        _batch_primary.reset(token)
+        if primary:
+            # A normal outer resident scope cancels the idle timer and closes it.
+            with primary.pop().resident():
+                pass
+
+
+def _recording_scope(engine):
+    primary = _batch_primary.get()
+    if primary is None or not isinstance(engine,Cascade):
+        return nullcontext()
+    from .nemo_asr import LocalEngine
+    worker = engine.primary.engine
+    if not isinstance(worker,LocalEngine):
+        return nullcontext()
+    if primary and primary[0] is not worker:
+        with primary.pop().resident():
+            pass
+    if not primary:
+        primary.append(worker)
+    return worker.resident(keep_warm=True)
+
+
 def recognize_recording(session, raw, locale):
     """Use the shared recognizer for a bounded, already decoded game recording."""
     import hashlib
@@ -161,16 +197,15 @@ def recognize_recording(session, raw, locale):
     if not primary and not fallback:
         raise ValueError("speech_setup")
     try:
-        paths = []
+        def generation(path):
+            return (path,stamp(path.stat())) if path else None
+        model = None
         if primary:
             from .parakeet import CHECKPOINT
             model = Path(primary)
-            paths.append(model / CHECKPOINT if model.is_dir() else model)
-        if fallback:
-            paths.append(Path(fallback)/"model.bin")
-        # When both modes use Whisper alone, a pronunciation check must
-        # not evict the same model loaded for automatic source detection.
-        identity = (bool(primary), tuple((path, stamp(path.stat())) for path in paths))
+            if model.is_dir():
+                model /= CHECKPOINT
+        identity = (generation(model),generation(Path(fallback)/"model.bin" if fallback else None))
         with tempfile.TemporaryDirectory(prefix="said-asr-") as folder:
             path = Path(folder)/"cue.wav"
             path.write_bytes(raw)
@@ -188,11 +223,26 @@ def recognize_recording(session, raw, locale):
                             pcm = stream.readframes(stream.getnframes())
                             if not islands(pcm,recognizer_defaults=True):
                                 raise ValueError("no_activity")
-            if getattr(session, "_asr_path", None) != identity:
-                session._asr = recognizer() if primary else recognizer(fallback)
-                session._asr_path = identity
+            # Source detection uses Whisper alone. A pronunciation check may
+            # wrap the same recognizer in a cascade. Keep one copy of each.
+            previous = getattr(session, "_asr_path", None)
+            current = getattr(session, "_asr", None)
+            if previous == identity:
+                engine = current
+            else:
+                whisper = None
+                if fallback:
+                    if previous and previous[1] == identity[1]:
+                        whisper = current.secondary if isinstance(current,Cascade) else current
+                    if whisper is None:
+                        whisper = recognizer(fallback)
+                engine = Cascade(primary,whisper,segments=False) if primary else whisper
+                # Do not discard the primary between two language checks.
+                if primary or not isinstance(current,Cascade) or current.secondary is not whisper:
+                    session._asr,session._asr_path = engine,identity
             job = SimpleNamespace(locale=locale, expected_text_sha256=None, detect_language=True)
-            result = session._asr(job, window)
+            with _recording_scope(engine):
+                result = engine(job, window)
             if not result["text"].strip():
                 raise ValueError("no_speech")
             if result.get("review_required") or reason(result, None) or silent_word(window, result["words"]):

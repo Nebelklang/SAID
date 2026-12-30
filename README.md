@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a27** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a28** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -192,6 +192,10 @@ The standalone Faster Whisper recognizer keeps up to 128 recent short-clip
 results in memory. Matching PCM and language settings can reuse recognition
 within the same model session. Each line keeps its own path, translation,
 direction, voice and edits. Nothing is added to browser storage.
+With both recognizers configured, automatic language detection and the
+fallback for pronunciation checks share the same Whisper instance. The
+standalone Parakeet worker can stay ready between clips for up to 90 seconds
+of inactivity. It closes when the batch finishes, pauses or stops.
 
 If a clip is silent, cannot be decoded or is outside the duration limit, open that
 line and choose **Choose corrected audio**. SAID checks the replacement

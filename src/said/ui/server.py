@@ -115,6 +115,8 @@ class Server(ThreadingHTTPServer):
                 raise ValueError("Worker control requires its own registered project")
         from .dialogue_batch import DialogueBatch
         self.dialogue_batch = DialogueBatch()
+        from .quick_audio import QuickBatch
+        self.quick_batch = QuickBatch()
         self.disc = None
         self.sound_studio = None
         self.texture_preview = None
@@ -249,6 +251,7 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self):
         self._retire()
+        self.quick_batch.close()
         if self.dialogue_batch.worker and self.dialogue_batch.worker.is_alive():
             self.dialogue_batch.worker.join()
         if self.capabilities:

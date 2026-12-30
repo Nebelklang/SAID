@@ -45,7 +45,7 @@ export function quickAudio(request,t,setupView){
     if(count&&count<total)
       partialAction.append(button(()=>q("exportPartial",{count,total}),()=>run(()=>publish(true))));
   }
-  async function publish(partial=false){
+  async function publish(partial=false,receipt=null){
     if(dirty||!doc||result.hidden)return;
     const takes=doc.rows.filter(row=>row.take),count=takes.length;
     if(!count||doc.rows.length!==doc.count||partial!==(count<doc.count))return;
@@ -53,7 +53,7 @@ export function quickAudio(request,t,setupView){
     verifiedExport=null;
     exportPath.replaceChildren(el("span",{},label("exporting")));
     try{
-      const data=await api({action:partial?"export_partial":"export",id:doc.id,revision:doc.revision,count});
+      const data=receipt||await api({action:partial?"export_partial":"export",id:doc.id,revision:doc.revision,count});
       if(data.revision!==doc.revision||data.count!==count||!data.folder||
          !!data.partial!==partial||(partial&&data.total!==doc.count))throw Error();
       if(!Array.isArray(data.paths)||data.paths.length!==count||
@@ -61,10 +61,13 @@ export function quickAudio(request,t,setupView){
       verifiedExport={receipt:{revision:data.revision,count},paths:new Map(takes.map((row,i)=>[row,data.paths[i]]))};
       exportPath.textContent=data.folder;
     }catch(error){
-      const why={export_space:label("exportSpace"),export_changed:label("exportChanged"),
-        export_collision:label("exportCollision"),stale:label("exportStale")};
-      exportPath.replaceChildren(el("span",{},why[error.body?.error]||label("exportFailed")));
+      exportFailure(error.body?.error);
     }
+  }
+  function exportFailure(code){
+    const why={export_space:label("exportSpace"),export_changed:label("exportChanged"),
+      export_collision:label("exportCollision"),stale:label("exportStale")};
+    exportPath.replaceChildren(el("span",{},why[code]||label("exportFailed")));
   }
   const problems={
     translation_consent:label("consent"),
@@ -455,9 +458,58 @@ export function quickAudio(request,t,setupView){
       delete doc.selection;
       files=[];flagDraft(panel,false);
     }
+    if(stop)return;
+    if(serverBatch){
+      let job;
+      try{
+        job=await api({action:"run_batch",id:doc.id,revision:doc.revision,
+          backend:device.value,locale:language.value,noncommercial});
+      }catch(error){
+        throw Error(error.body?.error==="stale"?q("exportStale"):q("watchLost"));
+      }
+      return watchBatch(job);
+    }
     await renderPending();
     if(!stop)await publish();
   }));
+  let serverBatch=false,watching;
+  async function watchBatch(job){
+    const token={id:job.id,run:job.run};
+    watching=token;
+    report.hidden=true;
+    resetExport();
+    recent.hidden=true;
+    cancel.hidden=stop;
+    try{
+      if(stop)job=await api({...token,action:"stop_batch"});
+      while(job.state==="running"){
+        if(job.exporting)cancel.hidden=true;
+        const line=(job.index+1)+" / "+job.total+" · "+(job.path||"");
+        note.replaceChildren(el("span",{},label("background")," · ",job.exporting?label("exporting"):line));
+        await new Promise(resolve=>setTimeout(resolve,500));
+        if(!panel.isConnected)return;
+        job=await api({...token,action:"batch_status"});
+      }
+      const saved=await api({action:"open",id:token.id});
+      if(saved.id!==token.id||saved.revision!==job.revision)throw Error(q("exportStale"));
+      doc=saved;
+      projects.value=doc.id;
+      device.value=doc.backend;
+      language.value=doc.locale;
+      show();
+      if(job.state==="stopped")note.prepend(el("span",{},label("stopped")," · "));
+      if(job.state==="finished")await publish(false,job.export);
+      if(job.state==="failed"){
+        if(job.exporting)exportFailure(job.error);
+        else note.prepend(el("span",{},label(job.error==="stale"?"exportStale":"failed")," · "));
+      }
+    }catch(error){
+      if(job.state==="running")throw Error(q("watchLost"));
+      throw error;
+    }finally{
+      watching=null;
+    }
+  }
   async function renderPending(role){
     for(const [index,row] of doc.rows.entries()){
       if(stop)break;
@@ -836,7 +888,7 @@ export function quickAudio(request,t,setupView){
     try{await task();}
     catch(error){note.textContent=error.message||q("failed");}
     finally{
-      recent.hidden=!recentId||!!doc||!!files.length||dirty||!offer.hidden;
+      recent.hidden=!hasRecent||!!doc||!!files.length||dirty||!offer.hidden;
       if(!files.length)fileList.hidden=true;
       cancel.hidden=true;
       panel.disabled=false;
@@ -861,20 +913,28 @@ export function quickAudio(request,t,setupView){
     }
   });
   const missingList=el("details",{hidden:true,className:"missing-inputs"});
-  let recentId;
+  let hasRecent=false;
   const recent=el("div",{className:"row",hidden:true});
   function showRecent(saved){
-    recentId=saved.unfinished;
     recent.replaceChildren();
-    if(!recentId)return;
-    const id=recentId;
+    const last=saved.last_export;
+    if(last&&saved.ids.includes(last.id))addRecent(saved,last.id,last);
+    if(saved.unfinished&&saved.unfinished!==last?.id)addRecent(saved,saved.unfinished);
+    hasRecent=recent.childElementCount>0;
+  }
+  function addRecent(saved,id,last){
     if(!Array.from(projects.options).some(option=>option.value===id))
       projects.add(new Option(saved.labels[id],id));
-    recent.append(button(label("openPending"),async()=>{
+    recent.append(button(last?label("openExport"):label("openPending"),async()=>{
       if(busy||dirty||files.length||doc||!offer.hidden)return;
       projects.value=id;
       await projects.onchange();
-      if(doc?.id===id)(start.disabled?chooseFiles:start).focus();
+      if(doc?.id!==id)return;
+      if(last&&last.revision===doc.revision&&!result.hidden){
+        // This is the last location, not a fresh verification of files on disk.
+        exportPath.replaceChildren(el("span",{},label("lastExport")," · ",last.folder));
+        exportBatch.focus();
+      }else (start.disabled?chooseFiles:start).focus();
     }),el("span",{dir:"auto"},saved.labels[id]));
   }
   const chooseFiles=button(label("files"),()=>input.click());
@@ -886,7 +946,10 @@ export function quickAudio(request,t,setupView){
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
       el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects)),note,recent,missingList,fileList,offer,excluded,report,review,heldLines,renderEdited,result,skipped,assistance,rows);
-  panel.ondragover=e=>e.preventDefault();
+  panel.ondragover=e=>{
+    e.preventDefault();
+    if(busy||dirty)e.dataTransfer.dropEffect="none";
+  };
   panel.ondrop=e=>{
     e.preventDefault();
     if(dirty||busy)return;
@@ -915,10 +978,24 @@ export function quickAudio(request,t,setupView){
       language.append(el("option",{value:code},name));
     }
     for(const id of result.ids)projects.add(new Option(result.labels?.[id]||id,id));
+    serverBatch=result.server_batch===true;
+    if(result.active)return watchBatch(result.active);
     showRecent(result);
     if(result.ids.length)note.replaceChildren(el("span",{},()=>q("saved",{count:result.ids.length})));
   });
-  const cancel=button(label("stop"),()=>{stop=true;cancel.hidden=true;},{hidden:true});
+  const cancel=button(label("stop"),async()=>{
+    stop=true;
+    cancel.hidden=true;
+    const token=watching;
+    if(!token)return;
+    try{await api({...token,action:"stop_batch"});}
+    catch{
+      if(watching===token){
+        note.textContent=q("watchLost");
+        cancel.hidden=false;
+      }
+    }
+  },{hidden:true});
   const view=el("div",{className:"stack"},panel,cancel,setup);
   view.hasDraft=()=>dirty||!offer.hidden||files.length>0;
   view.hasWork=()=>busy||view.hasDraft()||!!doc||!setup.hidden||

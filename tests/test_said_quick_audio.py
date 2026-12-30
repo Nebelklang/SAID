@@ -724,6 +724,136 @@ def test_selection_binds_unfinished_files(tmp_path):
     assert call(action="open",id=key)==done
 
 
+def test_quick_worker_lifecycle_consent_and_revision(tmp_path,monkeypatch):
+    from said.ui.lifecycle import Lifecycle
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
+                           quick_batch=quick.QuickBatch(),model_setup=object())
+    owner=server.lifecycle=Lifecycle(server,server.model_setup)
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    key=call("create",count=2)["id"]
+    call("add",id=key,revision=0,path="one.wav",audio=clip())
+    with pytest.raises(ValueError,match="incomplete"):
+        call("run_batch",id=key,revision=1)
+    call("add",id=key,revision=1,path="two.wav",audio=clip())
+    with pytest.raises(ValueError,match="stale"):
+        call("run_batch",id=key,revision=1)
+    calls=[]
+    def recognize(*args):
+        calls.append("asr")
+        return "Hello","en"
+    def translate(*args):
+        calls.append("mt")
+        return "Hello","Hallo"
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(server.disc,"_prepare_line",translate)
+    monkeypatch.setattr(quick,"render_preview",lambda *args:(dict(error="model_not_ready"),409))
+    def run(revision,consent):
+        job=call("run_batch",id=key,revision=revision,noncommercial=consent)
+        server.quick_batch.worker.join(10)
+        assert not server.quick_batch.worker.is_alive()
+        assert owner.pending==0
+        return call("batch_status",id=key,run=job["run"])
+    paused=run(2,"true")
+    assert paused["state"]=="paused" and calls==["asr"]
+    assert call("open",id=key)["rows"][0]["issue"]=="translation_consent"
+    blocked=run(3,True)
+    assert blocked["state"]=="paused" and calls==["asr","mt"]
+    assert call("open",id=key)["rows"][0]["issue"]=="model_not_ready"
+    def closing(server,folder,doc,index,data):
+        assert owner.pending==1 and index==0
+        owner.closing=True
+        doc["rows"][index]["issue"]="no_activity"
+    monkeypatch.setattr(quick,"process",closing)
+    stopped=run(4,False)
+    assert stopped["state"]=="stopped" and stopped["revision"]==5
+    with pytest.raises(ValueError,match="batch_busy"):
+        call("run_batch",id=key,revision=5)
+    assert not (tmp_path/"QuickAudio"/key/"Exports").exists()
+
+
+def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
+    from said.ui.server import make_server
+    import os
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for k in ("ProgramFiles","ProgramFiles(x86)") if k in os.environ):
+        pytest.skip("Edge unavailable")
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    started=[threading.Event(),threading.Event()]
+    release=[threading.Event(),threading.Event()]
+    calls=[]
+    def render(server,setup,text,backend,current,ref):
+        pos=len(calls)
+        calls.append(backend)
+        started[pos].set()
+        assert release[pos].wait(60)
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"render_preview",render)
+    monkeypatch.setattr(quick,"recognize_recording",lambda d,a,l: ("Hallo","de") if l=="auto" else "Hallo")
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            context=browser.new_context(locale="de-DE",viewport={"width":390,"height":844})
+            page=context.new_page()
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            with page.expect_file_chooser() as picker:
+                panel.get_by_role("button",name="Dateien",exact=True).click()
+            picker.value.set_files([
+                dict(name=name,mimeType="audio/wav",buffer=base64.b64decode(clip()))
+                for name in ("a.wav","b.wav")])
+            pw.expect(panel.locator("output")).to_contain_text("b.wav")
+            panel.get_by_role("button",name="Stapel starten").click()
+            pw.expect(panel.locator("output")).to_contain_text("SAID arbeitet lokal",timeout=15000)
+            assert started[0].wait(10)
+            current=server.quick_batch.active()
+            page.close()
+            assert server.quick_batch.active()["run"]==current["run"]
+            with pytest.raises(ValueError,match="batch_busy"):
+                quick.action(server,dict(action="run_batch",id=current["id"],revision=2))
+            with pytest.raises(ValueError,match="stale"):
+                quick.action(server,dict(action="stop_batch",id=current["id"],run="wrong"))
+            page=context.new_page()
+            page.goto(server.url+"/")
+            panel=page.locator(".quick-audio")
+            pw.expect(panel.locator("output")).to_contain_text("SAID arbeitet lokal",timeout=15000)
+            stop=page.get_by_role("button",name="Nach dieser Zeile stoppen")
+            with page.expect_response(lambda r:r.url.endswith("/api/quick-audio") and
+                                      r.request.post_data_json.get("action")=="stop_batch"):
+                stop.press("Enter")
+            release[0].set()
+            pw.expect(panel.locator("output")).to_contain_text("Stapel angehalten",timeout=15000)
+            assert len(calls)==1 and not server.quick_batch.active()
+            first=quick.action(server,dict(action="open",id=current["id"]))
+            assert first["rows"][0]["take"] and not first["rows"][1].get("take")
+            panel.get_by_role("button",name="Stapel starten").press("Enter")
+            assert started[1].wait(10)
+            page.close()
+            release[1].set()
+            server.quick_batch.worker.join(20)
+            done=server.quick_batch.status
+            assert done["state"]=="finished" and len(calls)==2
+            assert sorted(p.name for p in Path(done["export"]["folder"]).glob("*.wav"))==["a.wav","b.wav"]
+            saved=quick.action(server,dict(action="open",id=current["id"]))
+            assert saved["rows"][0]["take_hash"]==first["rows"][0]["take_hash"]
+            page=context.new_page()
+            page.goto(server.url+"/")
+            page.get_by_role("button",name="Zuletzt exportierten Stapel öffnen").press("Enter")
+            pw.expect(page.locator(".quick-audio code")).to_contain_text(done["export"]["folder"])
+            assert len(calls)==2
+        finally:
+            for gate in release:
+                gate.set()
+            browser.close()
+            server.shutdown()
+            worker.join()
+
+
 def test_first_launch_audio_entry(tmp_path, monkeypatch):
     from said.ui.server import make_server
     pw = pytest.importorskip("playwright.sync_api")

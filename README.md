@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a26** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a27** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -199,7 +199,13 @@ before saving a separate copy. The project keeps the original and uses
 the existing relative path for export. Start the batch again to finish
 the missing lines. Completed takes are reused.
 
-Keep the tab open during processing. If a model
+Keep the tab open until the local processing message appears. At that
+point you may close the tab while SAID stays running. Reopen the local
+WebUI to see progress or stop after the current line. Only a complete set
+of takes is exported automatically. **Open last exported batch** shows the
+last automatic export location from this server session. Export again to
+verify the files on disk. Quitting SAID interrupts the batch.
+Open the saved batch and start again to continue. If a model
 is missing, choose **Set up and resume after saving**. Select an existing
 model or confirm its download, then save the path. SAID retries the paused
 line when the required model is ready. You can also resume manually. Local NLLB translation requires confirmation of

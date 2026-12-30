@@ -9,6 +9,7 @@ import re
 import subprocess
 import shutil
 import tempfile
+import threading
 import uuid
 import wave
 
@@ -415,9 +416,113 @@ def store_input(folder,raw):
     return relative
 
 
+class QuickBatch:
+    """One explicit local run. The browser observes it without owning its lifetime."""
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.worker = None
+        self.stop = threading.Event()
+        self.status = {}
+
+    def snapshot(self):
+        with self.lock:
+            return dict(self.status)
+
+    def active(self):
+        current = self.snapshot()
+        return current if current.get("state")=="running" else None
+
+    def close(self):
+        with self.lock:
+            self.stop.set()
+            worker = self.worker
+        if worker:
+            worker.join()
+
+    def control(self,server,data):
+        with self.lock:
+            op = data["action"]
+            if op!="run_batch":
+                if not self.status or data.get("run")!=self.status["run"] or data.get("id")!=self.status["id"]:
+                    raise ValueError("stale")
+                if op=="stop_batch":
+                    self.stop.set()
+                return dict(self.status)
+            if self.active() or server.retiring.is_set():
+                raise ValueError("batch_busy")
+            locale,backend = batch_options(data)
+            doc = action(server,dict(action="open",id=data["id"]))
+            if (doc["id"]!=data["id"] or type(data.get("revision")) is not int
+                    or data["revision"]!=doc["revision"]):
+                raise ValueError("stale")
+            if len(doc["rows"])!=doc["count"]:
+                raise ValueError("incomplete")
+            options = dict(locale=locale,backend=backend,noncommercial=data.get("noncommercial") is True)
+            owner = getattr(server,"lifecycle",None)
+            if owner and not owner.enter():
+                raise ValueError("batch_busy")
+            self.stop.clear()
+            self.status = dict(id=doc["id"],run=uuid.uuid4().hex,state="running",
+                               revision=doc["revision"],total=doc["count"],index=0)
+            try:
+                self.worker = threading.Thread(target=self._run,args=(server,doc,options,owner),
+                                               name="SAID quick audio",daemon=False)
+                self.worker.start()
+            except BaseException:
+                self.worker = None
+                self.status = {}
+                if owner:
+                    owner.leave()
+                raise
+            return dict(self.status)
+
+    def _run(self,server,doc,options,owner):
+        def stopping():
+            return self.stop.is_set() or server.retiring.is_set() or (owner and owner.closing)
+        result = {"state":"failed"}
+        try:
+            for index in range(doc["count"]):
+                if stopping():
+                    result = {"state":"stopped"}
+                    return
+                row = doc["rows"][index]
+                check = row.get("take") and (row.get("check_pending") or row.get("issue")=="speech_setup")
+                if row.get("held") or (row.get("take") and not check):
+                    continue
+                with self.lock:
+                    self.status.update(index=index,path=row["path"])
+                doc = action(server,dict(action="check_take" if check else "process",
+                    id=doc["id"],revision=doc["revision"],index=index,**options))
+                with self.lock:
+                    self.status["revision"] = doc["revision"]
+                if doc["rows"][index].get("issue") in (
+                        "vulkan_unavailable","speech_setup","model_not_ready","translation","translation_consent"):
+                    result = {"state":"paused"}
+                    return
+            if stopping():
+                result = {"state":"stopped"}
+            elif all(row.get("take") for row in doc["rows"]):
+                with self.lock:
+                    self.status["exporting"] = True
+                result = dict(state="finished",export=action(server,dict(
+                    action="export",id=doc["id"],revision=doc["revision"])))
+            else:
+                result = {"state":"review"}
+        except Exception as exc:
+            result = dict(state="failed",error=error_code(exc))
+        finally:
+            with self.lock:
+                self.status.update(result)
+            if owner:
+                owner.leave()
+
+
 def action(server, data):
     root = plain(Path(server.disc.output)/"QuickAudio")
     op = data["action"]
+    batch = getattr(server,"quick_batch",None)
+    if batch and op in ("run_batch","batch_status","stop_batch"):
+        return batch.control(server,data)
     if op == "list":
         projects = []
         unfinished = set()
@@ -446,7 +551,13 @@ def action(server, data):
                 projects.append((0,folder.name,folder.name))
         projects.sort(reverse=True)
         from ..dialogue.nemo_asr import LANGUAGES
-        return {"max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
+        status = batch.snapshot() if batch else {}
+        last = None
+        if status.get("state")=="finished" and status["id"] not in unfinished:
+            last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
+        return {"server_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+                "last_export":last,
+                "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
                 "unfinished":next((key for _,key,_ in projects if key in unfinished),None),
                 "source_languages":list(SOURCE_LANGUAGES),"parakeet_languages":sorted(LANGUAGES)}
     if op == "create":
@@ -480,6 +591,10 @@ def action(server, data):
         rows = doc["rows"]
         if op == "open":
             return doc
+        if batch and threading.current_thread() is not batch.worker:
+            active = batch.active()
+            if active and active["id"]==key:
+                raise ValueError("batch_busy")
         linked = []
         if data.get("revision") != doc["revision"]:
             raise ValueError("stale")
@@ -573,7 +688,10 @@ def handle(handler, data):
     try:
         result = action(handler.server,data)
     except (KeyError,ValueError,TypeError,OSError,JobLockedError,subprocess.SubprocessError) as exc:
-        code = str(exc) if str(exc) in {"duplicate","stale","voice_length","digital_silence","invalid_path","incomplete","selection_changed",
-                                        "export_changed","export_space","export_collision"} else "audio_unavailable"
-        return handler.json({"error":code},409)
+        return handler.json({"error":error_code(exc)},409)
     return handler.json(result)
+
+
+def error_code(exc):
+    return str(exc) if str(exc) in {"duplicate","stale","voice_length","digital_silence","invalid_path","incomplete",
+        "selection_changed","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"

@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a35** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a36** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -165,6 +165,19 @@ Check the detected languages, silence, unreadable files and uncertain lines
 in the report. A transcript alone does not prove a clip contains dialogue.
 Use **Start batch** to dub the same selection using the saved transcripts.
 It retries missing text and asks for any required setup or consent.
+
+**Use existing translations.** After uploading the clips, open **Dialogue
+sheet (TSV)** and save the table. It contains relative paths and dialogue,
+so keep it private. Edit Original and Ziel (German) together for each changed
+line. Keep Datei and Stand unchanged. You can reorder rows or submit a subset.
+Save as UTF-8 TSV up to 7 MiB. The older three-column Datei / Original / Ziel
+template also works for filling missing translations with matching sources.
+
+Choose **Check sheet** to preview affected paths, including linked voices.
+**Apply text changes** saves the entire edit without starting audio processing.
+Restore held lines before changing them. Existing takes on affected lines
+remain available for comparison. Start the batch to render pending lines.
+Supplied translations require no automatic translation.
 
 After automatic transcription, use **Pending lines by detected language**
 to choose which language to dub. The button shows how many remaining lines

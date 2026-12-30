@@ -1,5 +1,6 @@
 """Local, restartable voice clip projects. The client never supplies a filesystem root."""
 import base64
+import csv
 import hashlib
 import io
 import json
@@ -282,6 +283,96 @@ def set_language_holds(rows, language, count):
         for row in marked:
             row.pop("held")
             row.pop("held_for_language")
+
+
+SHEET_HEADER = ["Datei","Original","Ziel","Stand"]
+
+
+def sheet_stamp(doc, row):
+    state = [doc["id"],row["path"],row["source_hash"],row.get("source",""),row.get("target","")]
+    return "v1-"+hashlib.sha256(json.dumps(state,ensure_ascii=False).encode()).hexdigest()
+
+
+def script_sheet(doc):
+    from ..text.format_export import _FORMULA
+    def cell(text):
+        return "'"+text if text.startswith("'") or _FORMULA.match(text) else text
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream,delimiter="\t")
+    writer.writerow(SHEET_HEADER)
+    for row in doc["rows"]:
+        writer.writerow([cell(row.get(k,"")) for k in ("path","source","target")]+[sheet_stamp(doc,row)])
+    sheet = stream.getvalue()
+    if len(json.dumps(sheet,ensure_ascii=False).encode())>7*1024**2:
+        raise ValueError("invalid_sheet")
+    return sheet
+
+
+class SheetError(ValueError):
+    def __init__(self,line,code="invalid_sheet"):
+        super().__init__(code)
+        self.line = line
+
+
+def import_script(doc, sheet):
+    from ..native.runtime import compile_line
+    from ..text.format_export import _FORMULA
+    if not isinstance(sheet,str) or len(sheet.encode())>7*1024**2:
+        raise ValueError("invalid_sheet")
+    table = csv.reader(io.StringIO(sheet.removeprefix("\ufeff"),newline=""),delimiter="\t",strict=True)
+    header = next(table,None)
+    if header not in (SHEET_HEADER,SHEET_HEADER[:3]):
+        raise SheetError(table.line_num)
+    rows = doc["rows"]
+    positions = {row["path"]:i for i,row in enumerate(rows)}
+    seen, changes, prompts = set(), {}, set()
+    for fields in table:
+        if not fields:
+            continue
+        if len(fields)!=len(header):
+            raise SheetError(table.line_num)
+        if header==SHEET_HEADER:
+            fields = [v[1:] if v.startswith("'") and (v.startswith("''") or _FORMULA.match(v[1:]))
+                      else v for v in fields]
+        path,source,target = fields[:3]
+        if path not in positions or path in seen:
+            raise SheetError(table.line_num)
+        seen.add(path)
+        i = positions[path]
+        row = rows[i]
+        old = row.get("source",""),row.get("target","")
+        if header==SHEET_HEADER and fields[3]!=sheet_stamp(doc,row):
+            raise SheetError(table.line_num,"stale")
+        if (source,target)==old:
+            continue
+        source,target = source.strip(),target.strip()
+        if (source,target)==old:
+            continue
+        if header!=SHEET_HEADER and ((old[0] and source!=old[0]) or old[1]):
+            raise SheetError(table.line_num,"stale")
+        if row.get("held") or row.get("source_error") or not source or not target:
+            raise SheetError(table.line_num)
+        if any(len(v)>400 or re.search(r"[\x00-\x1f<>\[\]]",v) for v in (source,target)):
+            raise SheetError(table.line_num)
+        try:
+            compile_line(target,8)
+        except ValueError:
+            raise SheetError(table.line_num) from None
+        changes[i] = source,target
+        if source!=old[0]:
+            prompts.add(i)
+    linked = {i for i,row in enumerate(rows) if row.get("take") and row.get("voice") in prompts and i not in changes}
+    affected = sorted(changes.keys()|linked)
+    token = hashlib.sha256(json.dumps([doc["id"],doc["revision"],sheet],ensure_ascii=False).encode()).hexdigest()
+    preview = dict(token=token,edited=len(changes),renders=sum(bool(rows[i].get("take")) for i in affected),
+                   paths=[rows[i]["path"] for i in affected])
+    for i,(source,target) in changes.items():
+        row = rows[i]
+        retire_take(row)
+        row.update(source=source,target=target,issue="")
+    for i in linked:
+        queue_voice(rows[i],rows[i]["voice"])
+    return preview
 
 
 def assign_role_voice(rows, index, role):
@@ -692,7 +783,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
@@ -742,7 +833,20 @@ def action(server, data):
             return export_batch(folder,doc,partial_count=data["count"])
         if op == "export":
             return export_batch(folder,doc)
-        if op == "language_holds":
+        if op in ("script_sheet","preview_script","apply_script"):
+            if len(rows)!=doc["count"]:
+                raise ValueError("incomplete")
+            if op=="script_sheet":
+                return {"sheet":script_sheet(doc)}
+            try:
+                preview = import_script(doc,data["sheet"])
+            except (csv.Error,UnicodeError):
+                raise ValueError("invalid_sheet") from None
+            if op=="preview_script":
+                return preview
+            if not preview["edited"] or data.get("token")!=preview["token"]:
+                raise ValueError("stale")
+        elif op == "language_holds":
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
             set_language_holds(rows,data["language"],data["count"])
@@ -851,11 +955,13 @@ def action(server, data):
 def handle(handler, data):
     try:
         result = action(handler.server,data)
+    except SheetError as exc:
+        return handler.json({"error":error_code(exc),"line":exc.line},409)
     except (KeyError,ValueError,TypeError,OSError,JobLockedError,subprocess.SubprocessError) as exc:
         return handler.json({"error":error_code(exc)},409)
     return handler.json(result)
 
 
 def error_code(exc):
-    return str(exc) if str(exc) in {"duplicate","stale","voice_length","digital_silence","invalid_path","incomplete",
+    return str(exc) if str(exc) in {"duplicate","stale","invalid_sheet","voice_length","digital_silence","invalid_path","incomplete",
         "selection_changed","voice_in_use","alternative_failed","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"

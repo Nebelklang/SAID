@@ -1955,6 +1955,33 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             clear_language.press("Enter")
             pw.expect(pending).to_be_visible()
             assert download_report()["clips"]==analysis["clips"] and calls==before_scan
+            script=panel.locator(".script-sheet")
+            script.locator("summary").press("Enter")
+            with page.expect_download() as grab:
+                script.get_by_role("button",name="Tabelle speichern").click()
+            table=grab.value.path().read_bytes().decode("utf-8-sig")
+            assert table.startswith("Datei\tOriginal\tZiel\tStand") and "first.wav\tBridge\t\t" in table
+            changed=table.replace("first.wav\tBridge\t\t","first.wav\tBridge\tBrücke\t")
+            sheet_id=projects.input_value()
+            def upload_sheet():
+                with page.expect_file_chooser() as picker:
+                    script.get_by_role("button",name="Tabelle prüfen").click()
+                picker.value.set_files([dict(name="script.tsv",mimeType="text/tab-separated-values",
+                                             buffer=changed.encode())])
+            upload_sheet()
+            pw.expect(script).to_contain_text("Geänderte Zeilen · 1")
+            def saved_target():
+                entries=quick.action(server,dict(action="open",id=sheet_id))["rows"]
+                return next(r for r in entries if r["path"]=="first.wav")["target"]
+            assert not saved_target()
+            script.get_by_role("button",name="Texte übernehmen").press("Enter")
+            pw.expect(start).to_be_focused()
+            assert saved_target()=="Brücke" and calls==before_scan
+            script.locator("summary").press("Enter")
+            upload_sheet()
+            pw.expect(panel.locator("output")).to_contain_text("Stapel erneut öffnen")
+            pw.expect(panel.locator("output")).to_contain_text("TSV #3")
+            assert saved_target()=="Brücke"
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             # A bare filename shared across two roles cannot identify the missing path.
             import hashlib
@@ -2052,6 +2079,65 @@ def test_auto_backend_after_native_preview(tmp_path,monkeypatch,failure,expected
         assert job["rows"][i]["take"]
         assert job["rows"][i]["backend"]==expected[-1]
     assert calls==expected
+
+
+def test_dialogue_sheet_stale_rollback_and_voice_links(tmp_path):
+    import csv
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=4)["id"]
+    for i,name in enumerate(["=Actor/a.wav","Scene/a.wav","Sub/b.wav","c.wav"]):
+        doc=call("add",id=key,revision=i,path=name,audio=clip())
+    for i,row in enumerate(doc["rows"]):
+        row.update(source='=Hello, "friend"',target="'Hallo",take=True,
+                   take_file=f"Output/1/{row['path']}",take_hash=str(i)*64,voice=0 if i<2 else i)
+    folder=tmp_path/"QuickAudio"/key
+    quick.write_receipt(folder/"project.json",doc)
+    args=dict(id=key,revision=4)
+    sheet=call("script_sheet",**args)["sheet"]
+    table=list(csv.reader(io.StringIO(sheet),delimiter="\t"))
+    assert table[1][:3]==["'=Actor/a.wav", chr(39)+'=Hello, "friend"', "''Hallo"]
+    assert call("preview_script",sheet=sheet,**args)["edited"]==0
+    table[1][1]="Hello friend"
+    table[3][2]="Guten Morgen"
+    stream=io.StringIO(newline="")
+    csv.writer(stream,delimiter="\t").writerows([table[0],table[3],table[1]])
+    edit=stream.getvalue()
+    for broken in (edit+edit.splitlines()[1], edit+"unknown.wav\tHello\tHallo\tfoo",
+                   edit.replace("Guten Morgen","[bad]"),edit.replace("Guten Morgen",""),
+                   edit.replace("v1-","invalid-"),edit.replace("Hello friend","bad\nline")):
+        with pytest.raises(ValueError):
+            call("preview_script",sheet=broken,**args)
+    result=call("preview_script",sheet=edit,**args)
+    assert result["edited"]==2 and result["renders"]==3
+    assert result["paths"]==["=Actor/a.wav","Scene/a.wav","Sub/b.wav"]
+    with pytest.raises(ValueError,match="stale"):
+        call("apply_script",sheet=edit.replace("Guten Morgen","Andere"),token=result["token"],**args)
+    assert call("open",id=key)==doc
+    updated=call("apply_script",sheet=edit,token=result["token"],**args)
+    assert updated["revision"]==5
+    rows=updated["rows"]
+    assert rows[0]["source"]=="Hello friend" and rows[1]["issue"]=="voice_pending"
+    assert rows[2]["target"]=="Guten Morgen" and rows[3]==doc["rows"][3]
+    assert all(not row["take"] and row["previous_file"]==doc["rows"][i]["take_file"]
+               for i,row in enumerate(rows[:3]))
+    with pytest.raises(ValueError,match="stale"):
+        call("preview_script",id=key,revision=5,sheet=sheet)
+
+
+def test_dialogue_sheet_existing_template_cannot_overwrite(tmp_path):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=1)["id"]
+    call("add",id=key,revision=0,path="A/a.wav",audio=clip())
+    sheet="Datei\tOriginal\tZiel\nA/a.wav\tHello\tHallo"
+    preview=call("preview_script",id=key,revision=1,sheet=sheet)
+    updated=call("apply_script",id=key,revision=1,sheet=sheet,token=preview["token"])
+    assert updated["rows"][0]["target"]=="Hallo" and not updated["rows"][0]["take"]
+    with pytest.raises(ValueError,match="stale"):
+        call("preview_script",id=key,revision=2,sheet=sheet+"!")
 
 
 def test_language_holds_are_atomic_and_only_apply_to_pending_lines(tmp_path,monkeypatch):

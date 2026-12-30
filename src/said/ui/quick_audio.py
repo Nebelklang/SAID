@@ -199,7 +199,7 @@ def batch_options(data):
 def retire_take(row):
     if row.get("take"):
         row.update(previous_file=row["take_file"],previous_hash=row["take_hash"])
-    for old in ("take_file","take_hash","heard"):
+    for old in ("take_file","take_hash","heard","check_pending"):
         row.pop(old,None)
     row.update(take=False,delivery="")
 
@@ -215,6 +215,20 @@ def assign_role_voice(rows, index, role):
             row.update(voice=index,issue="voice_pending")
 
 
+def check_pronunciation(disc, row, raw):
+    row["check_pending"] = True
+    row.pop("heard",None)
+    try:
+        heard = recognize_recording(disc,decode(raw),"de")
+    except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
+        row["issue"] = "speech_setup" if str(error)=="speech_setup" else "check_failed"
+        return
+    row.pop("check_pending")
+    row["heard"] = heard
+    row["issue"] = "" if re.sub(r"\W","",heard.casefold()) == re.sub(
+        r"\W","",row["target"].casefold()) else "pronunciation_review"
+
+
 def process(server, root, doc, i, data):
     row = doc["rows"][i]
     disc = server.disc
@@ -224,7 +238,9 @@ def process(server, root, doc, i, data):
     if effect not in ("none",*EFFECTS):
         raise ValueError("invalid_selection")
     direction = data.get("direction",row.get("direction","auto"))
-    locale, selected = batch_options(dict(locale=data["locale"],backend=data["backend"]))
+    batch_locale, selected = batch_options(dict(locale=data["locale"],backend=data["backend"]))
+    override = data.get("source_locale",row.get("source_locale","batch"))
+    locale = batch_locale if override=="batch" else batch_options({"locale":override})[0]
     backend = selected
     if selected == "auto":
         backend = "vulkan" if getattr(server,"last_speech_backend",None) == "vulkan" else "cpu"
@@ -240,18 +256,25 @@ def process(server, root, doc, i, data):
         if not isinstance(text,str) or len(text)>400:
             raise ValueError("invalid_spoken_text")
         row[key] = text.strip()
-    doc.update(locale=locale,backend=selected)
+    doc.update(locale=batch_locale,backend=selected)
+    if override=="batch":
+        row.pop("source_locale",None)
+    else:
+        row["source_locale"] = override
     retire_take(row)
     row.update(voice=voice,effect=effect,direction=direction,backend=backend,issue="")
     try:
         audio = decode(read(root,row,"source"))
         if not row["source"]:
+            row.pop("detected_language",None)
+            row.pop("language",None)
             if locale == "auto":
                 row["source"],locale = recognize_recording(disc,audio,locale)
+                row["detected_language"] = locale
             else:
                 row["source"] = recognize_recording(disc,audio,locale)
         elif locale == "auto":
-            locale = row.get("language","auto")
+            locale = row.get("detected_language",row.get("language","auto"))
         row["language"] = locale
         if not row["target"]:
             if locale == "auto":
@@ -292,10 +315,7 @@ def process(server, root, doc, i, data):
         elif abs(take["samples"]/take["rate"] - ref["window_ms"]/1000) > .08:
             row["issue"] = "timing"
         else:
-            heard = recognize_recording(disc,decode(raw),"de")
-            row["heard"] = heard
-            if re.sub(r"\W","",heard.casefold()) != re.sub(r"\W","",row["target"].casefold()):
-                row["issue"] = "pronunciation_review"
+            check_pronunciation(disc,row,raw)
     except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
         row["issue"] = str(error) if str(error) in {
             "voice_review","voice_length","voice_language","no_speech","speech_setup","translation","translation_consent",
@@ -385,6 +405,13 @@ def action(server, data):
                 raise ValueError("incomplete")
             if op == "role_voice":
                 assign_role_voice(rows,i,data["role"])
+            elif op == "check_take":
+                row = rows[i]
+                if not row.get("take") or not (row.get("check_pending") or row.get("issue")=="speech_setup"):
+                    raise ValueError("invalid_selection")
+                raw = read(folder,row,"take")
+                with server.disc.lock:
+                    check_pronunciation(server.disc,row,raw)
             elif op == "process":
                 with server.disc.lock:
                     process(server,folder,doc,i,data)
@@ -394,7 +421,7 @@ def action(server, data):
             doc.pop("selection",None)
         doc["revision"] += 1
         write_receipt(path,doc)
-        if data.get("compact") is True and op in ("add","process"):
+        if data.get("compact") is True and op in ("add","process","check_take"):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
                         locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"))

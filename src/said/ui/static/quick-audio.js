@@ -51,14 +51,16 @@ export function quickAudio(request,t,setupView){
     model_not_ready:label("drama"),
     voice_language:label("language"),
     voice_length:label("length"),
-    pronunciation_review:label("pronunciation"),
+    pronunciation_review:label("pronunciation"),check_failed:label("checkFailed"),
     ending:label("ending"),timing:label("timing"),
+    no_speech:label("noSpeech"),invalid_reference:label("sample"),
     audio_error:label("audio")
   };
   const assistance=el("div",{className:"stack",hidden:true});
   const setup=el("div",{hidden:true});
   let noncommercial=false;
   const needs={vulkan_unavailable:"device",speech_setup:"asr",model_not_ready:"drama3",translation:"translation",translation_consent:"consent"};
+  const pendingCheck=row=>row.take&&(row.check_pending||row.issue==="speech_setup");
   let pendingSetup;
   function savedModel(data,texture){
     const waiting=pendingSetup;
@@ -71,7 +73,7 @@ export function quickAudio(request,t,setupView){
         data.texture_status?.[texture]==="sizes_match"
       : waiting.issue==="speech_setup"
         ? data.models.asr?.state==="asr_ready"||
-          (language.value!=="auto"&&data.models.parakeet?.state==="asr_ready")
+          (waiting.fixedLanguage&&data.models.parakeet?.state==="asr_ready")
         : waiting.issue==="model_not_ready"&&
           (data.drama_selection_saved||data.models.drama3?.state==="available");
     if(!ready)return;
@@ -80,10 +82,11 @@ export function quickAudio(request,t,setupView){
     note.scrollIntoView({block:"center"});
     start.click();
   }
-  function configure(issue){
+  function configure(issue,row){
     if(!setup.childElementCount)setup.append(setupView(savedModel));
     setup.hidden=issue?false:!setup.hidden;
-    pendingSetup=issue?{issue,doc,revision:doc.revision,backend:device.value,locale:language.value}:null;
+    const fixedLanguage=row&&(pendingCheck(row)||(row.source_locale||language.value)!=="auto");
+    pendingSetup=issue?{issue,doc,revision:doc.revision,backend:device.value,locale:language.value,fixedLanguage}:null;
     if(setup.hidden)return;
     const key=needs[issue];
     setup.scrollIntoView({block:"start"});
@@ -129,15 +132,32 @@ export function quickAudio(request,t,setupView){
     assistance.replaceChildren(el("strong",{},row.path+" · "+problems[row.issue]?.()),
       el("small",{},consent?q("terms"):
       which+" · "+q("path")),
-      el("div",{className:"row"},!consent&&button(label("setup"),()=>configure(row.issue)),resume));
+      el("div",{className:"row"},!consent&&button(label("setup"),()=>configure(row.issue,row)),resume));
     return true;
   }
   const rows=el("div",{className:"stack"});
+  const review=el("select",{"aria-label":label("reviewLines"),hidden:true});
+  review.onchange=()=>{
+    if(!review.value)return;
+    const item=rows.children[Number(review.value)];
+    review.value="";
+    item.open=true;
+    item.firstChild.focus();
+    item.firstChild.scrollIntoView({block:"center"});
+  };
+  function rowStatus(row){
+    if(pendingCheck(row))return q("checkFailed");
+    if(row.issue)return problems[row.issue]?.()||q("failed");
+    return row.take?row.delivery||"…":q("notRendered");
+  }
+
   const choice=items=>el("select",{},items.map(([value,name])=>el("option",{value},name)));
   const folderRoles=el("input",{type:"checkbox"});
   const device=speechDevice(()=>label("device"));
   device.prepend(el("option",{value:"auto",selected:true},label("autoDevice")));
-  const language=choice([["auto",label("auto")],...["de","en","fr","es","it","ja","ko","zh","pt","nl","pl"].map(x=>[x,x])]);
+  const sourceLanguages=["de","en","fr","es","it","ja","ko","zh","pt","nl","pl"].map(code=>
+    [code,()=>new Intl.DisplayNames([document.documentElement.lang||"en"],{type:"language"}).of(code)||code]);
+  const language=choice([["auto",label("auto")],...sourceLanguages]);
   const field=(title,input)=>el("label",{className:"stack"},title,input);
   const projects=choice([["",label("new")]]);
   let files=[],doc,busy=false,dirty=false,stop=false;
@@ -213,11 +233,13 @@ export function quickAudio(request,t,setupView){
   async function renderPending(role){
     for(const [index,row] of doc.rows.entries()){
       if(stop)break;
-      if(row.take||(role!==undefined&&(row.role!==role||row.issue!=="voice_pending")))continue;
+      if(role!==undefined&&(row.role!==role||row.issue!=="voice_pending"))continue;
+      if(row.take&&!pendingCheck(row))continue;
       note.textContent=(index+1)+" / "+doc.count+" · "+row.path;
-      await process(index,{});
+      if(pendingCheck(row))await update("check_take",{index});
+      else await process(index,{});
       const processed=doc.rows[index];
-      if(!processed.take&&needs[processed.issue])break;
+      if(needs[processed.issue])break;
     }
     show();
   }
@@ -258,6 +280,7 @@ export function quickAudio(request,t,setupView){
     resetExport();
     folderRoles.disabled=!!doc;
     rows.replaceChildren();
+    review.hidden=true;review.replaceChildren();
     flagDraft(panel,!!files.length);
     note.textContent=files.length+" · "+files.map(x=>x.path).join(", ");
   }
@@ -305,6 +328,7 @@ export function quickAudio(request,t,setupView){
     resetExport();
     for(const player of rows.querySelectorAll("audio[src]"))URL.revokeObjectURL(player.src);
     rows.replaceChildren();
+    review.hidden=true;review.replaceChildren();
     assistance.hidden=true;
     folderRoles.disabled=!!doc;
     if(!doc){note.textContent="";return;}
@@ -317,10 +341,16 @@ export function quickAudio(request,t,setupView){
       return;
     }
     result.hidden=dirty||!doc.rows.every(row=>row.take);
-    const blocked=doc.rows.find(row=>!row.take&&needs[row.issue]);
+    const blocked=doc.rows.find(row=>needs[row.issue]);
     if(blocked)help(blocked);
+    const flagged=doc.rows.filter(row=>row.issue||!row.take);
+    review.hidden=!flagged.length;
+    review.append(el("option",{value:""},()=>q("reviewLines")+" ("+flagged.length+")"));
     doc.rows.forEach((row,index)=>{
-      const item=el("details",{},el("summary",{},row.path+" · "+(row.language||"?")+" → DE · "+(row.backend?row.backend.toUpperCase()+" · ":"")+(problems[row.issue]?.()||row.issue||row.delivery||"…")));
+      if(row.issue||!row.take)
+        review.append(el("option",{value:String(index)},()=>rowStatus(row)+" · "+row.path));
+      const item=el("details",{},el("summary",{},()=>row.path+" · "+(row.language||"?")+" → DE · "+
+        (row.backend?row.backend.toUpperCase()+" · ":"")+rowStatus(row)));
       const marker=el("strong",{hidden:!drafts.has(index)}," · ",label("draft"));
       item.firstChild.append(marker);
       item.ontoggle=()=>{
@@ -354,7 +384,9 @@ export function quickAudio(request,t,setupView){
             rows.children[index].open=true;
             rows.children[index].firstChild.focus();
           }),{className:"role-voice",hidden:!affected,disabled:dirty});
-        const fields={source,target,role,voice,effect,direction};
+        const source_locale=choice([["batch",label("inherit")],...sourceLanguages]);
+        source_locale.value=row.source_locale||"batch";
+        const fields={source,target,role,voice,effect,direction,source_locale};
         const values=()=>Object.fromEntries(Object.entries(fields).map(([key,node])=>[key,node.value]));
         const initial=values();
         const draft=drafts.get(index);
@@ -378,6 +410,7 @@ export function quickAudio(request,t,setupView){
         if(row.heard)item.append(el("small",{},q("heard")+": "+row.heard));
         item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
           row.previous_file&&play(label("previous"),"previous"),el("audio",{controls:true})),
+          field(label("clipLanguage"),source_locale),el("small",{},label("keepText")),
           field(label("original"),source),field(label("german"),target),
           el("div",{className:"row"},field(label("role"),role),field(label("voice"),voice),field(label("effect"),effect),field(label("direction"),direction),save,discard,applyRole));
       };
@@ -407,7 +440,7 @@ export function quickAudio(request,t,setupView){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ 500"),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),projects)),note,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),projects)),note,review,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
     e.preventDefault();

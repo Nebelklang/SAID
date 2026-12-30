@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a8** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a9** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -134,8 +134,15 @@ the same files. New batches check the paths and contents of the entire selection
 before resuming. Older batches can verify only previously uploaded clips.
 If an upload loses its reply, start the batch again to check what was saved.
 
-Open a row to
-compare the original and the German take, check timing and pronunciation, or
+Use **Open a line for review** to jump to a warning or a missing take.
+If pronunciation checking was interrupted, **Start batch** retries that check
+on the saved recording. Check flagged takes by ear before using the export.
+
+Set **Source language for this line** to correct one clip in a mixed-language
+batch. This keeps existing text. Clear the original for a fresh transcription
+or clear German to request a new translation. Clear both to redo both steps.
+
+Open a row to compare the original and the German take, check timing and pronunciation, or
 change the translation, voice, delivery and effect. Rendering one row leaves
 the others alone. Use **Render edited lines** to apply several corrections.
 Unrendered drafts stay in the current tab. The panel lists unsupported files

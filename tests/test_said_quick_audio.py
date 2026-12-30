@@ -120,6 +120,63 @@ def test_direction_is_scoped():
     assert scene_direction(dict(ref,direction="joy"),"Hallo")[1]["delivery"] == "joy"
     assert scene_direction(dict(ref,direction="neutral"),"Hallo")[0] == "Hallo"
 
+def test_per_line_language_and_take_verification(tmp_path,monkeypatch):
+    disc = DiscSession(None,tmp_path)
+    server = SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key = call("create",count=2)["id"]
+    for i in range(2):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    calls = []
+    def recognize(disc,audio,language):
+        calls.append(language)
+        if language=="de":
+            raise ValueError("speech_setup")
+        return "Bonjour"
+    def translate(audio,source,target,language,context):
+        calls.append(("translate",source,language))
+        return source,"Hallo"
+    def render(*args):
+        calls.append("render")
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(quick,"render_preview",render)
+    monkeypatch.setattr(disc,"_prepare_line",translate)
+    options=dict(id=key,index=0,locale="en",backend="cpu")
+    with pytest.raises(ValueError,match="invalid_selection"):
+        call("process",**options,revision=2,source_locale="unknown")
+    first = call("process",**options,revision=2,source_locale="fr")
+    assert first["rows"][0]["issue"]=="translation_consent"
+    doc = call("process",**options,revision=3,noncommercial=True)
+    row = doc["rows"][0]
+    assert doc["locale"]=="en" and row["language"]==row["source_locale"]=="fr"
+    assert row["check_pending"] and row["take"] and row["issue"]=="speech_setup"
+    assert calls==["fr",("translate","Bonjour","fr"),"render","de"]
+    with pytest.raises(ValueError,match="stale"):
+        call("check_take",id=key,index=0,revision=3)
+    with pytest.raises(ValueError,match="invalid_selection"):
+        call("check_take",id=key,index=1,revision=4)
+    take = Path(doc["output"]).parent/row["take_file"]
+    saved = take.read_bytes()
+    take.write_bytes(saved+b"x")
+    with pytest.raises(ValueError,match="stale"):
+        call("check_take",id=key,index=0,revision=4)
+    assert call("open",id=key)==doc
+    take.write_bytes(saved)
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Hallo!")
+    checked=call("check_take",id=key,index=0,revision=4,compact=True)["row"]
+    assert checked["heard"]=="Hallo!" and not checked["issue"] and "check_pending" not in checked
+    assert checked["take_hash"]==row["take_hash"] and checked["take_file"]==row["take_file"]
+    assert "previous_file" not in checked and calls.count("render")==1
+    assert call("open",id=key)["rows"][1]==first["rows"][1]
+    with pytest.raises(ValueError,match="invalid_selection"):
+        call("check_take",id=key,index=0,revision=5)
+    cleared=call("process",**options,revision=5,source_locale="batch")
+    assert cleared["rows"][0]["language"]=="en" and "source_locale" not in cleared["rows"][0]
+    assert cleared["rows"][0]["target"]=="Hallo"
+
+
 def test_translation_consent_preserves_transcript(tmp_path,monkeypatch):
     disc = DiscSession(None,tmp_path)
     server = SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
@@ -450,6 +507,40 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             revised = Path(output.text_content())
             assert revised != initial and initial.exists()
             assert len(list(revised.rglob("*.wav")))==3
+            per_clip = line.get_by_label("Originalsprache dieser Zeile")
+            pw.expect(per_clip).to_be_visible()
+            per_clip.select_option("fr")
+            pw.expect(target).to_have_value("Korrektur A")
+            def missing_check(*args):
+                raise ValueError("speech_setup")
+            monkeypatch.setattr(quick,"recognize_recording",missing_check)
+            line.get_by_text("Diese Zeile neu rendern",exact=True).press("Enter")
+            pw.expect(line.locator("summary")).to_contain_text("Aussprache ungeprüft")
+            pw.expect(per_clip).to_have_value("fr")
+            pw.expect(panel.get_by_text("Einrichten und nach dem Speichern fortsetzen",exact=True)).to_be_visible()
+            partial = quick.action(server,dict(action="open",id=projects.input_value()))
+            assert partial["locale"]=="auto" and partial["rows"][0]["language"]=="fr"
+            assert partial["rows"][1:]==latest["rows"][1:]
+            assert len(calls)==9
+            jump = panel.get_by_label("Zeile zur Prüfung öffnen")
+            pw.expect(jump.locator("option")).to_have_count(3)
+            pw.expect(jump.locator("option").nth(1)).to_contain_text("Aussprache ungeprüft")
+            jump.select_option("1")
+            pw.expect(second.locator("summary")).to_be_focused()
+            pw.expect(second.locator("summary")).to_be_in_viewport()
+            jump.select_option("0")
+            pw.expect(line.locator("summary")).to_be_focused()
+            assert panel.evaluate("el=>el.scrollWidth <= el.clientWidth + 1")
+            monkeypatch.setattr(quick,"recognize_recording",lambda *args:"Korrektur A")
+            start.press("Enter")
+            pw.expect(line.locator("summary")).not_to_contain_text("Aussprache ungeprüft")
+            pw.expect(output).to_contain_text("Exports")
+            checked = quick.action(server,dict(action="open",id=projects.input_value()))
+            assert len(calls)==9 and checked["rows"][0]["heard"]=="Korrektur A"
+            assert checked["rows"][0]["take_file"]==partial["rows"][0]["take_file"]
+            assert checked["rows"][1:]==latest["rows"][1:]
+            pw.expect(jump.locator("option")).to_have_count(2)
+            pw.expect(jump.locator("option").last).to_contain_text("Guard/b.wav")
             server.disc.picker = False
             page.goto(server.url + "/")
             page.wait_for_url("**/#/models")

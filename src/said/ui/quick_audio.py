@@ -216,7 +216,8 @@ def export_batch(folder, doc, *, partial_count=None):
 def previous_cue(rows, index, language):
     if index:
         before = rows[index - 1]
-        if (before.get("take") and before.get("language") == language
+        if (before.get("source") and before.get("target") and not before.get("held")
+                and not before.get("source_error") and before.get("language") == language
                 and Path(before["path"]).parent == Path(rows[index]["path"]).parent):
             return before["source"], before["target"]
     return None
@@ -451,12 +452,14 @@ def process(server, root, doc, i, data):
     else:
         row["source_locale"] = override
     scan = data.get("action")=="transcribe"
-    if scan:
+    translate = data.get("action")=="translate"
+    doc.pop("translate_only",None)
+    doc.pop("transcribe_only",None)
+    if scan or translate:
         # Keep folder voice assignment for the render pass, once references exist.
-        doc["transcribe_only"] = True
+        doc["translate_only" if translate else "transcribe_only"] = True
         row["issue"] = ""
     else:
-        doc.pop("transcribe_only",None)
         retire_take(row)
         row.update(voice=voice,effect=effect,direction=direction,backend=backend,issue="")
     row.pop("source_error",None)
@@ -491,6 +494,8 @@ def process(server, root, doc, i, data):
                                                   previous_cue(doc["rows"],i,locale))
             if not row["target"]:
                 raise ValueError("translation")
+        if translate:
+            return
         speaker = doc["rows"][voice]
         if not speaker.get("source"):
             raise ValueError("voice_review")
@@ -641,7 +646,7 @@ class QuickBatch:
     def control(self,server,data):
         with self.lock:
             op = data["action"]
-            if op not in ("run_batch","transcribe_batch"):
+            if op not in ("run_batch","transcribe_batch","translate_batch"):
                 if not self.status or data.get("run")!=self.status["run"] or data.get("id")!=self.status["id"]:
                     raise ValueError("stale")
                 if op=="stop_batch":
@@ -657,6 +662,7 @@ class QuickBatch:
             if len(doc["rows"])!=doc["count"]:
                 raise ValueError("incomplete")
             scan = op=="transcribe_batch"
+            translate = op=="translate_batch"
             options = dict(locale=locale,backend=backend,noncommercial=not scan and data.get("noncommercial") is True)
             owner = getattr(server,"lifecycle",None)
             if owner and not owner.enter():
@@ -664,7 +670,8 @@ class QuickBatch:
             self.stop.clear()
             self.status = dict(id=doc["id"],run=uuid.uuid4().hex,state="running",
                                revision=doc["revision"],total=doc["count"],index=0,transcribe_only=scan,
-                               retry_pronunciation=not scan and data.get("retry_pronunciation") is True)
+                               translate_only=translate,
+                               retry_pronunciation=not (scan or translate) and data.get("retry_pronunciation") is True)
             try:
                 self.worker = threading.Thread(target=self._run,args=(server,doc,options,owner),
                                                name="SAID quick audio",daemon=False)
@@ -683,6 +690,7 @@ class QuickBatch:
         result = {"state":"failed"}
         try:
             scan = self.status["transcribe_only"]
+            translate = self.status["translate_only"]
             retry = self.status["retry_pronunciation"]
             with recording_batch():
                 for index in range(doc["count"]):
@@ -691,14 +699,15 @@ class QuickBatch:
                         return
                     row = doc["rows"][index]
                     check = row.get("take") and (row.get("check_pending") or row.get("issue")=="speech_setup")
-                    if scan and (row.get("source") or row.get("take")):
+                    if (scan or translate) and (row.get("take") or row.get("target" if translate else "source")):
                         continue
                     if row.get("held"):
                         continue
                     if not row.get("take") or check:
                         with self.lock:
                             self.status.update(index=index,path=row["path"],retrying=False)
-                        op = "transcribe" if scan else "check_take" if check else "process"
+                        op = ("transcribe" if scan else "translate" if translate else
+                              "check_take" if check else "process")
                         doc = action(server,dict(action=op,
                             id=doc["id"],revision=doc["revision"],index=index,**options))
                         with self.lock:
@@ -719,8 +728,8 @@ class QuickBatch:
                         return
             if stopping():
                 result = {"state":"stopped"}
-            elif scan:
-                result = {"state":"transcribed"}
+            elif scan or translate:
+                result = {"state":"translated" if translate else "transcribed"}
             elif all(row.get("take") for row in doc["rows"]):
                 with self.lock:
                     self.status["exporting"] = True
@@ -741,7 +750,7 @@ def action(server, data):
     root = plain(Path(server.disc.output)/"QuickAudio")
     op = data["action"]
     batch = getattr(server,"quick_batch",None)
-    if batch and op in ("run_batch","transcribe_batch","batch_status","stop_batch"):
+    if batch and op in ("run_batch","transcribe_batch","translate_batch","batch_status","stop_batch"):
         return batch.control(server,data)
     if op == "list":
         projects = []
@@ -784,7 +793,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
@@ -926,9 +935,9 @@ def action(server, data):
                 raw = read(folder,row,"take")
                 with server.disc.lock:
                     check_pronunciation(server.disc,row,raw)
-            elif op in ("process","transcribe"):
-                if op=="transcribe" and (not batch or threading.current_thread() is not batch.worker
-                                         or rows[i].get("take") or rows[i].get("source")):
+            elif op in ("process","transcribe","translate"):
+                if op!="process" and (not batch or threading.current_thread() is not batch.worker
+                                       or rows[i].get("take") or rows[i].get("target" if op=="translate" else "source")):
                     raise ValueError("invalid_selection")
                 with server.disc.lock:
                     process(server,folder,doc,i,data)

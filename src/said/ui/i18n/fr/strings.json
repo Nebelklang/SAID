@@ -732,6 +732,8 @@
   "quick.autoDevice": "Auto · dernière synthèse réussie ou processeur",
   "quick.auto": "Automatique",
   "quick.new": "Nouveau lot",
+  "quick.translateOnly": "Traduire uniquement",
+  "quick.translated": "Texte cible disponible",
   "quick.transcribe": "Transcrire uniquement",
   "quick.transcribed": "Transcription disponible",
   "quick.start": "Démarrer le lot",

@@ -108,13 +108,17 @@ export function quickAudio(request,t,setupView){
     pendingSetup=null;
     setup.hidden=true;
     note.scrollIntoView({block:"center"});
-    (waiting.scan?transcribe:start).click();
+    resumeButton(waiting.issue).click();
+  }
+  function resumeButton(issue){
+    if(doc.translate_only&&["speech_setup","translation","translation_consent"].includes(issue))return translate;
+    return doc.transcribe_only&&issue==="speech_setup"?transcribe:start;
   }
   function configure(issue,row){
     if(!setup.childElementCount)setup.append(setupView(savedModel));
     setup.hidden=issue?false:!setup.hidden;
     const fixedLanguage=row&&parakeetLanguages.has(pendingCheck(row)?"de":row.source_locale||language.value);
-    pendingSetup=issue?{issue,doc,scan:issue==="speech_setup"&&doc.transcribe_only,revision:doc.revision,backend:device.value,locale:language.value,fixedLanguage}:null;
+    pendingSetup=issue?{issue,doc,revision:doc.revision,backend:device.value,locale:language.value,fixedLanguage}:null;
     if(setup.hidden)return;
     const key=needs[issue];
     setup.scrollIntoView({block:"start"});
@@ -154,7 +158,7 @@ export function quickAudio(request,t,setupView){
         if(dirty||busy)return;
         if(consent)noncommercial=true;
         setup.hidden=true;
-        (row.issue==="speech_setup"&&doc.transcribe_only?transcribe:start).click();
+        resumeButton(row.issue).click();
       });
     assistance.replaceChildren(el("strong",{},row.path+" · ",problems[row.issue]),
       el("small",{},()=>consent?q("terms"):
@@ -193,7 +197,7 @@ export function quickAudio(request,t,setupView){
   const reviewable=row=>row.take&&row.take_hash&&!row.held&&!pendingCheck(row)&&flaggedTake(row)&&
     (!row.issue||["timing","pronunciation_review","ending"].includes(row.issue));
   const reviewed=row=>!!reviewable(row)&&row.reviewed_hash===row.take_hash;
-  const needsReview=row=>!row.held&&(!row.take?(!doc.transcribe_only||!row.source||!!row.issue):
+  const needsReview=row=>!row.held&&(!row.take?(doc.translate_only?!row.target||!!row.issue:!doc.transcribe_only||!row.source||!!row.issue):
     pendingCheck(row)||(flaggedTake(row)&&!reviewed(row)));
   // Report only the saved batch. Local paths, transcripts and voice data stay out.
   const report=el("details",{hidden:true,className:"batch-report"});
@@ -202,7 +206,7 @@ export function quickAudio(request,t,setupView){
     const add=(map,key)=>map.set(key,(map.get(key)||0)+1);
     const clips=Array.from({length:doc.count},(_,i)=>{
       const row=doc.rows[i];
-      const status=!row?"awaiting_upload":row.held?(row.held_for_language?"language_hold":"held"):row.issue||(!row.take?(row.source?"transcribed":"not_rendered"):
+      const status=!row?"awaiting_upload":row.held?(row.held_for_language?"language_hold":"held"):row.issue||(!row.take?(row.target?"translated":row.source?"transcribed":"not_rendered"):
         pendingCheck(row)?"check_failed":row.timing_review?"timing":
         row.contour==="unavailable"?"no_contour":"rendered");
       add(counts,status);
@@ -350,7 +354,7 @@ export function quickAudio(request,t,setupView){
       return unchanged()&&saved.id===id&&saved.revision===revision;
     }
     const states={...problems,held:label("held"),language_hold:label("languageHold"),awaiting_upload:label("awaitingUpload"),
-      not_rendered:label("notRendered"),transcribed:label("transcribed"),no_contour:label("noContour"),rendered:label("rendered")};
+      not_rendered:label("notRendered"),translated:label("translated"),transcribed:label("transcribed"),no_contour:label("noContour"),rendered:label("rendered")};
     const list=el("ul",{});
     for(const [key,n] of Object.entries(summary.by_status))
       list.append(el("li",{},n+" · ",states[key]||label("failed")));
@@ -388,7 +392,7 @@ export function quickAudio(request,t,setupView){
     if(row.contour==="unavailable")warnings.push(q("noContour"));
     const style=delivery[row.delivery]?.()||({possible_whisper:label("possibleWhisper"),
       unmeasured:label("unmeasured")})[row.delivery]?.();
-    return warnings.join(" · ")||(row.take?style||q("german"):row.source?q("transcribed"):q("notRendered"));
+    return warnings.join(" · ")||(row.take?style||q("german"):row.target?q("translated"):row.source?q("transcribed"):q("notRendered"));
   }
 
   const choice=items=>el("select",{},items.map(([value,name])=>el("option",{value},name)));
@@ -590,8 +594,9 @@ export function quickAudio(request,t,setupView){
   const retryOption=el("label",{hidden:true},retry," ",label("retryPronunciation"));
   const start=button(label("start"),()=>begin(false));
   const transcribe=button(label("transcribe"),()=>begin(true),{hidden:true});
-  const begin=scan=>run(async()=>{
-    if(scan&&(!serverBatch||transcribe.hidden))return;
+  const translate=button(label("translateOnly"),()=>begin(false,true),{hidden:true});
+  const begin=(scan,textOnly=false)=>run(async()=>{
+    if((scan&&transcribe.hidden)||(textOnly&&translate.hidden))return;
     pendingSetup=null;
     stop=false;cancel.hidden=false;assistance.hidden=true;
     if(files.length){
@@ -643,9 +648,9 @@ export function quickAudio(request,t,setupView){
     if(serverBatch){
       let job;
       try{
-        job=await api({action:scan?"transcribe_batch":"run_batch",id:doc.id,revision:doc.revision,
+        job=await api({action:scan?"transcribe_batch":textOnly?"translate_batch":"run_batch",id:doc.id,revision:doc.revision,
           backend:device.value,locale:language.value,noncommercial,
-          retry_pronunciation:!scan&&!retryOption.hidden&&retry.checked});
+          retry_pronunciation:!scan&&!textOnly&&!retryOption.hidden&&retry.checked});
       }catch(error){
         throw Error(error.body?.error==="stale"?q("exportStale"):q("watchLost"));
       }
@@ -658,7 +663,7 @@ export function quickAudio(request,t,setupView){
   async function watchBatch(job){
     const token={id:job.id,run:job.run};
     watching=token;
-    if(!job.transcribe_only)retry.checked=job.retry_pronunciation===true;
+    if(!job.transcribe_only&&!job.translate_only)retry.checked=job.retry_pronunciation===true;
     report.hidden=true;
     resetExport();
     recent.hidden=true;
@@ -668,7 +673,7 @@ export function quickAudio(request,t,setupView){
       while(job.state==="running"){
         if(job.exporting)cancel.hidden=true;
         const line=(job.index+1)+" / "+job.total+" · "+(job.path||"");
-        note.replaceChildren(el("span",{},job.retrying?label("alternate"):job.transcribe_only?label("transcribe"):label("background")," · ",job.exporting?label("exporting"):line));
+        note.replaceChildren(el("span",{},job.retrying?label("alternate"):job.transcribe_only?label("transcribe"):job.translate_only?label("translateOnly"):label("background")," · ",job.exporting?label("exporting"):line));
         await new Promise(resolve=>setTimeout(resolve,500));
         if(!panel.isConnected)return;
         job=await api({...token,action:"batch_status"});
@@ -879,7 +884,7 @@ export function quickAudio(request,t,setupView){
     if(dirty)resetOffer();
     renderEdited.hidden=!dirty;
     flagDraft(panel,dirty||!!files.length);
-    transcribe.disabled=start.disabled=projects.disabled=dirty;
+    translate.disabled=transcribe.disabled=start.disabled=projects.disabled=dirty;
     groupPanel.hidden=dirty||!groupPanel.childElementCount;
     scriptBox.hidden=dirty||!canSheet;
     if(dirty)scriptPreview.replaceChildren();
@@ -922,9 +927,9 @@ export function quickAudio(request,t,setupView){
     const incomplete=doc.rows.length<doc.count;
     note.replaceChildren(el("span",{},doc.rows.length+" / "+doc.count+" · ",
       ()=>q("takes",{count})," · "+doc.output,incomplete&&[" · ",uploadHint]));
-    if(doc.transcribe_only){
-      const transcripts=doc.rows.filter(row=>row.source).length;
-      note.replaceChildren(el("span",{},label("transcribed")," · "+transcripts+" / "+doc.count,
+    if(doc.transcribe_only||doc.translate_only){
+      const done=doc.rows.filter(row=>doc.translate_only?row.target:row.source).length;
+      note.replaceChildren(el("span",{},doc.translate_only?label("translated"):label("transcribed")," · "+done+" / "+doc.count,
         count?[" · ",()=>q("takes",{count})]:null));
     }
     if(incomplete){
@@ -939,7 +944,8 @@ export function quickAudio(request,t,setupView){
     }
     showExport();
     const blocked=doc.rows.find(row=>!row.held&&needs[row.issue]&&
-      (!doc.transcribe_only||row.issue==="speech_setup"));
+      (doc.translate_only?(!row.take&&!row.target&&["speech_setup","translation","translation_consent"].includes(row.issue)):
+        !doc.transcribe_only||row.issue==="speech_setup"));
     if(blocked)help(blocked);
     scriptBox.hidden=!canSheet||dirty;
     if(!dirty)showLanguageGroup();
@@ -1119,7 +1125,7 @@ export function quickAudio(request,t,setupView){
       panel.disabled=false;
       busy=false;
       projects.disabled=dirty||!!files.length;
-      transcribe.disabled=start.disabled=dirty||!offer.hidden||(!files.length&&(!doc||doc.rows.length!==doc.count));
+      translate.disabled=transcribe.disabled=start.disabled=dirty||!offer.hidden||(!files.length&&(!doc||doc.rows.length!==doc.count));
     }
   }
   projects.onchange=()=>run(async()=>{
@@ -1178,7 +1184,7 @@ export function quickAudio(request,t,setupView){
   const capacity=el("span",{},String(maxClips));
   const panel=el("fieldset",{className:"stack quick-audio"},el("legend",{},label("title")),
     el("strong",{},label("drop")),
-    el("div",{className:"row"},input,folder,chooseFiles,button(label("folder"),()=>folder.click()),start,transcribe,button(label("models"),()=>configure()),
+    el("div",{className:"row"},input,folder,chooseFiles,button(label("folder"),()=>folder.click()),start,transcribe,translate,button(label("models"),()=>configure()),
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
@@ -1222,6 +1228,7 @@ export function quickAudio(request,t,setupView){
     canKeepUnknown=result.keep_unknown===true;
     serverBatch=result.server_batch===true;
     transcribe.hidden=!serverBatch||result.transcribe_batch!==true;
+    translate.hidden=!serverBatch||result.translate_batch!==true;
     if(result.active)return watchBatch(result.active);
     showRecent(result);
     if(result.ids.length)note.replaceChildren(el("span",{},()=>q("saved",{count:result.ids.length})));

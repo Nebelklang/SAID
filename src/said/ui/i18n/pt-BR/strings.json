@@ -732,6 +732,8 @@
   "quick.autoDevice": "Automático · última síntese bem-sucedida ou CPU",
   "quick.auto": "Automático",
   "quick.new": "Novo lote",
+  "quick.translateOnly": "Apenas traduzir",
+  "quick.translated": "Texto de destino pronto",
   "quick.transcribe": "Apenas transcrever",
   "quick.transcribed": "Transcrição disponível",
   "quick.start": "Iniciar lote",

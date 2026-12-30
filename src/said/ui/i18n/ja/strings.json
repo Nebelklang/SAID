@@ -732,6 +732,8 @@
   "quick.autoDevice": "自動 · 前回の音声合成に成功したデバイス、または CPU",
   "quick.auto": "自動",
   "quick.new": "新しい一括処理",
+  "quick.translateOnly": "翻訳のみ",
+  "quick.translated": "訳文あり",
   "quick.transcribe": "文字起こしのみ",
   "quick.transcribed": "文字起こしあり",
   "quick.start": "一括処理を開始",

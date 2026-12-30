@@ -732,6 +732,8 @@
   "quick.autoDevice": "自动 · 上次成功合成语音的设备或 CPU",
   "quick.auto": "自动",
   "quick.new": "新建批次",
+  "quick.translateOnly": "仅翻译",
+  "quick.translated": "已有目标文本",
   "quick.transcribe": "仅转写",
   "quick.transcribed": "已有转写文本",
   "quick.start": "开始批处理",

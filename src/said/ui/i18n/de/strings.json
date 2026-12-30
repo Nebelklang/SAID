@@ -732,6 +732,8 @@
   "quick.autoDevice": "Automatisch · letzte erfolgreiche Sprachprobe, sonst CPU",
   "quick.auto": "Automatisch",
   "quick.new": "Neuer Stapel",
+  "quick.translateOnly": "Nur übersetzen",
+  "quick.translated": "Zieltext vorhanden",
   "quick.transcribe": "Nur transkribieren",
   "quick.transcribed": "Transkript vorhanden",
   "quick.start": "Stapel starten",

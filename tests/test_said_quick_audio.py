@@ -977,6 +977,48 @@ def test_selection_binds_unfinished_files(tmp_path):
     assert call(action="open",id=key)==done
 
 
+def test_translation_pass_preserves_edits_and_uses_previous_text_without_render(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
+                           quick_batch=quick.QuickBatch(),model_setup=object())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    assert call("list")["translate_batch"]
+    key=call("create",count=6)["id"]
+    for i in range(6):
+        doc=call("add",id=key,revision=i,path=f"Guard/{i}.wav",audio=clip())
+    rows=doc["rows"]
+    rows[0].update(source="River",target="Fluss",language="en")
+    rows[3].update(held=True)
+    rows[4].update(take=True,issue="speech_setup",check_pending=True)
+    quick.write_receipt(tmp_path/"QuickAudio"/key/"project.json",doc)
+    texts=iter(["Bank","Boat","Shore"])
+    seen=[]
+    def translate(audio,source,target,locale,previous):
+        seen.append((source,previous))
+        return source,{"Bank":"Ufer","Boat":"Boot","Shore":"Küste"}[source]
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:(next(texts),"en"))
+    monkeypatch.setattr(server.disc,"_prepare_line",translate)
+    monkeypatch.setattr(quick,"render_preview",lambda *a:pytest.fail("unexpected render"))
+    def run(revision,consent):
+        call("translate_batch",id=key,revision=revision,noncommercial=consent,retry_pronunciation=True)
+        server.quick_batch.worker.join(10)
+        state=server.quick_batch.snapshot()
+        assert state["translate_only"] and not state["retry_pronunciation"] and "export" not in state
+        return state
+    with pytest.raises(ValueError):
+        call("translate",id=key,index=1,revision=6,noncommercial=True)
+    assert run(6,"true")["state"]=="paused" and not seen
+    paused=call("open",id=key)
+    assert paused["translate_only"] and paused["rows"][1]["issue"]=="translation_consent"
+    assert run(7,True)["state"]=="translated"
+    saved=call("open",id=key)
+    assert seen==[("Bank",("River","Fluss")),("Boat",("Bank","Ufer")),("Shore",None)]
+    for i in (0,3,4):
+        assert saved["rows"][i]==rows[i]
+    assert run(10,False)["revision"]==10
+    assert not (tmp_path/"QuickAudio"/key/"Output").exists()
+
+
 def test_transcribe_mixed_batch_then_dub_without_repeating_asr(tmp_path,monkeypatch):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
                            quick_batch=quick.QuickBatch(),model_setup=object())
@@ -2010,6 +2052,32 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(panel.locator("output")).to_contain_text("TSV #3")
             assert saved_target()=="Brücke"
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
+            # A consent pause must resume the text pass without starting speech synthesis.
+            monkeypatch.setattr(quick,"recognize_recording",lambda *a:("Bridge","en"))
+            translations=[]
+            def fake_translation(audio,source,target,locale,previous):
+                translations.append(source)
+                return source,"Brücke"
+            monkeypatch.setattr(server.disc,"_prepare_line",fake_translation)
+            with page.expect_file_chooser() as picker:
+                panel.get_by_role("button",name="Dateien",exact=True).click()
+            picker.value.set_files([wav("text.wav",source_bytes)])
+            translate_only=panel.get_by_role("button",name="Nur übersetzen",exact=True)
+            translate_only.press("Enter")
+            accept=panel.get_by_role("button",name="Nichtkommerziell übersetzen und fortsetzen")
+            pw.expect(accept).to_be_enabled(timeout=15000)
+            assert not translations and calls==before_scan
+            accept.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Zieltext vorhanden · 1 / 1",timeout=15000)
+            text_report=download_report()
+            assert text_report["by_status"]=={"translated":1}
+            assert text_report["takes"]==0 and text_report["verified_export"] is None
+            assert translations==["Bridge"] and calls==before_scan
+            page.reload()
+            recent.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Zieltext vorhanden · 1 / 1")
+            assert download_report()==text_report
+            panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             # A bare filename shared across two roles cannot identify the missing path.
             import hashlib
             plan=[dict(path=f"Actors/{role}/line.wav",source_hash=hashlib.sha256(source_bytes).hexdigest())
@@ -2029,7 +2097,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                     return route.continue_()
                 response=route.fetch()
                 data=response.json()
-                for key in ("source_languages","parakeet_languages","unfinished","review_batch","transcribe_batch"):
+                for key in ("source_languages","parakeet_languages","unfinished","review_batch","transcribe_batch","translate_batch"):
                     data.pop(key)
                 route.fulfill(response=response,json=data)
             page.route("**/api/quick-audio",previous_list)
@@ -2038,6 +2106,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(source_menu.locator("option")).to_have_count(12)
             pw.expect(recent).to_have_count(0)
             pw.expect(scan).to_have_count(0)
+            pw.expect(translate_only).to_have_count(0)
             projects.select_option(shared_id)
             pw.expect(share).to_be_checked()
             page.unroute("**/api/quick-audio",previous_list)

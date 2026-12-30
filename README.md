@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a37** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a38** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -165,6 +165,11 @@ Check the detected languages, silence, unreadable files and uncertain lines
 in the report. A transcript alone does not prove a clip contains dialogue.
 Use **Start batch** to dub the same selection using the saved transcripts.
 It retries missing text and asks for any required setup or consent.
+
+**Translate only** fills missing German text without rendering or exporting
+audio. It transcribes missing lines first and pauses for translation consent
+when required. Existing German text, takes and held clips stay untouched.
+Check the results in the dialogue sheet before starting the dub.
 
 **Use existing translations.** After uploading the clips, open **Dialogue
 sheet (TSV)** and save the table. It contains relative paths and dialogue,

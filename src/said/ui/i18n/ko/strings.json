@@ -732,6 +732,8 @@
   "quick.autoDevice": "자동 · 마지막으로 음성 합성에 성공한 장치 또는 CPU",
   "quick.auto": "자동",
   "quick.new": "새 일괄 작업",
+  "quick.translateOnly": "번역만",
+  "quick.translated": "번역문 준비됨",
   "quick.transcribe": "받아쓰기만 실행",
   "quick.transcribed": "받아쓰기 완료",
   "quick.start": "일괄 작업 시작",

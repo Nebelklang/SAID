@@ -732,6 +732,8 @@
   "quick.autoDevice": "Auto · last successful speech render, otherwise CPU",
   "quick.auto": "Auto",
   "quick.new": "New batch",
+  "quick.translateOnly": "Translate only",
+  "quick.translated": "Target text ready",
   "quick.transcribe": "Transcribe only",
   "quick.transcribed": "Transcript available",
   "quick.start": "Start batch",

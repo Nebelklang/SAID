@@ -743,7 +743,7 @@
   "quick.emptyFile": "File vuoto",
   "quick.tooLarge": "Oltre 5 MiB",
   "quick.duplicatePath": "Percorso duplicato",
-  "quick.maxClips": "Massimo 500 clip per lotto",
+  "quick.maxClips": "Massimo {count} clip per lotto",
   "quick.excluded": "File audio esclusi",
   "quick.rejected": "Selezione rifiutata. Verifica percorsi duplicati, dimensioni e formato.",
   "quick.reselect": "Seleziona gli stessi file per riprendere.",

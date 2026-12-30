@@ -743,7 +743,7 @@
   "quick.emptyFile": "空文件",
   "quick.tooLarge": "超过 5 MiB",
   "quick.duplicatePath": "路径重复",
-  "quick.maxClips": "每批最多 500 个片段",
+  "quick.maxClips": "每批最多 {count} 个片段",
   "quick.excluded": "排除的音频文件",
   "quick.rejected": "无法添加所选文件。请检查路径是否重复、文件大小和格式是否符合要求。",
   "quick.reselect": "请选择相同文件以继续。",

@@ -53,11 +53,13 @@ def _while_shared(operation, wait):
 
 
 def write_receipt(path, data, payload=None, *, replace_wait=0.0, create_only=False,
-                  before_publish=None) -> Path:
+                  before_publish=None, full_snapshot=False) -> Path:
     """Merge a receipt and replace it atomically; failed writes preserve the live file.
 
     Both ``(path, data)`` and ``(project, relative_path, data)`` are supported.
     Callers sharing a project must hold its project lock while updating receipts.
+    With full_snapshot, the caller supplies the entire locked document. Skip
+    the second read and merge so removed keys stay removed.
     An opt-in replace wait tolerates a short-lived Windows file-sharing conflict.
     With create_only, publish exclusively without reading or merging the destination.
     The optional callback runs after the staged bytes are flushed, before publication.
@@ -66,11 +68,11 @@ def write_receipt(path, data, payload=None, *, replace_wait=0.0, create_only=Fal
         path, data = Path(path) / data, payload
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    existing = {} if create_only else read_json(path, {})
+    existing = {} if create_only or full_snapshot else read_json(path, {})
     payload_data = dict(data)
     payload_data.setdefault("written_at", now())
     merged = {**(existing if isinstance(existing, dict) else {}), **payload_data}
-    encoded = json.dumps(merged, ensure_ascii=False, indent=2) + "\n"
+    encoded = json.dumps(merged, ensure_ascii=False, indent=None if full_snapshot else 2) + "\n"
     def write(temporary):
         with temporary.open("x", encoding="utf-8", newline="\n") as handle:
             handle.write(encoded)

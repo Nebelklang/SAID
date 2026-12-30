@@ -482,6 +482,28 @@ def test_folder_voice_is_scoped_and_overridable(tmp_path,monkeypatch):
             assert prompts==[None]*len(names)
 
 
+def test_large_selection_resume_and_limit(tmp_path):
+    import hashlib
+    server = SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(**data):
+        return quick.action(server,data)
+    limit = call(action="list")["max_clips"]
+    assert limit >= 1548
+    digest = hashlib.sha256(base64.b64decode(clip())).hexdigest()
+    selection = [dict(path=f"scene/{i}.wav",source_hash=digest) for i in range(limit)]
+    with pytest.raises(ValueError,match="invalid_count"):
+        call(action="create",count=limit+1)
+    assert not call(action="list")["ids"]
+    key = call(action="create",count=limit,selection=selection)["id"]
+    call(action="add",id=key,revision=0,path="scene/0.wav",audio=clip(),compact=True)
+    reopened = call(action="open",id=key)
+    assert reopened["selection"] == selection
+    assert reopened["revision"] == len(reopened["rows"]) == 1
+    assert f"0/{limit}" in call(action="list")["labels"][key]
+    with pytest.raises(ValueError,match="incomplete"):
+        call(action="export",id=key,revision=1)
+
+
 def test_selection_binds_unfinished_files(tmp_path):
     import hashlib
     server = SimpleNamespace(disc=DiscSession(None,tmp_path))
@@ -505,6 +527,7 @@ def test_selection_binds_unfinished_files(tmp_path):
     assert len(list((tmp_path/"QuickAudio"/key/"Input").iterdir()))==1
     done = call(action="add",id=key,revision=1,path="B.wav",audio=clip())
     assert "selection" not in done and len(done["rows"])==2
+    assert call(action="open",id=key)==done
 
 
 def test_first_launch_audio_entry(tmp_path, monkeypatch):
@@ -561,6 +584,24 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 assert panel.evaluate("el=>el.scrollWidth <= el.clientWidth + 1"), tag
                 assert "quick." not in panel.text_content()
             pw.expect(panel.get_by_text("Stapel starten", exact=True)).to_be_visible()
+            def drop_many(count):
+                panel.evaluate("""(panel,count)=>{
+                  const files=Array.from({length:count},(_,i)=>new File(["a"],i+".wav"));
+                  const e=new Event("drop",{bubbles:true,cancelable:true});
+                  Object.defineProperty(e,"dataTransfer",{value:{items:[],files}});
+                  panel.dispatchEvent(e);
+                }""",count)
+            drop_many(quick.MAX_CLIPS+1)
+            pw.expect(panel.locator("output")).to_contain_text(f"Höchstens {quick.MAX_CLIPS}")
+            drop_many(1548)
+            pw.expect(panel.locator("output")).to_contain_text("1548 · 0.wav")
+            assert len(panel.locator("output").inner_text())<100
+            listing=panel.locator("details").filter(has=page.locator("ol"))
+            listing.locator("summary").press("Enter")
+            pw.expect(listing.locator("li")).to_have_count(1548)
+            pw.expect(listing.locator("li").last).to_have_text("1547.wav")
+            panel.get_by_role("button",name="Auswahl leeren",exact=True).press("Enter")
+            pw.expect(listing).to_be_hidden()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             pw.expect(panel.get_by_role("combobox", name="Original", exact=True)).to_be_visible()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
@@ -1067,10 +1108,32 @@ def test_quick_audio_catalogs():
         assert {k for k in labels if k.startswith("quick.")} == keys, tag
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
-            expected = {"quick.applyRole":["count","role"], "quick.takes":["count"],
+            expected = {"quick.maxClips":["count"],"quick.applyRole":["count","role"], "quick.takes":["count"],
                         "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
+
+
+def test_large_batch_export(tmp_path):
+    import hashlib
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=tmp_path) as folder:
+        root = Path(folder)
+        rows = []
+        expected = {}
+        for i in range(1548):
+            name = f"scene-{i//100}/{i%100}.wav"
+            raw = str(i).encode()
+            relative = f"Output/1/{name}"
+            quick.store(root/relative,raw)
+            expected[name] = raw
+            rows.append(dict(path=name,take=True,take_file=relative,
+                             take_hash=hashlib.sha256(raw).hexdigest()))
+        result = quick.export_batch(root,dict(revision=2,count=len(rows),rows=rows))
+        output = Path(result["folder"])
+        assert result["count"] == len(rows)
+        assert {p.relative_to(output).as_posix():p.read_bytes()
+                for p in output.rglob("*.wav")} == expected
 
 
 def test_complete_export(tmp_path,monkeypatch):

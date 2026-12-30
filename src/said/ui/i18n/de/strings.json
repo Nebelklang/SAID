@@ -743,7 +743,7 @@
   "quick.emptyFile": "Leere Datei",
   "quick.tooLarge": "Über 5 MiB",
   "quick.duplicatePath": "Doppelter Pfad",
-  "quick.maxClips": "Höchstens 500 Clips pro Stapel",
+  "quick.maxClips": "Höchstens {count} Clips pro Stapel",
   "quick.excluded": "Ausgeschlossene Audiodateien",
   "quick.rejected": "Auswahl abgelehnt. Doppelte Pfade, Größe oder Format prüfen.",
   "quick.reselect": "Für die Wiederaufnahme dieselbe Auswahl verwenden.",

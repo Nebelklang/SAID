@@ -743,7 +743,7 @@
   "quick.emptyFile": "빈 파일",
   "quick.tooLarge": "5 MiB 초과",
   "quick.duplicatePath": "중복 경로",
-  "quick.maxClips": "일괄 작업당 최대 500개 클립",
+  "quick.maxClips": "일괄 작업당 최대 {count}개 클립",
   "quick.excluded": "제외된 오디오 파일",
   "quick.rejected": "선택할 수 없습니다. 경로 중복, 크기 및 형식을 확인하세요.",
   "quick.reselect": "재개하려면 같은 파일을 선택하세요.",

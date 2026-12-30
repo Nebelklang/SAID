@@ -743,7 +743,7 @@
   "quick.emptyFile": "Empty file",
   "quick.tooLarge": "Over 5 MiB",
   "quick.duplicatePath": "Duplicate path",
-  "quick.maxClips": "Up to 500 clips per batch",
+  "quick.maxClips": "Up to {count} clips per batch",
   "quick.excluded": "Excluded audio files",
   "quick.rejected": "Selection rejected. Check duplicate paths, size or format.",
   "quick.reselect": "Select the same files to resume.",

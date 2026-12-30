@@ -189,6 +189,7 @@ export function quickAudio(request,t,setupView){
   const language=choice([["auto",label("auto")]]);
   const field=(title,input)=>el("label",{className:"stack"},title,input);
   const projects=choice([["",label("new")]]);
+  let maxClips=500; // Older servers omit the capacity.
   let files=[],doc,busy=false,dirty=false,stop=false;
   const picker=directory=>el("input",{type:"file",multiple:true,hidden:true,webkitdirectory:directory,
     onchange:e=>run(async()=>{
@@ -315,7 +316,7 @@ export function quickAudio(request,t,setupView){
       if(reason)rejected.push(el("li",{},entry.path+" · ",reason));
       else accepted.push(entry);
     }
-    if(files.length+accepted.length>500)throw Error(q("maxClips"));
+    if(files.length+accepted.length>maxClips)throw Error(q("maxClips",{count:maxClips}));
     if(!accepted.length&&!rejected.length)throw Error(q("rejected")+" "+next.map(x=>x.path).join(", "));
     const resuming=doc&&doc.rows.length<doc.count;
     if(rejected.length&&!resuming){
@@ -374,8 +375,17 @@ export function quickAudio(request,t,setupView){
     flagDraft(panel,!!files.length);
     showSelection();
   }
+  const fileList=el("details",{hidden:true},el("summary",{},label("files")),el("ol",{}));
+  fileList.ontoggle=()=>{
+    if(fileList.open&&!fileList.lastChild.childElementCount)
+      fileList.lastChild.replaceChildren(...files.map(x=>el("li",{},x.path)));
+  };
   function showSelection(){
-    note.textContent=files.length+" · "+files.map(x=>x.path).join(", ");
+    fileList.open=false;
+    fileList.hidden=files.length<=5;
+    fileList.lastChild.replaceChildren();
+    note.textContent=files.length+" · "+files.slice(0,5).map(x=>x.path).join(", ")+
+      (fileList.hidden?"":" …");
   }
   // Drafts belong to the open batch only. Never persist dialogue in browser storage.
   const drafts=new Map();
@@ -579,7 +589,7 @@ export function quickAudio(request,t,setupView){
     busy=true;panel.disabled=true;
     try{await task();}
     catch(error){note.textContent=error.message||q("failed");}
-    finally{cancel.hidden=true;panel.disabled=false;busy=false;projects.disabled=dirty||!!files.length;start.disabled=dirty||!offer.hidden||(!files.length&&(!doc||doc.rows.length!==doc.count));}
+    finally{if(!files.length)fileList.hidden=true;cancel.hidden=true;panel.disabled=false;busy=false;projects.disabled=dirty||!!files.length;start.disabled=dirty||!offer.hidden||(!files.length&&(!doc||doc.rows.length!==doc.count));}
   }
   projects.onchange=()=>run(async()=>{
     try{doc=projects.value?await api({action:"open",id:projects.value}):null;}
@@ -593,13 +603,14 @@ export function quickAudio(request,t,setupView){
     show();
   });
   const chooseFiles=button(label("files"),()=>input.click());
+  const capacity=el("span",{},String(maxClips));
   const panel=el("fieldset",{className:"stack quick-audio"},el("legend",{},label("title")),
     el("strong",{},label("drop")),
     el("div",{className:"row"},input,folder,chooseFiles,button(label("folder"),()=>folder.click()),start,button(label("models"),()=>configure()),
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
-    el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ 500"),
+    el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects)),note,offer,excluded,review,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects)),note,fileList,offer,excluded,review,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
     e.preventDefault();
@@ -615,6 +626,10 @@ export function quickAudio(request,t,setupView){
   };
   run(async()=>{
     const result=await api({action:"list"});
+    if(Number.isSafeInteger(result.max_clips)&&result.max_clips>0){
+      maxClips=result.max_clips;
+      capacity.textContent=String(maxClips);
+    }
     for(const code of result.parakeet_languages||[])parakeetLanguages.add(code);
     // A server still running the previous release has no language catalogue.
     const codes=result.source_languages||["de","en","fr","es","it","ja","ko","zh","pt","nl","pl"];

@@ -743,7 +743,7 @@
   "quick.emptyFile": "Fichier vide",
   "quick.tooLarge": "Plus de 5 Mio",
   "quick.duplicatePath": "Chemin en double",
-  "quick.maxClips": "500 extraits maximum par lot",
+  "quick.maxClips": "{count} extraits maximum par lot",
   "quick.excluded": "Fichiers audio exclus",
   "quick.rejected": "Sélection refusée. Vérifiez les chemins en double, la taille et le format.",
   "quick.reselect": "Sélectionnez les mêmes fichiers pour reprendre.",

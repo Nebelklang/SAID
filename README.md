@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a17** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a18** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -148,7 +148,7 @@ Review the selected variant and its size before confirming a download.
 Automatic language detection needs Faster Whisper and its Python packages.
 A saved model folder alone does not install those packages.
 
-You can add up to 500 WAV, FLAC, MP3, OGG, M4A or OPUS clips, each 1 to 15
+You can add up to 2,000 WAV, FLAC, MP3, OGG, M4A or OPUS clips, each 1 to 15
 seconds long and up to 5 MiB. If a folder includes empty or oversized audio
 files or duplicate paths, review the exclusions and choose **Use only eligible
 files** to keep the remaining clips. Cancel to keep your previous selection.

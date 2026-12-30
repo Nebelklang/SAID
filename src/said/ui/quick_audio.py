@@ -21,6 +21,7 @@ from .text_editor import render_preview
 from .workspaces import local_path, plain
 
 
+MAX_CLIPS = 2000
 RESERVED = {"CON","NUL","PRN","AUX","CONIN$","CONOUT$"} | {
     family+n for family in ("COM","LPT") for n in "0123456789¹²³"
 }
@@ -134,7 +135,7 @@ def wav_path(name):
 def export_batch(folder, doc):
     rows, revision = doc["rows"], doc["revision"]
     if (type(revision) is not int or revision < 0 or len(rows) != doc["count"]
-            or not 1 <= len(rows) <= 500 or not all(row.get("take") for row in rows)):
+            or not 1 <= len(rows) <= MAX_CLIPS or not all(row.get("take") for row in rows)):
         raise ValueError("incomplete")
     paths = [wav_path(row["path"]) for row in rows]
     folded = {name.casefold() for name in paths}
@@ -407,10 +408,10 @@ def action(server, data):
                 projects.append((0,folder.name,folder.name))
         projects.sort(reverse=True)
         from ..dialogue.nemo_asr import LANGUAGES
-        return {"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
+        return {"max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
                 "source_languages":list(SOURCE_LANGUAGES),"parakeet_languages":sorted(LANGUAGES)}
     if op == "create":
-        if type(data["count"]) is not int or not 1 <= data["count"] <= 500:
+        if type(data["count"]) is not int or not 1 <= data["count"] <= MAX_CLIPS:
             raise ValueError("invalid_count")
         locale, backend = batch_options(data)
         selection = selection_plan(data["selection"],data["count"]) if "selection" in data else None
@@ -499,7 +500,7 @@ def action(server, data):
         if len(rows)==doc["count"]:
             doc.pop("selection",None)
         doc["revision"] += 1
-        write_receipt(path,doc)
+        write_receipt(path,doc,full_snapshot=True)
         if data.get("compact") is True and op in ("add","process","check_take","repair"):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],

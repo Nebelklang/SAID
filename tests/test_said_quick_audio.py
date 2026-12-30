@@ -130,6 +130,43 @@ def test_window_and_pronunciation_are_independent(tmp_path,monkeypatch):
         assert row["heard"]==("Falsch" if rev==2 else "Hallo")
 
 
+def test_repair_only_unreadable_original(tmp_path):
+    server = SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key = call("create",count=1)["id"]
+    short = io.BytesIO()
+    with wave.open(short,"wb") as out:
+        out.setparams((1,2,16000,0,"NONE","NONE"))
+        out.writeframes(b"x"*3200)
+    broken = base64.b64encode(short.getvalue()).decode()
+    call("add",id=key,revision=0,path="scene/a.wav",audio=broken)
+    def repair(revision,audio):
+        return call("repair",id=key,index=0,revision=revision,audio=audio,compact=True)
+    with pytest.raises(ValueError,match="invalid_selection"):
+        repair(1,clip())
+    job = call("process",index=0,id=key,revision=1,locale="auto",backend="cpu",
+               role="Guard",direction="whisper",target="Hallo")
+    row = job["rows"][0]
+    assert row["source_error"] and row["issue"]=="voice_length"
+    with pytest.raises(ValueError,match="voice_length"):
+        repair(2,broken)
+    with pytest.raises(ValueError,match="stale"):
+        repair(1,clip())
+    assert call("open",id=key)==job
+    repaired = repair(2,clip())
+    assert repaired["revision"]==3 and repaired["index"]==0
+    current = repaired["row"]
+    assert current==call("open",id=key)["rows"][0]
+    assert all(current[k]==row[k] for k in ("path","role","direction","target"))
+    assert not current.get("source_error") and not current["take"]
+    folder = tmp_path/"QuickAudio"/key
+    assert quick.read(folder,current,"original")==short.getvalue()
+    assert quick.read(folder,current,"source")==base64.b64decode(clip())
+    with pytest.raises(ValueError,match="invalid_selection"):
+        repair(3,clip())
+
+
 def test_batch(tmp_path,monkeypatch):
     server = SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
     def call(op,**kw):
@@ -692,6 +729,43 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert checked["rows"][1:]==latest["rows"][1:]
             pw.expect(jump.locator("option")).to_have_count(2)
             pw.expect(jump.locator("option").last).to_contain_text("Guard/b.wav")
+            # A damaged middle clip must not strand the rest of the batch.
+            panel.get_by_role("button",name="Auswahl leeren").press("Enter")
+            monkeypatch.setattr(quick,"recognize_recording",
+                                lambda d,a,l: ("Hallo","de") if l=="auto" else "Hallo")
+            source_bytes = base64.b64decode(clip())
+            def wav(name,data):
+                return {"name":name,"mimeType":"audio/wav","buffer":data}
+            panel.locator('input[type="file"]').first.set_input_files([
+                wav("a.wav",source_bytes),wav("bad.wav",b"broken"),wav("c.wav",source_bytes)])
+            start.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("2 Aufnahmen",timeout=15000)
+            broken_id = projects.input_value()
+            before = quick.action(server,dict(action="open",id=broken_id))
+            assert [r["take"] for r in before["rows"]]==[True,False,True]
+            assert len(calls)==11
+            page.reload()
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            projects.select_option(broken_id)
+            broken = panel.locator("details").filter(has=page.locator("summary").filter(has_text="bad.wav"))
+            broken.locator("summary").press("Enter")
+            repair = broken.get_by_role("button",name="Korrigierte Audiodatei wählen")
+            with page.expect_file_chooser(timeout=5000) as chooser:
+                repair.press("Enter")
+            chooser.value.set_files(wav("still-broken.wav",b"unreadable"))
+            pw.expect(panel.locator("output")).to_contain_text("Audio und FFmpeg prüfen")
+            assert quick.action(server,dict(action="open",id=broken_id))==before
+            with page.expect_file_chooser(timeout=5000) as chooser:
+                repair.press("Enter")
+            chooser.value.set_files(wav("corrected.wav",source_bytes))
+            pw.expect(broken.locator("summary")).to_be_focused()
+            pw.expect(broken.locator("summary")).to_contain_text("Noch keine Aufnahme")
+            start.press("Enter")
+            pw.expect(output).to_contain_text("Exports",timeout=15000)
+            after = quick.action(server,dict(action="open",id=broken_id))
+            pw.expect(broken.locator("summary")).to_contain_text("Korrigierte Quelle")
+            assert len(calls)==12 and (Path(output.text_content())/"bad.wav").is_file()
+            assert all(before["rows"][i]==after["rows"][i] for i in (0,2))
             server.disc.picker = False
             page.goto(server.url + "/")
             page.wait_for_url("**/#/models")

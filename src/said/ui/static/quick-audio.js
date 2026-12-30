@@ -185,6 +185,14 @@ export function quickAudio(request,t,setupView){
       add(picked);
     })});
   const input=picker(false),folder=picker(true);
+  function encodedAudio(file){
+    return new Promise((ok,no)=>{
+      const reader=new FileReader();
+      reader.onerror=()=>no(Error(q("audio")));
+      reader.onload=()=>ok(reader.result.split(",")[1]);
+      reader.readAsDataURL(file);
+    });
+  }
   async function update(action,fields){
     const index=action==="add"?doc.rows.length:fields.index;
     const change=await api({...fields,action,id:doc.id,revision:doc.revision,compact:true});
@@ -229,12 +237,7 @@ export function quickAudio(request,t,setupView){
       for(const {file,path} of files.slice(doc.rows.length)){
         if(stop)return;
         note.textContent=path;
-        const audio=await new Promise((ok,no)=>{
-          const reader=new FileReader();
-          reader.onerror=no;
-          reader.onload=()=>ok(reader.result.split(",")[1]);
-          reader.readAsDataURL(file);
-        });
+        const audio=await encodedAudio(file);
         try{await update("add",{path,audio});}
         catch(error){
           if(error.status===403)throw error;
@@ -381,7 +384,7 @@ export function quickAudio(request,t,setupView){
     renderEdited.hidden=!dirty;
     flagDraft(panel,dirty||!!files.length);
     start.disabled=projects.disabled=dirty;
-    for(const action of rows.querySelectorAll(".role-voice"))action.disabled=dirty;
+    for(const action of rows.querySelectorAll(".role-voice,.repair-source"))action.disabled=dirty;
     result.hidden=dirty||!doc.rows.every(row=>row.take);
   }
   function refreshEdits(index){
@@ -422,10 +425,32 @@ export function quickAudio(request,t,setupView){
       const item=el("details",{},el("summary",{},()=>row.path+" · "+(row.language||"?")+" → DE · "+
         (row.backend?row.backend.toUpperCase()+" · ":"")+rowStatus(row)));
       const marker=el("strong",{hidden:!drafts.has(index)}," · ",label("draft"));
+      if(row.original_file)item.firstChild.append(el("small",{}," · ",label("corrected")));
       item.firstChild.append(marker);
       item.ontoggle=()=>{
         if(!item.open){item.querySelector("audio")?.pause();return;}
         if(item.childElementCount>1)return;
+        if(row.source_error){
+          const replacement=el("input",{type:"file",hidden:true,accept:".wav,.flac,.mp3,.ogg,.m4a,.opus",
+            onchange:()=>run(async()=>{
+              const file=replacement.files[0];
+              replacement.value="";
+              if(!file||dirty||!item.isConnected||doc.rows[index]!==row)return;
+              if(!file.size)throw Error(q("emptyFile"));
+              if(file.size>5*1024*1024)throw Error(q("tooLarge"));
+              const audio=await encodedAudio(file);
+              try{await update("repair",{index,audio});}
+              catch(error){
+                if(error.status!==409)throw error;
+                throw Error(error.body?.error==="stale"?q("exportStale"):
+                  error.body?.error==="voice_length"?q("length"):q("audio"));
+              }
+              refreshEdits(index);
+            })});
+          item.append(el("div",{className:"row"},replacement,
+            button(label("repair"),()=>replacement.click(),{className:"repair-source",disabled:dirty}),
+            el("small",{},label("repairHint"))));
+        }
         const source=el("textarea",{value:row.source||"",maxLength:400});
         const target=el("textarea",{value:row.target||"",maxLength:400});
         const role=el("input",{value:row.role||"",maxLength:80,placeholder:label("unknown")});

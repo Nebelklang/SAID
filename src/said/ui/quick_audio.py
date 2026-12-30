@@ -265,8 +265,14 @@ def process(server, root, doc, i, data):
         row["source_locale"] = override
     retire_take(row)
     row.update(voice=voice,effect=effect,direction=direction,backend=backend,issue="")
+    row.pop("source_error",None)
     try:
-        audio = decode(read(root,row,"source"))
+        raw = read(root,row,"source")
+        try:
+            audio = decode(raw)
+        except (ValueError,subprocess.CalledProcessError):
+            row["source_error"] = True
+            raise
         if not row["source"]:
             row.pop("detected_language",None)
             row.pop("language",None)
@@ -333,6 +339,19 @@ def process(server, root, doc, i, data):
             "native_render_timeout","preview_unavailable","stale"} else "audio_error"
 
 
+def input_bytes(data):
+    raw = base64.b64decode(data["audio"],validate=True)
+    if not 0 < len(raw) <= 5*1024**2:
+        raise ValueError("voice_length")
+    return raw,hashlib.sha256(raw).hexdigest()
+
+
+def store_input(folder,raw):
+    relative = "Input/"+uuid.uuid4().hex
+    store(local_path(folder,relative),raw)
+    return relative
+
+
 def action(server, data):
     root = plain(Path(server.disc.output)/"QuickAudio")
     op = data["action"]
@@ -393,14 +412,10 @@ def action(server, data):
             name = clip_path(data["path"])
             if len(rows)>=doc["count"] or any(x["path"].casefold()==name.casefold() for x in rows):
                 raise ValueError("duplicate")
-            raw = base64.b64decode(data["audio"],validate=True)
-            if not 0 < len(raw) <= 5*1024**2:
-                raise ValueError("voice_length")
-            digest = hashlib.sha256(raw).hexdigest()
+            raw,digest = input_bytes(data)
             if "selection" in doc and doc["selection"][len(rows)]!={"path":name,"source_hash":digest}:
                 raise ValueError("selection_changed")
-            relative = "Input/"+uuid.uuid4().hex
-            store(local_path(folder,relative),raw)
+            relative = store_input(folder,raw)
             role = Path(name).parent.name if doc.get("folder_roles") else ""
             rows.append(dict(path=name,source_file=relative,source_hash=digest,
                              role=role if len(role)<=80 and role.isprintable() else ""))
@@ -415,6 +430,19 @@ def action(server, data):
                 raise ValueError("incomplete")
             if op == "role_voice":
                 assign_role_voice(rows,i,data["role"])
+            elif op == "repair":
+                row = rows[i]
+                if not row.get("source_error") or row.get("take"):
+                    raise ValueError("invalid_selection")
+                # Verify both originals before changing this one reference.
+                read(folder,row,"source")
+                raw,digest = input_bytes(data)
+                decode(raw)
+                relative = store_input(folder,raw)
+                row.setdefault("original_file",row["source_file"])
+                row.setdefault("original_hash",row["source_hash"])
+                row.update(source_file=relative,source_hash=digest,issue="")
+                row.pop("source_error")
             elif op == "check_take":
                 row = rows[i]
                 if not row.get("take") or not (row.get("check_pending") or row.get("issue")=="speech_setup"):
@@ -431,7 +459,7 @@ def action(server, data):
             doc.pop("selection",None)
         doc["revision"] += 1
         write_receipt(path,doc)
-        if data.get("compact") is True and op in ("add","process","check_take"):
+        if data.get("compact") is True and op in ("add","process","check_take","repair"):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
                         locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"))

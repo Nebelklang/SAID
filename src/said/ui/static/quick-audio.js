@@ -1,4 +1,4 @@
-import {el,button,flagDraft,speechDevice,languageName} from "./dom.js";
+import {el,button,flagDraft,speechDevice,languageName,downloadJSON} from "./dom.js";
 
 async function collect(entry,prefix,files){
   const path=prefix+entry.name;
@@ -23,17 +23,21 @@ export function quickAudio(request,t,setupView){
   const exportBatch=button(label("exportBatch"),()=>run(publish));
   const result=el("div",{className:"row",hidden:true},exportBatch,
     el("span",{"aria-live":"polite"},exportPath));
+  let verifiedExport=null;
   function resetExport(){
+    verifiedExport=null;
     result.hidden=true;
     exportPath.textContent="";
   }
   async function publish(){
     if(dirty||!doc||result.hidden)return;
     cancel.hidden=true;
+    verifiedExport=null;
     exportPath.replaceChildren(el("span",{},label("exporting")));
     try{
       const data=await api({action:"export",id:doc.id,revision:doc.revision});
       if(data.revision!==doc.revision||data.count!==doc.count||!data.folder)throw Error();
+      verifiedExport={revision:data.revision,count:data.count};
       exportPath.textContent=data.folder;
     }catch(error){
       const why={export_space:label("exportSpace"),export_changed:label("exportChanged"),
@@ -44,7 +48,7 @@ export function quickAudio(request,t,setupView){
   const problems={
     translation_consent:label("consent"),
     voice_pending:label("pending"),
-    voice_review:label("sample"),
+    voice_review:label("sample"),transcript_review:label("transcriptReview"),
     vulkan_unavailable:label("vulkan"),
     speech_setup:label("asr"),
     translation:label("translation"),
@@ -53,7 +57,7 @@ export function quickAudio(request,t,setupView){
     voice_length:label("length"),
     pronunciation_review:label("pronunciation"),check_failed:label("checkFailed"),
     ending:label("ending"),timing:label("timing"),
-    no_speech:label("noSpeech"),invalid_reference:label("sample"),
+    digital_silence:label("digitalSilence"),no_speech:label("noSpeech"),invalid_reference:label("sample"),
     audio_error:label("audio")
   };
   const assistance=el("div",{className:"stack",hidden:true});
@@ -157,6 +161,50 @@ export function quickAudio(request,t,setupView){
   const delivery={auto:label("fromSource"),neutral:label("neutral"),whisper:label("whisper"),
     emphasis:label("emphasis"),joy:label("joy"),sad:label("sad"),fear:label("fear"),anger:label("anger")};
   const needsReview=row=>row.issue||!row.take||row.timing_review||row.contour==="unavailable";
+  // Report only the saved batch. Local paths, transcripts and voice data stay out.
+  const report=el("details",{hidden:true,className:"batch-report"});
+  function batchReport(){
+    const counts=new Map(),languages=new Map();
+    const add=(map,key)=>map.set(key,(map.get(key)||0)+1);
+    const clips=Array.from({length:doc.count},(_,i)=>{
+      const row=doc.rows[i];
+      const status=!row?"awaiting_upload":row.issue||(!row.take?"not_rendered":
+        pendingCheck(row)?"check_failed":row.timing_review?"timing":
+        row.contour==="unavailable"?"no_contour":"rendered");
+      add(counts,status);
+      if(row?.detected_language)add(languages,row.detected_language);
+      return {path:row?.path??doc.selection?.[i]?.path??null,status,
+        source_hash:row?.source_hash??doc.selection?.[i]?.source_hash??null,
+        original_hash:row?.original_hash,detected_language:row?.detected_language??null,
+        source_language:row?.language??null,take:!!row?.take,take_hash:row?.take?row.take_hash:null,
+        needs_review:!!row&&!!needsReview(row),source_error:!!row?.source_error,
+        timing_review:!!row?.timing_review,check_pending:!!row&&!!pendingCheck(row),
+        contour_unavailable:row?.contour==="unavailable"};
+    });
+    return {schema:"said.quick_audio.batch.v1",revision:doc.revision,total:doc.count,
+      uploaded:doc.rows.length,takes:clips.filter(c=>c.take).length,
+      review:clips.filter(c=>c.needs_review).length,by_status:Object.fromEntries(counts),
+      detected_languages:Object.fromEntries(languages),verified_export:verifiedExport,clips};
+  }
+  function showReport(){
+    const summary=batchReport(),revision=doc.revision;
+    const states={...problems,awaiting_upload:label("awaitingUpload"),
+      not_rendered:label("notRendered"),no_contour:label("noContour"),rendered:label("rendered")};
+    const list=el("ul",{});
+    for(const [key,n] of Object.entries(summary.by_status))
+      list.append(el("li",{},n+" · ",states[key]||label("failed")));
+    const languages=Object.entries(summary.detected_languages);
+    report.replaceChildren(el("summary",{},label("batchReport")," · "+summary.total),list,
+      languages.length?el("p",{},label("detected")," · ",
+        ()=>languages.map(([code,n])=>sourceName(code)+" × "+n).join(", ")):null,
+      button(label("saveReport"),()=>run(async()=>{
+        if(dirty||!doc||doc.revision!==revision)throw Error(q("exportStale"));
+        const saved=await api({action:"open",id:doc.id});
+        if(saved.id!==doc.id||saved.revision!==revision)throw Error(q("exportStale"));
+        downloadJSON("said-batch-"+doc.id.slice(0,8)+"-"+revision+".json",JSON.stringify(batchReport(),null,2));
+      })));
+    report.hidden=false;
+  }
   function rowStatus(row){
     const warnings=[];
     if(pendingCheck(row))warnings.push(q("checkFailed"));
@@ -215,6 +263,8 @@ export function quickAudio(request,t,setupView){
     if(!Array.isArray(linked)||linked.some(({index:pos,row})=>
         !Number.isInteger(pos)||pos===index||doc.rows[pos]?.path!==row?.path||
         row?.voice!==index||row.issue!=="voice_pending"||row.take))throw Error(q("exportStale"));
+    resetExport();
+    report.hidden=true;
     doc.rows[index]=change.row;
     for(const entry of linked)doc.rows[entry.index]=entry.row;
     Object.assign(doc,{revision:change.revision,locale:change.locale,backend:change.backend});
@@ -357,6 +407,7 @@ export function quickAudio(request,t,setupView){
     }
     resetOffer();
     if(!files.length)clearSkipped();
+    report.hidden=true;
     files=sorted;
     if(rejected.length){
       excluded.hidden=false;
@@ -428,6 +479,7 @@ export function quickAudio(request,t,setupView){
     start.disabled=projects.disabled=dirty;
     for(const action of rows.querySelectorAll(".role-voice,.repair-source"))action.disabled=dirty;
     result.hidden=dirty||!doc.rows.every(row=>row.take);
+    report.hidden=dirty;
   }
   function refreshEdits(index){
     const expanded=Array.from(rows.children,item=>item.open);
@@ -450,7 +502,9 @@ export function quickAudio(request,t,setupView){
       folderVoice.checked=!!doc.folder_voice;
     }
     updateFolderOptions();
+    report.hidden=true;
     if(!doc){note.textContent="";return;}
+    if(!dirty)showReport();
     if(doc.rows.length&&projects.selectedIndex>0)
       projects.options[projects.selectedIndex].text=doc.rows[0].path+" · "+doc.rows.filter(x=>x.take).length+"/"+doc.count+" · "+doc.id.slice(0,6);
     const count=doc.rows.filter(x=>x.take).length;
@@ -488,6 +542,7 @@ export function quickAudio(request,t,setupView){
               catch(error){
                 if(error.status!==409)throw error;
                 throw Error(error.body?.error==="stale"?q("exportStale"):
+                  error.body?.error==="digital_silence"?q("digitalSilence"):
                   error.body?.error==="voice_length"?q("length"):q("audio"));
               }
               refreshEdits(index);
@@ -610,7 +665,7 @@ export function quickAudio(request,t,setupView){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects)),note,fileList,offer,excluded,review,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects)),note,fileList,offer,excluded,report,review,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
     e.preventDefault();

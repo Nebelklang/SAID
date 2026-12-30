@@ -81,6 +81,16 @@ def decode(raw):
 
 
 
+def decode_source(raw):
+    audio = decode(raw)
+    # Inspect the decoded mono signal only. Never threshold quiet dialogue.
+    with wave.open(io.BytesIO(audio)) as stream:
+        samples = stream.readframes(stream.getnframes())
+    if samples and not samples.strip(b"\0"):
+        raise ValueError("digital_silence")
+    return audio
+
+
 EFFECTS = {
     "phone": "highpass=f=300:p=2,lowpass=f=3400:p=2",
     "radio": "highpass=f=450:p=2,lowpass=f=2600:p=2,acompressor=threshold=0.1:ratio=4:attack=5:release=60:makeup=2",
@@ -296,7 +306,7 @@ def process(server, root, doc, i, data):
     try:
         raw = read(root,row,"source")
         try:
-            audio = decode(raw)
+            audio = decode_source(raw)
         except (ValueError,subprocess.CalledProcessError):
             row["source_error"] = True
             raise
@@ -363,10 +373,12 @@ def process(server, root, doc, i, data):
             check_pronunciation(disc,row,raw)
     except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
         row["issue"] = str(error) if str(error) in {
-            "voice_review","voice_length","voice_language","no_speech","speech_setup","translation","translation_consent",
+            "voice_review","voice_length","voice_language","no_speech","digital_silence","speech_setup","translation","translation_consent",
             "unsupported_source",
             "model_not_ready","vulkan_unavailable","invalid_reference","invalid_spoken_text",
             "native_render_timeout","preview_unavailable","stale"} else "audio_error"
+        if row["issue"]=="voice_review" and not row.get("source"):
+            row["issue"]="transcript_review"
 
 
 def input_bytes(data):
@@ -473,7 +485,7 @@ def action(server, data):
                 # Verify both originals before changing this one reference.
                 read(folder,row,"source")
                 raw,digest = input_bytes(data)
-                decode(raw)
+                decode_source(raw)
                 relative = store_input(folder,raw)
                 row.setdefault("original_file",row["source_file"])
                 row.setdefault("original_hash",row["source_hash"])
@@ -512,7 +524,7 @@ def handle(handler, data):
     try:
         result = action(handler.server,data)
     except (KeyError,ValueError,TypeError,OSError,JobLockedError,subprocess.SubprocessError) as exc:
-        code = str(exc) if str(exc) in {"duplicate","stale","voice_length","invalid_path","incomplete","selection_changed",
+        code = str(exc) if str(exc) in {"duplicate","stale","voice_length","digital_silence","invalid_path","incomplete","selection_changed",
                                         "export_changed","export_space","export_collision"} else "audio_unavailable"
         return handler.json({"error":code},409)
     return handler.json(result)

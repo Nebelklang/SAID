@@ -130,6 +130,45 @@ def test_window_and_pronunciation_are_independent(tmp_path,monkeypatch):
         assert row["heard"]==("Falsch" if rev==2 else "Hallo")
 
 
+@pytest.mark.parametrize("reason,issue",[("no_speech","no_speech"),("voice_review","transcript_review"),
+                                          ("voice_language","voice_language")])
+def test_unresolved_speech_remains_editable(tmp_path,monkeypatch,reason,issue):
+    server = SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def reject(*args):
+        raise ValueError(reason)
+    monkeypatch.setattr(quick,"recognize_recording",reject)
+    key = quick.action(server,dict(action="create",count=1))["id"]
+    quick.action(server,dict(action="add",id=key,revision=0,path="radio.wav",audio=clip()))
+    quick.action(server,dict(action="process",id=key,revision=1,index=0,locale="auto",backend="cpu"))
+    row = quick.action(server,dict(action="open",id=key))["rows"][0]
+    assert row["issue"]==issue and not row["take"] and not row.get("source_error")
+    assert quick.read(tmp_path/"QuickAudio"/key,row,"source")==base64.b64decode(clip())
+
+
+def test_silent_source_is_recoverable_without_asr(tmp_path,monkeypatch):
+    server = SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    def unexpected(*args):
+        pytest.fail("Silent input reached recognition")
+    monkeypatch.setattr(quick,"recognize_recording",unexpected)
+    key = call("create",count=1)["id"]
+    silent = base64.b64decode(clip())[:44]+bytes(32000)
+    encoded = base64.b64encode(silent).decode()
+    call("add",id=key,revision=0,path="scene/a.wav",audio=encoded)
+    saved = call("process",index=0,id=key,revision=1,locale="auto",backend="cpu")
+    row = saved["rows"][0]
+    assert row["source_error"] and row["issue"]=="digital_silence" and not row["take"]
+    assert call("open",id=key)==saved
+    with pytest.raises(ValueError,match="digital_silence"):
+        call("repair",id=key,index=0,revision=2,audio=encoded)
+    quiet = silent[:-2]+b"\x01\x00"
+    fixed = call("repair",id=key,index=0,revision=2,audio=base64.b64encode(quiet).decode())
+    root = tmp_path/"QuickAudio"/key
+    assert quick.read(root,fixed["rows"][0],"original")==silent
+    assert quick.read(root,fixed["rows"][0],"source")==quiet
+
+
 def test_repair_only_unreadable_original(tmp_path):
     server = SimpleNamespace(disc=DiscSession(None,tmp_path))
     def call(op,**kw):
@@ -910,9 +949,27 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             before = quick.action(server,dict(action="open",id=broken_id))
             assert [r["take"] for r in before["rows"]]==[True,False,True]
             assert len(calls)==13
+            report = panel.locator(".batch-report")
+            def download_report():
+                if not report.evaluate("node=>node.open"):
+                    report.locator("summary").press("Enter")
+                with page.expect_download() as download:
+                    report.get_by_role("button",name="Bericht als JSON speichern").press("Enter")
+                return json.loads(download.value.path().read_bytes())
+            partial = download_report()
+            assert partial["total"]==partial["uploaded"]==3 and partial["takes"]==2
+            assert partial["verified_export"] is None
+            assert partial["detected_languages"]=={"de":2}
+            assert sum(partial["by_status"].values())==3
+            assert [r["path"] for r in partial["clips"]]==["a.wav","bad.wav","c.wav"]
+            assert partial["clips"][1]["source_error"] and partial["clips"][1]["needs_review"]
+            assert not any(key in r for r in partial["clips"] for key in ("source","target","take_file","source_file"))
+            pw.expect(report).to_contain_text("1 · Audio und FFmpeg prüfen")
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             projects.select_option(broken_id)
+            pw.expect(report).to_be_visible()
+            assert download_report()==partial
             broken = panel.locator("details").filter(has=page.locator("summary").filter(has_text="bad.wav"))
             broken.locator("summary").press("Enter")
             repair = broken.get_by_role("button",name="Korrigierte Audiodatei wählen")
@@ -931,6 +988,16 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             after = quick.action(server,dict(action="open",id=broken_id))
             pw.expect(broken.locator("summary")).to_contain_text("Korrigierte Quelle")
             assert len(calls)==14 and (Path(output.text_content())/"bad.wav").is_file()
+            complete = download_report()
+            assert complete["verified_export"]=={"count":3,"revision":after["revision"]}
+            assert complete["takes"]==3 and complete["detected_languages"]=={"de":3}
+            assert complete["clips"][1]["original_hash"]==partial["clips"][1]["source_hash"]
+            altered = Path(output.text_content())/"bad.wav"
+            altered.write_bytes(b"edited outside")
+            panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren").press("Enter")
+            pw.expect(output).to_contain_text("Der Ausgabeordner wurde verändert")
+            assert download_report()["verified_export"] is None
+            assert altered.read_bytes()==b"edited outside"
             assert all(before["rows"][i]==after["rows"][i] for i in (0,2))
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             roles=panel.get_by_role("checkbox",name="Unterordner als Rollennamen")

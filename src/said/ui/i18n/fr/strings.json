@@ -737,7 +737,7 @@
   "quick.transcribe": "Transcrire uniquement",
   "quick.transcribed": "Transcription disponible",
   "quick.start": "Démarrer le lot",
-  "quick.uploadPaused": "Importation interrompue. Relancez le lot pour vérifier les fichiers enregistrés et continuer.",
+  "quick.uploadPaused": "Importation interrompue. SAID vérifiera les fichiers enregistrés à la reprise.",
   "quick.changed": "Original modifié",
   "quick.corrected": "Source corrigée",
   "quick.repair": "Choisir un fichier audio corrigé",

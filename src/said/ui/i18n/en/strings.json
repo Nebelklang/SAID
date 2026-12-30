@@ -737,7 +737,7 @@
   "quick.transcribe": "Transcribe only",
   "quick.transcribed": "Transcript available",
   "quick.start": "Start batch",
-  "quick.uploadPaused": "Import interrupted. Start the batch again to check saved files and resume.",
+  "quick.uploadPaused": "Import interrupted. SAID checks saved files when you resume.",
   "quick.changed": "Source changed",
   "quick.corrected": "Corrected source",
   "quick.repair": "Choose corrected audio",

@@ -839,6 +839,19 @@ def test_intake_counts_and_legacy_batches(tmp_path):
     assert saved["intake"]==dict(presented=12,selected=2,excluded=counts)
 
 
+def test_text_upload_keeps_stage_without_persisting_consent(tmp_path):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),quick_batch=quick.QuickBatch())
+    for stage,field in (("transcribe","source"),("translate","target")):
+        doc=quick.action(server,dict(action="create",count=2,text_stage=stage,noncommercial=True))
+        key=doc["id"]
+        quick.action(server,dict(action="add",id=key,revision=0,path="one.wav",audio=clip()))
+        saved=quick.action(server,dict(action="open",id=key))
+        assert saved[stage+"_only"] and "noncommercial" not in saved
+        listing=quick.action(server,dict(action="list"))
+        assert listing["text_modes"][key]==field
+        assert " · 0/2 · " in listing["labels"][key]
+
+
 def test_large_selection_resume_and_limit(tmp_path):
     import hashlib
     server = SimpleNamespace(disc=DiscSession(None,tmp_path))
@@ -983,6 +996,10 @@ def test_translation_pass_preserves_edits_and_uses_previous_text_without_render(
     def call(op,**data):
         return quick.action(server,dict(action=op,**data))
     assert call("list")["translate_batch"]
+    for invalid in ("render",True,1,"",["transcribe"]):
+        with pytest.raises(ValueError,match="invalid_selection"):
+            call("create",count=1,text_stage=invalid)
+    assert not call("list")["ids"]
     key=call("create",count=6)["id"]
     for i in range(6):
         doc=call("add",id=key,revision=i,path=f"Guard/{i}.wav",audio=clip())
@@ -1016,6 +1033,9 @@ def test_translation_pass_preserves_edits_and_uses_previous_text_without_render(
     for i in (0,3,4):
         assert saved["rows"][i]==rows[i]
     assert run(10,False)["revision"]==10
+    saved_list=call("list")
+    assert saved_list["text_modes"]=={key:"target"}
+    assert " · 4/6 · " in saved_list["labels"][key]
     assert not (tmp_path/"QuickAudio"/key/"Output").exists()
 
 
@@ -2061,21 +2081,38 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             monkeypatch.setattr(server.disc,"_prepare_line",fake_translation)
             with page.expect_file_chooser() as picker:
                 panel.get_by_role("button",name="Dateien",exact=True).click()
-            picker.value.set_files([wav("text.wav",source_bytes)])
+            picker.value.set_files([wav("text.wav",source_bytes),wav("text2.wav",source_bytes)])
+            page.route("**/api/quick-audio",interrupt_upload)
             translate_only=panel.get_by_role("button",name="Nur übersetzen",exact=True)
             translate_only.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Import unterbrochen")
+            page.unroute("**/api/quick-audio",interrupt_upload)
+            page.reload()
+            pw.expect(panel.get_by_text("Nur übersetzen · text.wav · 0/2",exact=False).filter(visible=True)).to_be_visible()
+            recent.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("1 / 2")
+            pw.expect(panel.locator("output")).to_contain_text("fehlenden Dateien")
+            resume_text=panel.get_by_role("button",name="Stapel fortsetzen · Nur übersetzen")
+            pw.expect(resume_text).to_be_hidden()
+            individual.set_input_files([wav("text2.wav",source_bytes)])
+            pw.expect(resume_text).to_be_enabled()
+            resume_text.press("Enter")
             accept=panel.get_by_role("button",name="Nichtkommerziell übersetzen und fortsetzen")
             pw.expect(accept).to_be_enabled(timeout=15000)
             assert not translations and calls==before_scan
+            pw.expect(resume_text).to_be_hidden()
             accept.press("Enter")
-            pw.expect(panel.locator("output")).to_contain_text("Zieltext vorhanden · 1 / 1",timeout=15000)
+            pw.expect(panel.locator("output")).to_contain_text("Zieltext vorhanden · 2 / 2",timeout=15000)
             text_report=download_report()
-            assert text_report["by_status"]=={"translated":1}
+            assert text_report["by_status"]=={"translated":2}
             assert text_report["takes"]==0 and text_report["verified_export"] is None
-            assert translations==["Bridge"] and calls==before_scan
+            assert translations==["Bridge","Bridge"] and calls==before_scan
+            pw.expect(resume_text).to_be_hidden()
             page.reload()
             recent.press("Enter")
-            pw.expect(panel.locator("output")).to_contain_text("Zieltext vorhanden · 1 / 1")
+            pw.expect(panel.locator("output")).to_contain_text("Zieltext vorhanden · 2 / 2")
+            pw.expect(translate_only).to_be_focused()
+            pw.expect(projects.locator("option:checked")).to_contain_text("Nur übersetzen · text.wav · 2/2")
             assert download_report()==text_report
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             # A bare filename shared across two roles cannot identify the missing path.

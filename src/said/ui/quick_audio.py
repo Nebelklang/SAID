@@ -755,6 +755,7 @@ def action(server, data):
     if op == "list":
         projects = []
         unfinished = set()
+        text_modes = {}
         reviews = {}
         for folder in root.glob("*"):
             if not re.fullmatch("[a-f0-9]{32}",folder.name):
@@ -770,7 +771,11 @@ def action(server, data):
                     rows = saved["rows"]
                     if rows or saved.get("selection"):
                         name = clip_path((rows or saved["selection"])[0]["path"])
-                        done = sum(bool(row.get("take")) for row in rows)
+                        field = "take"
+                        if saved.get("translate_only") or saved.get("transcribe_only"):
+                            field = "target" if saved.get("translate_only") else "source"
+                            text_modes[folder.name] = field
+                        done = sum(bool(row.get(field)) for row in rows)
                         label = f"{name} · {done}/{saved['count']} · {folder.name[:6]}"
                         if len(rows)<saved["count"] or any(
                                 not row.get("held") and (not row.get("take") or row.get("check_pending")
@@ -794,7 +799,7 @@ def action(server, data):
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
         return {"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
-                "last_export":last,
+                "last_export":last,"text_modes":text_modes,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
                 "unfinished":next((key for _,key,_ in projects if key in unfinished),None),
@@ -805,11 +810,16 @@ def action(server, data):
         locale, backend = batch_options(data)
         selection = selection_plan(data["selection"],data["count"]) if "selection" in data else None
         intake = selection_counts(data["excluded"],data["count"]) if "excluded" in data else None
+        stage = data.get("text_stage")
+        if stage not in (None,"transcribe","translate") or (stage and not batch):
+            raise ValueError("invalid_selection")
         key = uuid.uuid4().hex
         folder = local_path(root,key)
         folder.mkdir(parents=True)
         doc = dict(id=key,written_at=now(),count=data["count"],locale=locale,backend=backend,revision=0,rows=[],output=str(folder/"Output"),
                    folder_roles=data.get("folder_roles") is True)
+        if stage:
+            doc[stage+"_only"] = True
         if doc["folder_roles"] and data.get("folder_voice") is True:
             doc["folder_voice"] = True
         if intake is not None:

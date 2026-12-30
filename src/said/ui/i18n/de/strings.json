@@ -737,7 +737,7 @@
   "quick.transcribe": "Nur transkribieren",
   "quick.transcribed": "Transkript vorhanden",
   "quick.start": "Stapel starten",
-  "quick.uploadPaused": "Import unterbrochen. Stapel erneut starten, um den gespeicherten Stand zu prüfen und fortzufahren.",
+  "quick.uploadPaused": "Import unterbrochen. Beim Fortsetzen prüft SAID die bereits gespeicherten Dateien.",
   "quick.changed": "Original geändert",
   "quick.corrected": "Korrigierte Quelle",
   "quick.repair": "Korrigierte Audiodatei wählen",

@@ -737,7 +737,7 @@
   "quick.transcribe": "文字起こしのみ",
   "quick.transcribed": "文字起こしあり",
   "quick.start": "一括処理を開始",
-  "quick.uploadPaused": "読み込みが中断されました。バッチを再開すると、保存済みのファイルを確認してから処理を続けます。",
+  "quick.uploadPaused": "読み込みが中断されました。再開時に保存済みのファイルを確認します。",
   "quick.changed": "元ファイルが変更されました",
   "quick.corrected": "修正済みの音声",
   "quick.repair": "修正済みの音声を選択",

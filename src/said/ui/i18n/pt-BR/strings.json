@@ -737,7 +737,7 @@
   "quick.transcribe": "Apenas transcrever",
   "quick.transcribed": "Transcrição disponível",
   "quick.start": "Iniciar lote",
-  "quick.uploadPaused": "Importação interrompida. Inicie o lote novamente para verificar os arquivos salvos e continuar.",
+  "quick.uploadPaused": "Importação interrompida. Ao continuar, o SAID verificará os arquivos salvos.",
   "quick.changed": "Original alterado",
   "quick.corrected": "Fonte corrigida",
   "quick.repair": "Escolher áudio corrigido",

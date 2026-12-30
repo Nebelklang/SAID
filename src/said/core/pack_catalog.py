@@ -42,6 +42,11 @@ REPO_FILES = {
     "site/src/i18n/de.json", "site/src/i18n/en.json", "site/src/shell.html", "site/src/style.css",
     "tools/dialogue_context.py", "tools/test_bible_context.py",
     "tools/build_index.py", "tools/compaction.py", "tools/dubmod.py", "tools/export_bible_context.py",
+    "tools/bible_inheritance.py", "tools/bible_scope.py",
+    "tools/bible_titles.py", "tools/bible_work_ids.py",
+    "tools/test_bible_cues.py", "tools/test_bible_inheritance.py",
+    "tools/test_bible_scope.py", "tools/test_bible_titles.py",
+    "tools/test_bible_transfer.py", "tools/test_bible_work_ids.py",
     "tools/ingest_return.py",
     "tools/new_dubmod.py", "tools/repository.py", "tools/return_data.py", "tools/validate.py",
 }

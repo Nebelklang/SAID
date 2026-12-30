@@ -339,6 +339,15 @@ def test_catalog_keeps_site_and_example_files_out_of_pack_selection(tmp_path):
     extra = {".gitignore": b"cache/\n", ".github/workflows/pages.yml": b"name: Site\n",
              "site/build.py": b"pass\n", "tools/dubmod.py": b"pass\n",
              "community/dubmods/_examples/example-demo.json": b"{}"}
+    # These are repository tooling only. The installer must never copy or run them.
+    for name in (
+        "tools/bible_inheritance.py", "tools/bible_scope.py",
+        "tools/bible_titles.py", "tools/bible_work_ids.py",
+        "tools/test_bible_cues.py", "tools/test_bible_inheritance.py",
+        "tools/test_bible_scope.py", "tools/test_bible_titles.py",
+        "tools/test_bible_transfer.py", "tools/test_bible_work_ids.py",
+    ):
+        extra[name] = b"raise AssertionError('repository code executed')"
     index, sums = manifests(records, {**files, **extra})
     source, data = tmp_path / "source", tmp_path / "store"
     write_files(source, {**files, **extra, "index.json": index, "SHA256SUMS": sums})
@@ -354,7 +363,8 @@ def test_catalog_keeps_site_and_example_files_out_of_pack_selection(tmp_path):
 
 
 @pytest.mark.parametrize("filename", ["extra.exe", "data.pkl", "model.pt", "../escape.json",
-                                      "games/nul.json", "model.json:program", "unknown.zip", "tools/unknown.py"])
+                                      "games/nul.json", "model.json:program", "unknown.zip", "tools/unknown.py",
+                                      "tools/bible_unknown.py", "tools/test_bible_unknown.py"])
 def test_catalog_rejects_forbidden_manifest_paths(filename):
     records, files = release()
     with pytest.raises(PackError, match="Invalid SHA256SUMS|Forbidden file type"):

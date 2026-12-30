@@ -254,7 +254,7 @@ def assign_role_voice(rows, index, role):
             or not speaker.get("source")):
         raise ValueError("invalid_selection")
     for pos, row in enumerate(rows):
-        if row.get("role") == role and row.get("voice",pos) != index:
+        if not row.get("held") and row.get("role") == role and row.get("voice",pos) != index:
             queue_voice(row,index)
 
 
@@ -305,7 +305,7 @@ def process(server, root, doc, i, data):
     if selected == "auto":
         backend = "vulkan" if getattr(server,"last_speech_backend",None) == "vulkan" else "cpu"
     if (type(voice) is not int or not 0 <= voice < len(doc["rows"])
-            or direction not in DIRECTIONS):
+            or doc["rows"][voice].get("held") or direction not in DIRECTIONS):
         raise ValueError("invalid_selection")
     role = data.get("role",row.get("role",""))
     if not isinstance(role,str) or len(role)>80 or not role.isprintable():
@@ -504,7 +504,20 @@ def action(server, data):
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
             old_prompt = (rows[i].get("source_hash"),rows[i].get("source"))
-            if op == "role_voice":
+            if op == "set_hold":
+                held = data["held"]
+                row = rows[i]
+                if (type(held) is not bool or held == row.get("held",False) or row.get("take")
+                        or (held and any(pos!=i and other.get("voice")==i
+                                        for pos,other in enumerate(rows)))):
+                    raise ValueError("invalid_selection")
+                if held:
+                    row["held"] = True
+                else:
+                    row.pop("held")
+            elif rows[i].get("held"):
+                raise ValueError("invalid_selection")
+            elif op == "role_voice":
                 assign_role_voice(rows,i,data["role"])
             elif op == "repair":
                 row = rows[i]
@@ -541,7 +554,7 @@ def action(server, data):
             doc.pop("selection",None)
         doc["revision"] += 1
         write_receipt(path,doc,full_snapshot=True)
-        if data.get("compact") is True and op in ("add","process","check_take","repair"):
+        if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold"):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
                         locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked)

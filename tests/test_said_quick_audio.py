@@ -1187,27 +1187,66 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(share).to_be_enabled()
             pw.expect(share).not_to_be_checked()
             # A quiet radio line must remain playable and manually correctable.
+            attempts=[]
             def uncertain(disc,raw,locale):
                 if locale=="auto":
-                    raise ValueError("no_activity")
+                    attempts.append(raw==source_bytes)
+                    if raw==source_bytes:
+                        raise ValueError("no_activity")
+                    return "Hallo","de"
                 return "Hallo"
             monkeypatch.setattr(quick,"recognize_recording",uncertain)
             source_menu.select_option("auto")
-            panel.locator('input[type="file"]').first.set_input_files(wav("radio.wav",source_bytes))
+            panel.locator('input[type="file"]').first.set_input_files([
+                wav("radio.wav",source_bytes),wav("speech.wav",source_bytes[:-2]+b"xx")])
             start.press("Enter")
             radio=panel.locator("details").filter(has=page.locator("summary").filter(has_text="radio.wav"))
             pw.expect(radio.locator("summary")).to_contain_text("Keine Sprachaktivität erkannt")
-            assert download_report()["by_status"]=={"no_activity":1}
+            original_report=download_report()
+            assert original_report["by_status"]["no_activity"]==1 and original_report["takes"]==1
+            original_take=original_report["clips"][1]["take_hash"]
+            assert original_take
             radio.locator("summary").press("Enter")
             radio.get_by_role("button",name="A · Original",exact=True).press("Enter")
             pw.expect(radio.locator("audio")).to_have_attribute("data-kind","source")
+            radio_id=projects.input_value()
+            skip_button=radio.get_by_role("button",name="Im Stapel überspringen")
+            pw.expect(skip_button).to_be_enabled()
+            skip_button.press("Enter")
+            pw.expect(radio.locator("summary")).to_be_focused()
+            pw.expect(radio.locator("summary")).to_contain_text("Manuell übersprungen")
+            page.reload()
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            projects.select_option(radio_id)
+            pw.expect(start).to_be_enabled()
+            start.press("Enter")
+            pw.expect(start).to_be_enabled()
+            held_report=download_report()
+            assert attempts==[True,False]
+            assert held_report["takes"]==1 and held_report["clips"][1]["take_hash"]==original_take
+            assert held_report["by_status"]["held"]==1 and not held_report["clips"][0]["needs_review"]
+            assert held_report["verified_export"] is None
+            pw.expect(panel.get_by_role("button",name="Teilexport · 1 von 2 Aufnahmen")).to_be_visible()
+            assert held_report["clips"][0]["issue"]=="no_activity"
+            assert held_report["clips"][0]["exported_path"] is None
+            panel.get_by_role("combobox",name="Manuell übersprungen").select_option("0")
+            pw.expect(radio.locator("summary")).to_be_focused()
+            radio.get_by_role("button",name="A · Original",exact=True).press("Enter")
+            pw.expect(radio.locator("audio")).to_have_attribute("data-kind","source")
+            restore_button=radio.get_by_role("button",name="Wieder in den Stapel aufnehmen")
+            pw.expect(restore_button).to_be_enabled()
+            restore_button.press("Enter")
+            pw.expect(radio.locator("summary")).to_contain_text("Keine Sprachaktivität erkannt")
             radio.get_by_label("Originalsprache dieser Zeile").select_option("en")
+            pw.expect(radio.get_by_role("button",name="Im Stapel überspringen")).to_be_disabled()
             radio.get_by_label("Original",exact=True).fill("Hello")
             radio.get_by_label("Deutsch",exact=True).fill("Hallo")
             radio.get_by_text("Diese Zeile neu rendern",exact=True).press("Enter")
             pw.expect(radio.get_by_role("button",name="B · DE",exact=True)).to_be_visible()
             corrected=download_report()
-            assert corrected["takes"]==1 and corrected["clips"][0]["source_language"]=="en"
+            assert corrected["takes"]==2 and corrected["clips"][0]["source_language"]=="en"
+            assert corrected["clips"][1]["take_hash"]==original_take
+            assert "held" not in corrected["by_status"]
             assert corrected["clips"][0]["detected_language"] is None
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             def previous_list(route):
@@ -1289,6 +1328,43 @@ def test_auto_backend_after_native_preview(tmp_path,monkeypatch,failure,expected
         assert job["rows"][i]["take"]
         assert job["rows"][i]["backend"]==expected[-1]
     assert calls==expected
+
+
+def test_skip_decision_is_reversible_and_cannot_break_voice_links(tmp_path):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=3,folder_roles=True)["id"]
+    for i in range(3):
+        call("add",id=key,revision=i,path=f"Guard/{i}.wav",audio=clip())
+    doc=call("open",id=key)
+    doc["rows"][0].update(source="Hello",take=True,take_file="Output/1/Guard/0.wav",take_hash="1"*64)
+    doc["rows"][1].update(source="Wait",issue="no_speech")
+    quick.write_receipt(tmp_path/"QuickAudio"/key/"project.json",doc)
+    def hold(i,rev,held=True):
+        return call("set_hold",id=key,revision=rev,index=i,held=held,compact=True)
+    with pytest.raises(ValueError,match="invalid_selection"):
+        hold(0,3)
+    with pytest.raises(ValueError,match="invalid_selection"):
+        hold(1,3,1)
+    with pytest.raises(ValueError,match="stale"):
+        hold(1,2)
+    change=hold(1,3)
+    assert change["row"]==dict(doc["rows"][1],held=True)
+    assert base64.b64decode(call("listen",id=key,revision=4,index=1,kind="source")["audio"])==base64.b64decode(clip())
+    for i,voice in ((1,1),(2,1)):
+        with pytest.raises(ValueError,match="invalid_selection"):
+            call("process",index=i,voice=voice,id=key,revision=4,backend="cpu",locale="auto")
+    with pytest.raises(ValueError,match="invalid_selection"):
+        call("role_voice",index=1,role="Guard",id=key,revision=4)
+    call("role_voice",index=0,role="Guard",id=key,revision=4)
+    reopened=call("open",id=key)
+    assert reopened["rows"][1]==change["row"] and reopened["rows"][2]["voice"]==0
+    assert hold(1,5,False)["row"]==doc["rows"][1]
+    call("role_voice",index=1,role="Guard",id=key,revision=6)
+    with pytest.raises(ValueError,match="invalid_selection"):
+        hold(1,7)
+    assert call("open",id=key)["revision"]==7
 
 
 def test_role_change_is_atomic_and_resumable(tmp_path,monkeypatch):

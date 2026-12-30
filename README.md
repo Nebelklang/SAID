@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a23** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a24** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -223,6 +223,14 @@ and effect. Rendering one row leaves
 the others alone. Use **Render edited lines** to apply several corrections.
 Unrendered drafts stay in the current tab. The panel lists unsupported files
 from mixed folders.
+
+After listening to a sound effect or another clip you do not want dubbed,
+choose **Skip in batch** on its line. This is available for lines without a
+take that are not serving as a voice reference for another line. The decision
+survives reopening. **Manually skipped** lets you find these lines, listen to
+the originals and choose **Include in batch again**. The report retains the
+last issue and a separate `held` status. Skipped clips stay out of automatic
+processing and do not count as completed takes.
 
 If some clips still need a take, **Partial export** shows how many are
 available. Choose it to copy all current takes, including those with review

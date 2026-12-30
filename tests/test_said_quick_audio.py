@@ -1214,6 +1214,14 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
             worker.join()
 
 
+def download_reference_comparison(page,report):
+    import json
+    with page.expect_download() as grab:
+        report.get_by_role("button",name="Vergleich als JSON speichern").press("Enter")
+    assert grab.value.suggested_filename.startswith("said-reference-")
+    return json.loads(grab.value.path().read_bytes())
+
+
 def check_large_reference_comparison(server,page,panel,tmp_path,pw):
     # Synthetic saved detections exercise matching and navigation, not ASR quality.
     from hashlib import sha256
@@ -1228,7 +1236,9 @@ def check_large_reference_comparison(server,page,panel,tmp_path,pw):
         digest=sha256(data).hexdigest()
         row=dict(path=f"scene/{i}.wav",source_hash=digest,source="Text",detected_language="en",language="en")
         if i<621:
-            (reference/f"ref-{i}.wav").write_bytes(data)
+            parent=reference/"nested" if i==620 else reference
+            parent.mkdir(exist_ok=True)
+            (parent/f"ref-{i}.wav").write_bytes(data)
         if i==620:
             # One file in the reference folder is absent from the batch.
             row["source_hash"]=sha256(b"unrelated").hexdigest()
@@ -1259,7 +1269,23 @@ def check_large_reference_comparison(server,page,panel,tmp_path,pw):
     pw.expect(result).to_contain_text("ref-620.wav")
     pw.expect(result.get_by_role("button")).to_have_count(0)
     pw.expect(result.locator("li:visible").filter(has_text="ref-")).to_have_count(1)
+    snapshot=download_reference_comparison(page,report)
+    assert snapshot["schema"]=="said.quick_audio.reference.v1" and snapshot["revision"]==doc["revision"]
+    assert snapshot["reference_total"]==621 and snapshot["batch_total"]==1548
+    assert snapshot["matched_languages"]=={"en":590,"de":10,"unknown":19,"replaced":1}
+    assert snapshot["extra_languages"]=={"en":928}
+    pw.expect(result.locator(".extra-languages li")).to_have_text(["Englisch · 928 / 928"])
+    groups=snapshot["groups"]
+    for key,n in (("matched",620),("extra",928),("missing",1)):
+        assert sum(g[key] for g in groups)==snapshot[key]==n
+    assert [g["references"] for g in groups if g["missing"]]==[["nested/ref-620.wav"]]
+    replaced=next(g for g in groups if g["references"]==["ref-619.wav"])
+    assert replaced["original_sha256"]!=replaced["clips"][0]["source_sha256"]
+    assert replaced["clips"][0]["language_result"]=="replaced"
+    assert "reference-large" not in str(snapshot) and "Text" not in str(snapshot)
     select.select_option("extra")
+    pw.expect(result.get_by_role("button")).to_have_count(928)
+    select.select_option("extra:en")
     pw.expect(result.get_by_role("button")).to_have_count(928)
     select.select_option("replaced")
     pw.expect(result.get_by_role("button")).to_have_count(1)
@@ -1900,6 +1926,13 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(comparison).to_contain_text("anderes Dateiformat · 1")
             assert "notes.txt" not in comparison.inner_text()
             assert download_report()==held_report
+            snapshot=download_reference_comparison(page,report)
+            assert snapshot["ignored_files"]==1 and snapshot["matched"]==1
+            assert snapshot["extra"]==snapshot["missing"]==1
+            pair=next(g for g in snapshot["groups"] if g["matched"])
+            assert pair["references"]==["duplicate.WAV","renamed.wav"]
+            assert pair["clips"][0]["held"] and pair["missing"]==1
+            assert "verified/" not in str(snapshot) and "notes.txt" not in str(snapshot)
             (reference/"duplicate.WAV").write_bytes(source_bytes[:-2]+b"xx")
             page.set_viewport_size({"width":1280,"height":800})
             compare_folder(False)
@@ -1922,13 +1955,24 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 current=response.json()
                 current["revision"]+=1
                 route.fulfill(response=response,json=current)
+            save_comparison=report.get_by_role("button",name="Vergleich als JSON speichern")
             page.route("**/api/quick-audio",changed_batch)
+            downloads=[]
+            def track_download(download):
+                downloads.append(download)
+            page.on("download",track_download)
+            save_comparison.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Stapel erneut öffnen")
+            assert not downloads
+            page.remove_listener("download",track_download)
             compare_folder(True)
+            pw.expect(save_comparison).to_have_count(0)
             pw.expect(comparison).to_contain_text("Stapel erneut öffnen")
             pw.expect(comparison).not_to_contain_text("2 / 2")
             page.unroute("**/api/quick-audio",changed_batch)
             (reference/"empty.wav").touch()
             compare_folder(True)
+            pw.expect(save_comparison).to_have_count(0)
             pw.expect(comparison).to_contain_text("Leere Datei")
             pw.expect(comparison).not_to_contain_text("2 / 2")
             report.get_by_role("button",name="Vergleich schließen").press("Enter")
@@ -1994,6 +2038,15 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             (reference/"empty.wav").unlink()
             compare_folder(True)
             pw.expect(counts).to_have_text("Kopien nicht eindeutig zuordenbar · 1 / 2")
+            ambiguous=download_reference_comparison(page,report)
+            assert ambiguous["matched_languages"]=={"ambiguous":1} and ambiguous["missing"]==1
+            assert ambiguous["extra_languages"]=={"ambiguous":1,"unknown":1}
+            picker_language.select_option("extra:unknown")
+            pw.expect(comparison.get_by_role("button")).to_have_count(1)
+            pw.expect(comparison.get_by_role("button",name="bad.wav")).to_be_visible()
+            group=next(g for g in ambiguous["groups"] if g["ambiguous_language"])
+            assert group["extra"]==1 and group["matched"]==1 and len(group["clips"])==2
+            assert "Bridge" not in str(ambiguous) and "Brücke" not in str(ambiguous)
             picker_language.select_option("ambiguous")
             pw.expect(comparison.get_by_role("button")).to_have_count(2)
             (reference/"duplicate.WAV").write_bytes(source_bytes)

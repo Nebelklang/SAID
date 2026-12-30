@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a39** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a40** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -220,10 +220,20 @@ of paths and counts. The language breakdown uses saved automatic detections
 for matching inputs, with the entire reference folder's eligible audio count
 as denominator. Files with no detection and replaced originals count separately.
 When identical copies outnumber the references and their results disagree,
-the group counts as ambiguous. Filter for missing references, extra inputs
-or a language result. Select a batch path to open that clip.
+both the matching and extra copies in that group count as ambiguous.
+Extra inputs have their own language breakdown and filters, using the number
+of extra inputs as denominator. An extra input can be a valid line missing
+from the reference set. Filter for missing references, extra inputs or a
+language result. Select a batch path to open that clip.
 Assess speech accuracy separately by listening to the recordings.
-Reference files and results stay out of the project and downloaded report.
+Reference files and results stay out of the project and regular batch report.
+**Save comparison as JSON** saves a separate snapshot of all groups at the
+compared revision, regardless of the visible filter. It includes relative
+paths, original hashes, current input hashes, language results and clip
+statuses. Keep it private. Within each hash group, missing and extra counts
+describe copy counts, not a guessed mapping between individual filenames.
+The snapshot contains no dialogue text or audio. Compare again after
+changing files on disk.
 
 If the decoded signal is entirely silent, SAID skips recognition and keeps
 the original for correction. Quiet recordings still go through recognition.

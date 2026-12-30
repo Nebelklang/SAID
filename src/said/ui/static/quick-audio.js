@@ -234,8 +234,20 @@ export function quickAudio(request,t,setupView){
     const output=el("div",{className:"reference-results",role:"status"});
     const picker=el("input",{type:"file",multiple:true,webkitdirectory:true,hidden:true});
     const choose=button(label("compareFolder"),()=>picker.click());
-    let generation=0;
+    let generation=0,comparison=null;
+    const save=button(label("saveComparison"),()=>run(async()=>{
+      const snapshot=comparison;
+      if(!snapshot||!save.isConnected)return;
+      if(!await isCurrent()||snapshot!==comparison||!save.isConnected)throw Error(q("exportStale"));
+      downloadJSON("said-reference-"+doc.id.slice(0,8)+"-"+summary.revision+".json",
+        JSON.stringify(snapshot,null,2));
+    }),{hidden:true});
+    function resetComparison(){
+      comparison=null;
+      save.hidden=true;
+    }
     const clear=button(label("clearComparison"),()=>{
+      resetComparison();
       generation++;
       choose.disabled=false;
       output.replaceChildren();
@@ -248,6 +260,7 @@ export function quickAudio(request,t,setupView){
       picker.value="";
       if(!selected.length||busy||dirty||!output.isConnected)return;
       const current=++generation;
+      resetComparison();
       const audio=selected.filter(file=>audioPath.test(file.name));
       clear.hidden=false;
       const ignored=selected.length-audio.length;
@@ -285,20 +298,33 @@ export function quickAudio(request,t,setupView){
         if(current!==generation||!output.isConnected)return;
         let matched=0;
         const differences=el("ul",{}),matches=el("ul",{});
-        const breakdown=new Map(),entries=[];
+        const breakdown=new Map(),extras=new Map(),entries=[],records=[];
+        function tally(map,codes,n,ambiguous){
+          if(!n)return [];
+          const labels=ambiguous?["ambiguous"]:codes;
+          for(const code of labels)map.set(code,(map.get(code)||0)+(ambiguous?n:1));
+          return labels;
+        }
         const languageOf=clip=>clip.original_hash&&clip.original_hash!==clip.source_hash
           ?"replaced":clip.detected_language||"unknown";
         const names={unknown:label("undetected"),replaced:label("replacedInput"),ambiguous:label("mixedCopies")};
         const name=code=>names[code]||(()=>sourceName(code));
-        for(const {refs,clips} of groups.values()){
+        for(const [hash,{refs,clips}] of groups){
           const count=Math.min(refs.length,clips.length);
           matched+=count;
           // Surplus copies with different results have no unique pairing.
           const codes=clips.map(({clip})=>languageOf(clip));
           const ambiguous=count>0&&clips.length>count&&new Set(codes).size>1;
-          const covered=ambiguous?["ambiguous"]:codes.slice(0,count);
-          for(const code of covered)
-            breakdown.set(code,(breakdown.get(code)||0)+(ambiguous?count:1));
+          const covered=tally(breakdown,codes.slice(0,count),count,ambiguous);
+          const surplus=tally(extras,codes.slice(count),clips.length-count,ambiguous);
+          for(const code of surplus)covered.push("extra:"+code);
+          // Keep the entire hash group. Duplicate names cannot establish pairings.
+          records.push({original_sha256:hash,matched:count,missing:refs.length-count,
+            extra:clips.length-count,ambiguous_language:ambiguous,
+            references:refs.map(path=>path.slice(path.indexOf("/")+1)).sort(),
+            clips:clips.map(({clip})=>({path:clip.path,status:clip.status,issue:clip.issue,
+              language_result:languageOf(clip),source_sha256:clip.source_hash,
+              held:clip.held,needs_review:clip.needs_review}))});
           const equal=refs.length===clips.length;
           const item=el("li",{},label("referenceFiles")," × "+refs.length+" · ",label("batchReport")," × "+clips.length);
           for(const path of refs)item.append(el("div",{dir:"auto"},path));
@@ -320,21 +346,32 @@ export function quickAudio(request,t,setupView){
           const filter=el("select",{"aria-label":label("compareFolder")},el("option",{value:""},label("allGroups")));
           if(audio.length>matched)filter.append(el("option",{value:"missing"},label("missingFiles")));
           if(summary.total>matched)filter.append(el("option",{value:"extra"},label("extraFiles")));
-          const counts=el("ul",{className:"matched-languages"});
-          for(const [code,n] of breakdown){
-            const caption=()=>name(code)()+" · "+n+" / "+audio.length;
-            counts.append(el("li",{},caption));
-            filter.append(el("option",{value:code},caption));
+          function languages(map,total,extra){
+            if(!total||!map.size)return;
+            const counts=el("ul",{className:extra?"extra-languages":"matched-languages"});
+            for(const [code,n] of map){
+              const caption=()=>name(code)()+" · "+n+" / "+total;
+              counts.append(el("li",{},caption));
+              filter.append(el("option",{value:extra?"extra:"+code:code},
+                extra?()=>q("extraFiles")+" · "+caption():caption));
+            }
+            output.append(el("strong",{},extra?label("extraFiles"):label("matchedLanguage")),counts);
           }
+          languages(breakdown,audio.length,false);
+          languages(extras,summary.total-matched,true);
           filter.onchange=()=>{
             for(const {item,covered} of entries)item.hidden=!!filter.value&&!covered.includes(filter.value);
             details.hidden=!matches.querySelector("li:not([hidden])");
             details.open=!!filter.value&&!details.hidden;
           };
-          if(matched)output.append(el("strong",{},label("matchedLanguage")),counts);
           output.append(filter);
         }
         output.append(differences,details);
+        comparison={schema:"said.quick_audio.reference.v1",revision:summary.revision,
+          reference_total:audio.length,ignored_files:ignored,batch_total:summary.total,
+          matched,missing:audio.length-matched,extra:summary.total-matched,
+          matched_languages:Object.fromEntries(breakdown),extra_languages:Object.fromEntries(extras),groups:records};
+        save.hidden=false;
       }catch{
         if(current===generation)output.replaceChildren(el("p",{},label("failed")));
       }finally{
@@ -343,7 +380,7 @@ export function quickAudio(request,t,setupView){
       }
     };
     return el("div",{className:"reference-check"},el("small",{},label("compareHint")),
-      el("div",{className:"row"},picker,choose,clear),output);
+      el("div",{className:"row"},picker,choose,save,clear),output);
   }
   function showReport(){
     const summary=batchReport(),revision=doc.revision,id=doc.id;

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "said-localization"
-version = "0.2.0a12"
+version = "0.2.0a13"
 description = "Standalone text localization, layered Bible context and listening review"
 readme = "README.md"
 license = {file = "LICENSE"}

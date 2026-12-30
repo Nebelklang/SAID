@@ -261,22 +261,66 @@ export function quickAudio(request,t,setupView){
     show();
   }
   const skipped=el("details",{hidden:true},el("summary",{},label("skipped")),el("ul",{}));
+  const excluded=el("details",{hidden:true},el("summary",{},label("excluded")),el("ul",{}));
+  const offer=el("div",{hidden:true});
+  function resetOffer(){
+    if(!offer.hidden)flagDraft(panel,dirty||!!files.length);
+    offer.hidden=true;
+    offer.replaceChildren();
+  }
   function clearSkipped(){
+    excluded.hidden=true;
+    excluded.lastChild.replaceChildren();
     skipped.hidden=true;
     skipped.lastChild.replaceChildren();
   }
   function add(next){
     if(dirty||!next.length)return;
+    resetOffer();
     const audio=[],unsupported=[];
     for(const entry of next){
       if(/\.(wav|flac|mp3|ogg|m4a|opus)$/i.test(entry.path))audio.push(entry);
       else unsupported.push(entry);
     }
-    const all=[...files,...audio];
-    const bad=all.filter(x=>!x.file.size||x.file.size>5*1024*1024);
-    if(!audio.length)throw Error(q("rejected")+" "+next.map(x=>x.path).join(", "));
-    if(bad.length||new Set(all.map(x=>x.path.toLowerCase())).size!==all.length||all.length>500)
-      throw Error(q("rejected")+" "+bad.map(x=>x.path).join(", "));
+    // Never choose between two incoming originals with the same path.
+    const counts=new Map();
+    for(const {path} of [...files,...audio]){
+      const key=path.toLowerCase();
+      counts.set(key,(counts.get(key)||0)+1);
+    }
+    const accepted=[],rejected=[];
+    for(const entry of audio){
+      const reason=counts.get(entry.path.toLowerCase())>1?label("duplicatePath"):
+        !entry.file.size?label("emptyFile"):entry.file.size>5*1024*1024?label("tooLarge"):null;
+      if(reason)rejected.push(el("li",{},entry.path+" · ",reason));
+      else accepted.push(entry);
+    }
+    if(files.length+accepted.length>500)throw Error(q("maxClips"));
+    if(!accepted.length&&!rejected.length)throw Error(q("rejected")+" "+next.map(x=>x.path).join(", "));
+    const resuming=doc&&doc.rows.length<doc.count;
+    if(rejected.length&&!resuming){
+      offer.hidden=false;
+      flagDraft(panel,true);
+      const use=accepted.length&&button(()=>q("acceptValid",{count:accepted.length}),async()=>{
+        await run(()=>select(accepted,unsupported,rejected));
+        if(!start.disabled)start.focus();
+      });
+      if(use)offer.append(use);
+      offer.append(button(label("cancelAdd"),async()=>{
+        await run(()=>{
+          resetOffer();
+          if(files.length)showSelection();
+          else show();
+        });
+        (start.disabled?chooseFiles:start).focus();
+      }),el("ul",{},rejected));
+      note.replaceChildren(el("span",{},label("rejected")));
+      return;
+    }
+    select(accepted,unsupported,rejected);
+  }
+  function select(accepted,unsupported,rejected){
+    const all=[...files,...accepted];
     const sorted=all.sort((a,b)=>a.path.localeCompare(b.path,undefined,{numeric:true}));
     if(doc&&doc.rows.length<doc.count){
       // Preserve the saved order even if the browser now sorts names differently.
@@ -287,8 +331,14 @@ export function quickAudio(request,t,setupView){
         throw Error(q("reselect"));
       }
     }else{projects.value="";doc=null;noncommercial=false;}
+    resetOffer();
     if(!files.length)clearSkipped();
     files=sorted;
+    if(rejected.length){
+      excluded.hidden=false;
+      excluded.open=true;
+      for(const row of rejected)excluded.lastChild.append(row);
+    }
     if(unsupported.length){
       skipped.hidden=false;
       for(const entry of unsupported)skipped.lastChild.append(el("li",{},entry.path));
@@ -299,6 +349,9 @@ export function quickAudio(request,t,setupView){
     clearRows();
     review.hidden=true;review.replaceChildren();
     flagDraft(panel,!!files.length);
+    showSelection();
+  }
+  function showSelection(){
     note.textContent=files.length+" · "+files.map(x=>x.path).join(", ");
   }
   // Drafts belong to the open batch only. Never persist dialogue in browser storage.
@@ -324,6 +377,7 @@ export function quickAudio(request,t,setupView){
   }
   function syncDrafts(){
     dirty=drafts.size>0;
+    if(dirty)resetOffer();
     renderEdited.hidden=!dirty;
     flagDraft(panel,dirty||!!files.length);
     start.disabled=projects.disabled=dirty;
@@ -461,24 +515,26 @@ export function quickAudio(request,t,setupView){
     busy=true;panel.disabled=true;
     try{await task();}
     catch(error){note.textContent=error.message||q("failed");}
-    finally{cancel.hidden=true;panel.disabled=false;busy=false;projects.disabled=dirty||!!files.length;start.disabled=dirty||(!files.length&&(!doc||doc.rows.length!==doc.count));}
+    finally{cancel.hidden=true;panel.disabled=false;busy=false;projects.disabled=dirty||!!files.length;start.disabled=dirty||!offer.hidden||(!files.length&&(!doc||doc.rows.length!==doc.count));}
   }
   projects.onchange=()=>run(async()=>{
     try{doc=projects.value?await api({action:"open",id:projects.value}):null;}
     catch(error){projects.value=doc?.id||"";throw error;}
+    resetOffer();
     clearSkipped();
     noncommercial=false;setup.hidden=true;
     language.value=doc?.locale||"auto";
     device.value=doc?.backend||"auto";
     show();
   });
+  const chooseFiles=button(label("files"),()=>input.click());
   const panel=el("fieldset",{className:"stack quick-audio"},el("legend",{},label("title")),
     el("strong",{},label("drop")),
-    el("div",{className:"row"},input,folder,button(label("files"),()=>input.click()),button(label("folder"),()=>folder.click()),start,button(label("models"),()=>configure()),
+    el("div",{className:"row"},input,folder,chooseFiles,button(label("folder"),()=>folder.click()),start,button(label("models"),()=>configure()),
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ 500"),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),projects)),note,review,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),projects)),note,offer,excluded,review,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
     e.preventDefault();
@@ -499,7 +555,7 @@ export function quickAudio(request,t,setupView){
   });
   const cancel=button(label("stop"),()=>{stop=true;cancel.hidden=true;},{hidden:true});
   const view=el("div",{className:"stack"},panel,cancel,setup);
-  view.hasDraft=()=>dirty||files.length>0;
+  view.hasDraft=()=>dirty||!offer.hidden||files.length>0;
   view.hasWork=()=>busy||view.hasDraft()||!!doc||!setup.hidden;
   return view;
 }

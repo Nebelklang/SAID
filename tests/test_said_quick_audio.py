@@ -454,7 +454,25 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 path.write_bytes(base64.b64decode(clip()))
             panel.locator('input[type="checkbox"]').check()
             (folder/"Notes.txt").write_text("Production notes",encoding="utf8")
+            (folder/"empty.wav").touch()
+            with (folder/"large.ogg").open("wb") as stream:
+                stream.truncate(5*1024**2+1)
             panel.locator('input[webkitdirectory]').set_input_files(folder)
+            proceed = panel.get_by_role("button",name="Nur passende Dateien übernehmen (3)")
+            pw.expect(proceed).to_be_visible()
+            pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_disabled()
+            pw.expect(panel.get_by_text("Scene/empty.wav · Leere Datei",exact=True)).to_be_visible()
+            pw.expect(panel.get_by_text("Scene/large.ogg · Über 5 MiB",exact=True)).to_be_visible()
+            assert not list((tmp_path/"QuickAudio").glob("*/Input/*"))
+            proceed.press("Enter")
+            pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_focused()
+            pw.expect(panel.get_by_text("Scene/empty.wav · Leere Datei",exact=True)).to_be_visible()
+            panel.locator('input[webkitdirectory]').set_input_files(folder)
+            pw.expect(panel.get_by_text("Scene/Guard/a.wav · Doppelter Pfad",exact=True)).to_be_visible()
+            pw.expect(proceed).to_have_count(0)
+            panel.get_by_role("button",name="Hinzufügen abbrechen").press("Enter")
+            pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_focused()
+            pw.expect(panel.locator("output")).to_contain_text("3 · Scene/Guard/a.wav")
             panel.get_by_text("Nicht importiert",exact=False).first.press("Enter")
             pw.expect(panel.get_by_text("Scene/Notes.txt",exact=True)).to_be_visible()
             page.locator("#language").select_option("es")
@@ -798,7 +816,7 @@ def test_quick_audio_catalogs():
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
             expected = {"quick.applyRole":["count","role"], "quick.takes":["count"],
-                        "quick.saved":["count"]}.get(key,[])
+                        "quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
 

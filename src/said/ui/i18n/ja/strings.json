@@ -718,7 +718,7 @@
   "quick.resume": "一括処理を再開",
   "quick.terms": "NLLB · CC BY-NC 4.0 · この一括処理では非商用利用に限ります。セリフを開いてドイツ語を直接入力することもできます。",
   "quick.path": "既存のモデルを選択するかダウンロードし、確認済みのパスを保存してください。",
-  "quick.setup": "モデルを設定",
+  "quick.setup": "設定を保存して再開",
   "quick.autoDevice": "自動 · 前回の音声合成に成功したデバイス、または CPU",
   "quick.auto": "自動",
   "quick.new": "新しい一括処理",
@@ -788,5 +788,13 @@
   "medium.videoHelp": "ドキュメンタリー、報道番組、ビジュアルノベルの録画にも対応。複数の言語版を作るには「翻訳先の言語を追加」を開きます。",
   "medium.videoDub": "音声を吹き替える",
   "medium.voice": "無音の場面に声を付ける",
-  "medium.both": "両方"
+  "medium.both": "両方",
+  "quick.exportBatch": "現在のテイクを書き出す",
+  "quick.exporting": "ファイルを確認中…",
+  "quick.exportSpace": "空き容量を増やして再試行してください。",
+  "quick.exportChanged": "出力フォルダーが変更されています。上書きはしていません。",
+  "quick.exportCollision": "出力先が重複しています。ファイル名を確認してください。",
+  "quick.exportStale": "プロジェクトまたはテイクが変更されています。一括処理を開き直し、ファイルを確認してください。",
+  "quick.exportFailed": "書き出しに失敗しました。ファイル、空き容量、書き込み権限を確認してください。",
+  "quick.skipped": "未取り込み · 非対応のファイル形式"
 }

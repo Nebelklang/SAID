@@ -7,10 +7,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import shutil
+import tempfile
 import uuid
 import wave
 
-from ..core.jobs import project_lock, write_receipt, JobLockedError
+from ..core.jobs import now, project_lock, rename_exclusive, write_receipt, JobLockedError
+from ..review.files import read_stable_bytes
 from ..dialogue.cascade import recognize_recording
 from .dialogue_batch import guided_reference, reference
 from .text_editor import render_preview
@@ -99,10 +102,63 @@ def read(root, row, kind):
     path = local_path(root,relative)
     if path.stat().st_size > 16*1024**2:
         raise ValueError("stale")
-    raw = path.read_bytes()
+    raw = read_stable_bytes(path,limit=16*1024**2)
     if hashlib.sha256(raw).hexdigest() != row[kind+"_hash"]:
         raise ValueError("stale")
     return raw
+
+
+def wav_path(name):
+    name = clip_path(name)
+    return name if name.lower().endswith(".wav") else name+".wav"
+
+
+def export_batch(folder, doc):
+    rows, revision = doc["rows"], doc["revision"]
+    if (type(revision) is not int or revision < 0 or len(rows) != doc["count"]
+            or not 1 <= len(rows) <= 500 or not all(row.get("take") for row in rows)):
+        raise ValueError("incomplete")
+    paths = [wav_path(row["path"]) for row in rows]
+    folded = {name.casefold() for name in paths}
+    if len(folded)!=len(rows) or any(parent.as_posix().casefold() in folded
+                                    for name in paths for parent in Path(name).parents):
+        raise ValueError("export_collision")
+    for row,name in zip(rows,paths):
+        parts = row["take_file"].split("/",2)
+        if (len(parts)!=3 or parts[0]!="Output" or parts[2]!=name
+                or not re.fullmatch(r"[0-9]{1,18}",parts[1]) or int(parts[1])>=revision):
+            raise ValueError("stale")
+    parent = local_path(folder,"Exports")
+    parent.mkdir(exist_ok=True)
+    target = local_path(parent,f"DE-{revision}")
+    def verify(directory):
+        names = set()
+        def fail(error):
+            raise error
+        for current,dirs,entries in directory.walk(on_error=fail):
+            for name in dirs:
+                plain(current/name)
+            for name in entries:
+                names.add(plain(current/name).relative_to(directory).as_posix())
+        if names != set(paths):
+            raise ValueError("export_changed")
+        for row,name in zip(rows,paths):
+            data = read_stable_bytes(local_path(directory,name),limit=16*1024**2)
+            if hashlib.sha256(data).hexdigest()!=row["take_hash"]:
+                raise ValueError("export_changed")
+    if target.exists():
+        verify(target)
+    else:
+        size = sum(local_path(folder,row["take_file"]).stat().st_size for row in rows)
+        if shutil.disk_usage(parent).free < size:
+            raise ValueError("export_space")
+        with tempfile.TemporaryDirectory(prefix=".pending-",dir=parent) as tmp:
+            stage = Path(tmp)
+            for row,name in zip(rows,paths):
+                store(local_path(stage,name),read(folder,row,"take"))
+            verify(stage)
+            rename_exclusive(stage,target)
+    return {"folder":str(target),"count":len(rows),"revision":revision}
 
 
 def previous_cue(rows, index, language):
@@ -210,9 +266,7 @@ def process(server, root, doc, i, data):
         if status != 200:
             raise ValueError(take["error"])
         raw = base64.b64decode(take["audio"],validate=True)
-        name = f"Output/{doc['revision']}/{clip_path(row['path'])}"
-        if not name.lower().endswith(".wav"):
-            name += ".wav"
+        name = f"Output/{doc['revision']}/{wav_path(row['path'])}"
         store(local_path(root,name),raw)
         row.update(take=True,take_file=name,take_hash=hashlib.sha256(raw).hexdigest(),
                    delivery=take.get("delivery",direction))
@@ -265,7 +319,7 @@ def action(server, data):
         key = uuid.uuid4().hex
         folder = local_path(root,key)
         folder.mkdir(parents=True)
-        doc = dict(id=key,count=data["count"],locale=locale,backend=backend,revision=0,rows=[],output=str(folder/"Output"),
+        doc = dict(id=key,written_at=now(),count=data["count"],locale=locale,backend=backend,revision=0,rows=[],output=str(folder/"Output"),
                    folder_roles=data.get("folder_roles") is True)
         write_receipt(folder/"project.json",doc,create_only=True)
         return doc
@@ -283,6 +337,8 @@ def action(server, data):
             return doc
         if data.get("revision") != doc["revision"]:
             raise ValueError("stale")
+        if op == "export":
+            return export_batch(folder,doc)
         if op == "add":
             name = clip_path(data["path"])
             if len(rows)>=doc["count"] or any(x["path"].casefold()==name.casefold() for x in rows):
@@ -313,6 +369,10 @@ def action(server, data):
                 raise ValueError("incomplete")
         doc["revision"] += 1
         write_receipt(path,doc)
+        if data.get("compact") is True and op in ("add","process"):
+            position = len(rows)-1 if op=="add" else i
+            return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
+                        locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"))
         return doc
 
 
@@ -320,6 +380,7 @@ def handle(handler, data):
     try:
         result = action(handler.server,data)
     except (KeyError,ValueError,TypeError,OSError,JobLockedError,subprocess.SubprocessError) as exc:
-        code = str(exc) if str(exc) in {"duplicate","stale","voice_length","invalid_path","incomplete"} else "audio_unavailable"
+        code = str(exc) if str(exc) in {"duplicate","stale","voice_length","invalid_path","incomplete",
+                                        "export_changed","export_space","export_collision"} else "audio_unavailable"
         return handler.json({"error":code},409)
     return handler.json(result)

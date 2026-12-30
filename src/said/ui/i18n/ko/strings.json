@@ -718,7 +718,7 @@
   "quick.resume": "일괄 작업 재개",
   "quick.terms": "NLLB · CC BY-NC 4.0 · 이 일괄 작업은 비상업적 용도로만 사용할 수 있습니다. 대사를 열어 독일어를 직접 입력할 수도 있습니다.",
   "quick.path": "기존 모델을 선택하거나 다운로드한 후 확인된 경로를 저장하세요.",
-  "quick.setup": "모델 설정",
+  "quick.setup": "설정 저장 후 계속",
   "quick.autoDevice": "자동 · 마지막으로 음성 합성에 성공한 장치 또는 CPU",
   "quick.auto": "자동",
   "quick.new": "새 일괄 작업",
@@ -788,5 +788,13 @@
   "medium.videoHelp": "다큐멘터리, 보도 영상, 비주얼 노벨 녹화본에도 사용할 수 있습니다. 여러 버전을 만들려면 대상 언어 추가를 여세요.",
   "medium.videoDub": "목소리 더빙",
   "medium.voice": "무음 장면에 목소리 추가",
-  "medium.both": "둘 다"
+  "medium.both": "둘 다",
+  "quick.exportBatch": "현재 녹음 내보내기",
+  "quick.exporting": "파일 확인 중…",
+  "quick.exportSpace": "저장 공간을 확보한 후 다시 시도하세요.",
+  "quick.exportChanged": "출력 폴더가 변경되었습니다. 덮어쓴 파일은 없습니다.",
+  "quick.exportCollision": "출력 경로가 충돌합니다. 파일 이름을 확인하세요.",
+  "quick.exportStale": "프로젝트 또는 녹음이 변경되었습니다. 일괄 작업을 다시 열고 파일을 확인하세요.",
+  "quick.exportFailed": "내보내지 못했습니다. 파일, 여유 공간 및 쓰기 권한을 확인하세요.",
+  "quick.skipped": "가져오지 않은 파일 · 지원하지 않는 형식"
 }

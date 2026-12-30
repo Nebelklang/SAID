@@ -718,7 +718,7 @@
   "quick.resume": "继续批处理",
   "quick.terms": "NLLB · CC BY-NC 4.0 · 此批次仅限非商业用途。也可以打开台词并手动输入德语。",
   "quick.path": "选择已有模型或下载模型，然后保存已验证的路径。",
-  "quick.setup": "设置模型",
+  "quick.setup": "配置并在保存后继续",
   "quick.autoDevice": "自动 · 上次成功合成语音的设备或 CPU",
   "quick.auto": "自动",
   "quick.new": "新建批次",
@@ -788,5 +788,13 @@
   "medium.videoHelp": "也适用于纪录片、新闻报道和视觉小说录屏。如需制作多个版本，请打开“更多目标语言”。",
   "medium.videoDub": "替换语音",
   "medium.voice": "为无声片段配音",
-  "medium.both": "两者都做"
+  "medium.both": "两者都做",
+  "quick.exportBatch": "导出当前录音",
+  "quick.exporting": "正在检查文件…",
+  "quick.exportSpace": "请释放空间后重试。",
+  "quick.exportChanged": "输出文件夹已更改。未覆盖任何文件。",
+  "quick.exportCollision": "两个输出路径冲突。请检查文件名。",
+  "quick.exportStale": "项目或录音已更改。请重新打开批次并检查文件。",
+  "quick.exportFailed": "导出失败。请检查文件、可用空间和写入权限。",
+  "quick.skipped": "未导入 · 不支持的文件格式"
 }

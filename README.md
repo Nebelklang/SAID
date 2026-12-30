@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a5** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a6** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -124,16 +124,23 @@ in this browser for the current site and takes priority on the next visit.
 
 You can add up to 500 WAV, FLAC, MP3, OGG, M4A or OPUS clips, each 1 to 15
 seconds long and up to 5 MiB. Keep the tab open during processing. If a model
-is missing, choose an existing model or download it in the setup panel, save
-its path, then resume. Local NLLB translation requires confirmation of
+is missing, choose **Set up and resume after saving**. Select an existing
+model or confirm its download, then save the path. SAID retries the paused
+line when the required model is ready. You can also resume manually. Local NLLB translation requires confirmation of
 noncommercial use. You can also enter German text yourself.
 
 Reopen a saved batch under Details. For a partially uploaded batch, reselect
 the same files. SAID checks earlier uploads before continuing. Open a row to
 compare the original and the German take, check timing and pronunciation, or
 change the translation, voice, delivery and effect. Rendering one row leaves
-the others alone. Check the displayed output path before copying takes into
-a game. Output revisions keep the original relative paths and use WAV audio.
+the others alone. The panel lists unsupported files from mixed folders.
+
+When every line has a take, **Start batch** collects the current WAV files in
+a separate folder under `Exports`. A path such as `Guard/line.mp3` becomes
+`Guard/line.mp3.wav`. Check pronunciation and timing before using these files.
+After a correction, choose **Export current takes** to collect the revised
+batch. Earlier exports stay intact. If two names would produce the same path,
+rename one source in a working copy and import the batch again.
 
 ## Which workflow should I try first?
 

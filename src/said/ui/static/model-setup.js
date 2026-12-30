@@ -580,7 +580,7 @@ export function speechPanel(l,render,input=null){
   return panel;
 }
 
-export function modelSetupView({t, request, session, demo}) {
+export function modelSetupView({t, request, session, demo, onSaved}) {
   const l=(de,en)=>document.documentElement.lang==="de"?de:en;
   const size=bytes=>bytes<1e6?Math.ceil(bytes/1000)+" KB":bytes>=1e9?(bytes/1e9).toFixed(2)+" GB":(bytes/1e6).toFixed(1)+" MB";
   const benchmark=benchmarkPanel({request,l,demo,identify:(existing,note)=>{
@@ -1205,6 +1205,8 @@ export function modelSetupView({t, request, session, demo}) {
       if(!which && !payload) signal("stage");
       status.textContent=which||payload?"":t("modelSetup.saved");
       if(!which && !payload) parakeetNote.textContent="";
+      if(onSaved&&!which&&(!payload||payload.texture))
+        queueMicrotask(()=>onSaved(data,payload?.texture));
       if(!which && (!payload || payload.texture)) {
         root.keepPaths();
         restored.hidden=true;

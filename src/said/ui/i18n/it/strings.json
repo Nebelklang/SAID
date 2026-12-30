@@ -718,7 +718,7 @@
   "quick.resume": "Riprendi il lotto",
   "quick.terms": "NLLB · CC BY-NC 4.0 · Solo per uso non commerciale in questo lotto. In alternativa apri la battuta e inserisci il testo tedesco.",
   "quick.path": "Scegli un modello esistente o scaricalo e salva il percorso verificato.",
-  "quick.setup": "Configura modello",
+  "quick.setup": "Configura e riprendi dopo il salvataggio",
   "quick.autoDevice": "Automatico · ultima sintesi riuscita o CPU",
   "quick.auto": "Automatico",
   "quick.new": "Nuovo lotto",
@@ -788,5 +788,13 @@
   "medium.videoHelp": "Anche per documentari, servizi e registrazioni di visual novel. Per più versioni, apri Altre lingue di destinazione.",
   "medium.videoDub": "Doppia le voci",
   "medium.voice": "Dai voce alle scene mute",
-  "medium.both": "Entrambe"
+  "medium.both": "Entrambe",
+  "quick.exportBatch": "Esporta registrazioni attuali",
+  "quick.exporting": "Verifica dei file…",
+  "quick.exportSpace": "Libera spazio e riprova.",
+  "quick.exportChanged": "La cartella di destinazione è cambiata. Nessun file è stato sovrascritto.",
+  "quick.exportCollision": "Due percorsi di destinazione sono in conflitto. Verifica i nomi dei file.",
+  "quick.exportStale": "Il progetto o una registrazione è cambiato. Riapri il lotto e verifica i file.",
+  "quick.exportFailed": "Esportazione non riuscita. Controlla file, spazio e permessi di scrittura.",
+  "quick.skipped": "File non importati · formato non supportato"
 }

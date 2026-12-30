@@ -718,7 +718,7 @@
   "quick.resume": "Reanudar lote",
   "quick.terms": "NLLB · CC BY-NC 4.0 · Solo para uso no comercial en este lote. También puedes abrir la línea y escribir el texto en alemán.",
   "quick.path": "Elige un modelo existente o descárgalo y guarda la ruta verificada.",
-  "quick.setup": "Configurar modelo",
+  "quick.setup": "Configurar y continuar al guardar",
   "quick.autoDevice": "Automático · última síntesis correcta o CPU",
   "quick.auto": "Automático",
   "quick.new": "Nuevo lote",
@@ -788,5 +788,13 @@
   "medium.videoHelp": "También para documentales, reportajes y grabaciones de novelas visuales. Para crear varias versiones, abre Más idiomas de destino.",
   "medium.videoDub": "Doblar voces",
   "medium.voice": "Dar voz a escenas mudas",
-  "medium.both": "Ambas opciones"
+  "medium.both": "Ambas opciones",
+  "quick.exportBatch": "Exportar tomas actuales",
+  "quick.exporting": "Comprobando archivos…",
+  "quick.exportSpace": "Libera espacio y vuelve a intentarlo.",
+  "quick.exportChanged": "La carpeta de salida cambió. No se sobrescribió nada.",
+  "quick.exportCollision": "Dos rutas de salida coinciden. Revisa los nombres de archivo.",
+  "quick.exportStale": "El proyecto o una toma ha cambiado. Vuelve a abrir el lote y revisa los archivos.",
+  "quick.exportFailed": "Error de exportación. Revisa los archivos, el espacio y los permisos de escritura.",
+  "quick.skipped": "Sin importar · formato no compatible"
 }

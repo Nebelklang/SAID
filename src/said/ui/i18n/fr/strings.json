@@ -718,7 +718,7 @@
   "quick.resume": "Reprendre le lot",
   "quick.terms": "NLLB · CC BY-NC 4.0 · Usage non commercial uniquement pour ce lot. Vous pouvez aussi ouvrir la réplique et saisir le texte allemand.",
   "quick.path": "Sélectionnez un modèle existant ou téléchargez-le et enregistrez le chemin vérifié.",
-  "quick.setup": "Configurer le modèle",
+  "quick.setup": "Configurer et reprendre après l’enregistrement",
   "quick.autoDevice": "Auto · dernière synthèse réussie ou processeur",
   "quick.auto": "Automatique",
   "quick.new": "Nouveau lot",
@@ -788,5 +788,13 @@
   "medium.videoHelp": "Convient aussi aux documentaires, reportages et captures de romans visuels. Pour plusieurs versions, ouvrez Autres langues cibles.",
   "medium.videoDub": "Doubler les voix",
   "medium.voice": "Ajouter une voix aux scènes muettes",
-  "medium.both": "Les deux"
+  "medium.both": "Les deux",
+  "quick.exportBatch": "Exporter les prises actuelles",
+  "quick.exporting": "Vérification des fichiers…",
+  "quick.exportSpace": "Libérez de l’espace et réessayez.",
+  "quick.exportChanged": "Le dossier de sortie a changé. Aucun fichier n’a été écrasé.",
+  "quick.exportCollision": "Deux chemins de sortie sont en conflit. Vérifiez les noms des fichiers.",
+  "quick.exportStale": "Le projet ou une prise a changé. Rouvrez le lot et vérifiez les fichiers.",
+  "quick.exportFailed": "Échec de l’exportation. Vérifiez les fichiers, l’espace libre et les droits en écriture.",
+  "quick.skipped": "Fichiers non importés · format non pris en charge"
 }

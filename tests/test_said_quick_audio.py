@@ -226,6 +226,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             first = browser.new_context(locale="fr-CA")
             page = first.new_page()
             page.goto(server.url + "/?boot=" + server.boot)
+            pw.expect(page.locator(".quick-audio")).to_be_visible(timeout=15000)
             pw.expect(page.locator("html")).to_have_attribute("lang","fr")
             pw.expect(page.locator("#language")).to_have_value("auto")
             page.locator("#language").select_option("es")
@@ -260,12 +261,12 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 assert panel.evaluate("el=>el.scrollWidth <= el.clientWidth + 1"), tag
                 assert "quick." not in panel.text_content()
             pw.expect(panel.get_by_text("Stapel starten", exact=True)).to_be_visible()
-            panel.locator("summary").press("Enter")
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             pw.expect(panel.get_by_role("combobox", name="Original", exact=True)).to_be_visible()
-            panel.locator("summary").press("Enter")
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             pw.expect(panel.get_by_role("combobox", name="Original", exact=True)).to_be_hidden()
             device = panel.get_by_role("combobox", name="Ger\u00e4t", exact=True)
-            panel.locator("summary").press("Enter")
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             pw.expect(device).to_have_value("auto")
             device.select_option("vulkan")
             calls = []
@@ -283,7 +284,10 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes(base64.b64decode(clip()))
             panel.locator('input[type="checkbox"]').check()
+            (folder/"Notes.txt").write_text("Production notes",encoding="utf8")
             panel.locator('input[webkitdirectory]').set_input_files(folder)
+            panel.get_by_text("Nicht importiert",exact=False).first.press("Enter")
+            pw.expect(panel.get_by_text("Scene/Notes.txt",exact=True)).to_be_visible()
             page.locator("#language").select_option("es")
             pw.expect(panel.get_by_text("Iniciar lote",exact=True)).to_be_enabled()
             pw.expect(panel.locator("output")).to_contain_text("Guard/b.wav")
@@ -293,7 +297,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(resume).to_be_visible(timeout=15000)
             assert calls == ["vulkan","vulkan"]
             page.reload()
-            panel.locator("summary").press("Enter")
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             projects = panel.locator("details").first.locator("select").last
             pw.expect(projects.locator("option")).to_have_count(2)
             projects.select_option(index=1)
@@ -303,7 +307,12 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(panel.locator("output")).to_contain_text("3 Aufnahmen",timeout=15000)
             assert calls == ["vulkan","vulkan","cpu","cpu"]
             pw.expect(device).to_have_value("cpu")
-            line = panel.locator("details").nth(1)
+            output = panel.locator("code")
+            pw.expect(output).to_contain_text("Exports")
+            initial = Path(output.text_content())
+            assert sorted(p.relative_to(initial).as_posix() for p in initial.rglob("*.wav")) == [
+                "Scene/Guard/a.wav","Scene/Guard/b.wav","Scene/Other/c.wav"]
+            line = panel.locator("details").filter(has=page.locator("summary").filter(has_text="Guard/a.wav"))
             line.locator("summary").press("Enter")
             apply = line.get_by_role("button",name="Originalstimme",exact=False)
             pw.expect(apply).to_contain_text("Guard")
@@ -322,6 +331,11 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             page.locator("#language").select_option("de")
             line.get_by_text("Diese Zeile neu rendern",exact=True).press("Enter")
             pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_enabled()
+            panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren").press("Enter")
+            pw.expect(output).to_contain_text("Exports")
+            revised = Path(output.text_content())
+            assert revised != initial and initial.exists()
+            assert len(list(revised.rglob("*.wav")))==3
             server.disc.picker = False
             page.goto(server.url + "/")
             page.wait_for_url("**/#/models")
@@ -449,3 +463,133 @@ def test_quick_audio_catalogs():
                         "quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
+
+
+def test_complete_export(tmp_path,monkeypatch):
+    from hashlib import sha256
+    root = tmp_path/"project"
+    def take(name,index,raw):
+        relative=f"Output/{index}/{quick.wav_path(name)}"
+        quick.store(root/relative,raw)
+        return dict(path=name,take=True,take_file=relative,take_hash=sha256(raw).hexdigest())
+    first=take("A/line.wav",1,b"first")
+    other=take("B/line.mp3",2,b"second")
+    doc=dict(revision=3,count=2,rows=[first,other])
+    result=quick.export_batch(root,doc)
+    assert quick.export_batch(root,doc)==result
+    initial=Path(result["folder"])
+    assert (initial/"A/line.wav").read_bytes()==b"first"
+    path=initial/"B/line.mp3.wav"
+    assert path.read_bytes()==b"second"
+    path.write_bytes(b"edited")
+    with pytest.raises(ValueError,match="export_changed"):
+        quick.export_batch(root,doc)
+    assert path.read_bytes()==b"edited"
+    doc.update(revision=4,rows=[take("A/line.wav",3,b"new"),other])
+    revised=Path(quick.export_batch(root,doc)["folder"])
+    assert (revised/"A/line.wav").read_bytes()==b"new"
+    assert (revised/"B/line.mp3.wav").read_bytes()==b"second"
+    assert (initial/"A/line.wav").read_bytes()==b"first"
+    doc.update(revision=5)
+    for conflict in ("b/LINE.mp3.wav","B/line.mp3.wav/sub.wav"):
+        with pytest.raises(ValueError,match="export_collision"):
+            quick.export_batch(root,dict(doc,rows=[dict(first,path=conflict),other]))
+    with pytest.raises(ValueError,match="incomplete"):
+        quick.export_batch(root,dict(doc,rows=[first,dict(other,take=False)]))
+    for relative in ("Input/original","Output/5/A/line.wav","Output/1/B/line.mp3.wav"):
+        with pytest.raises(ValueError,match="stale"):
+            quick.export_batch(root,dict(doc,rows=[dict(first,take_file=relative),other]))
+    with monkeypatch.context() as patch:
+        patch.setattr(quick.shutil,"disk_usage",lambda _:SimpleNamespace(free=0))
+        with pytest.raises(ValueError,match="export_space"):
+            quick.export_batch(root,doc)
+    (root/other["take_file"]).write_bytes(b"changed")
+    with pytest.raises(ValueError,match="stale"):
+        quick.export_batch(root,doc)
+    assert set((root/"Exports").iterdir())=={initial,revised}
+
+
+def test_compact_updates_match_reopened_project(tmp_path,monkeypatch):
+    import json
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    job=quick.action(server,dict(action="create",count=12,folder_roles=True,locale="auto",backend="auto"))
+    def apply(op,index,**fields):
+        if op=="process":
+            fields["index"]=index
+        delta=quick.action(server,dict(action=op,id=job["id"],revision=job["revision"],compact=True,**fields))
+        assert delta["index"]==index and "rows" not in delta and delta["revision"]==job["revision"]+1
+        assert delta["id"]==job["id"]
+        job["rows"][index:index+1]=[delta["row"]]
+        job.update({k:delta[k] for k in ("revision","locale","backend")})
+        assert job==quick.action(server,dict(action="open",id=job["id"]))
+        return len(json.dumps(delta))
+    for pos in range(job["count"]):
+        size=apply("add",pos,path=f"Guard/{pos}.wav",audio=clip())
+    assert size*5<len(json.dumps(job))
+    monkeypatch.setattr(quick,"render_preview",lambda *a:(dict(error="model_not_ready"),409))
+    apply("process",4,locale="de",backend="cpu",source="Hallo",target="Hallo")
+    assert job["rows"][4]["issue"]=="model_not_ready"
+
+
+def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
+    import os
+    from said.core import model_setup
+    from said.ui.server import make_server
+    pw = pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles", "ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=model_setup.ModelSetup(tmp_path/"model-setup.json")
+    setup.hardware=model_setup.hardware_advice(SimpleNamespace(gpu_mib=None,gpu_name=None,
+                                                              system="test",physical_cores=2))
+    placeholder=tmp_path/"asr"
+    placeholder.mkdir()
+    for name in model_setup.FASTER_WHISPER_FILES:
+        (placeholder/name).write_bytes(b'{"model_type":"whisper"}' if name=="config.json" else b"fixture")
+    calls=[]
+    def recognize(disc,audio,language):
+        calls.append(language)
+        if setup.settings["asr"]["existing"]!=str(placeholder):
+            raise ValueError("speech_setup")
+        return ("Hallo","de") if language=="auto" else "Hallo"
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(quick,"render_preview",lambda *a:(
+        dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(locale="en-US",viewport={"width":390,"height":844})
+            page.set_default_timeout(10000)
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            panel.locator('input[type="file"]').first.set_input_files(
+                dict(name="line.wav",mimeType="audio/wav",buffer=base64.b64decode(clip())))
+            panel.get_by_text("Start batch",exact=True).click()
+            panel.get_by_text("Set up and resume after saving",exact=True).click()
+            card=page.locator('[data-quick-model="asr"]')
+            pw.expect(card).to_be_visible()
+            assert calls==["auto"]
+            entry=card.locator("input").first
+            save=page.locator(".model-setup button[type=submit].primary").first
+            with page.expect_response(lambda r:r.url.endswith("/api/model-setup") and r.request.method=="POST") as response:
+                save.click()
+            assert response.value.ok
+            pw.expect(save).to_be_enabled()
+            pw.expect(card).to_be_visible()
+            assert calls==["auto"]
+            entry.fill(str(placeholder))
+            save.click()
+            pw.expect(panel.locator("code")).to_contain_text("Exports",timeout=12000)
+            assert calls==["auto","auto","de"]
+            assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==1
+        finally:
+            try:
+                browser.close()
+            finally:
+                server.shutdown()
+                worker.join()

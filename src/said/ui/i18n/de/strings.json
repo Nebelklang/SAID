@@ -718,7 +718,7 @@
   "quick.resume": "Stapel fortsetzen",
   "quick.terms": "NLLB · CC BY-NC 4.0 · Nur für nichtkommerzielle Nutzung in diesem Stapel. Alternativ die Zeile öffnen und Deutsch eintragen.",
   "quick.path": "Vorhandenes Modell auswählen oder herunterladen und den geprüften Pfad speichern.",
-  "quick.setup": "Modell einrichten",
+  "quick.setup": "Einrichten und nach dem Speichern fortsetzen",
   "quick.autoDevice": "Automatisch · letzte erfolgreiche Sprachprobe, sonst CPU",
   "quick.auto": "Automatisch",
   "quick.new": "Neuer Stapel",
@@ -788,5 +788,13 @@
   "medium.videoHelp": "Auch für Dokus, Reportagen und Aufnahmen von Visual Novels. Für mehrere Fassungen „Weitere Zielsprachen“ öffnen.",
   "medium.videoDub": "Stimmen ersetzen",
   "medium.voice": "Stumme Stellen vertonen",
-  "medium.both": "Beides"
+  "medium.both": "Beides",
+  "quick.exportBatch": "Aktuelle Aufnahmen exportieren",
+  "quick.exporting": "Dateien werden geprüft…",
+  "quick.exportSpace": "Speicherplatz freigeben und erneut versuchen.",
+  "quick.exportChanged": "Der Ausgabeordner wurde verändert. Nichts wurde überschrieben.",
+  "quick.exportCollision": "Zwei Ausgabepfade kollidieren. Dateinamen prüfen.",
+  "quick.exportStale": "Projekt oder Aufnahme geändert. Stapel erneut öffnen und Dateien prüfen.",
+  "quick.exportFailed": "Export fehlgeschlagen. Dateien, Speicherplatz und Schreibrechte prüfen.",
+  "quick.skipped": "Nicht importiert · anderes Dateiformat"
 }

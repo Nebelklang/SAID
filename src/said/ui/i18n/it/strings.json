@@ -723,6 +723,7 @@
   "quick.auto": "Automatico",
   "quick.new": "Nuovo lotto",
   "quick.start": "Avvia lotto",
+  "quick.uploadPaused": "Importazione interrotta. Riavvia il lotto per verificare i file salvati e continuare.",
   "quick.changed": "Originale modificato",
   "quick.rejected": "Selezione rifiutata. Verifica percorsi duplicati, dimensioni e formato.",
   "quick.reselect": "Seleziona gli stessi file per riprendere.",

@@ -34,6 +34,23 @@ def clip_path(value):
     return value
 
 
+def selection_plan(entries, count):
+    if not isinstance(entries,list) or len(entries)!=count:
+        raise ValueError("invalid_selection")
+    seen=set()
+    for entry in entries:
+        if not isinstance(entry,dict) or set(entry)!={"path","source_hash"}:
+            raise ValueError("invalid_selection")
+        name=clip_path(entry["path"]).casefold()
+        digest=entry["source_hash"]
+        if not isinstance(digest,str) or not re.fullmatch("[0-9a-f]{64}",digest):
+            raise ValueError("invalid_selection")
+        if name in seen:
+            raise ValueError("duplicate")
+        seen.add(name)
+    return entries
+
+
 def decode(raw):
     if not 0 < len(raw) <= 5*1024**2:
         raise ValueError("voice_length")
@@ -303,8 +320,8 @@ def action(server, data):
                 if stamp.st_size <= 4*1024**2:
                     saved = json.loads(path.read_bytes())
                     rows = saved["rows"]
-                    if rows:
-                        name = clip_path(rows[0]["path"])
+                    if rows or saved.get("selection"):
+                        name = clip_path((rows or saved["selection"])[0]["path"])
                         done = sum(bool(row.get("take")) for row in rows)
                         label = f"{name} · {done}/{saved['count']} · {folder.name[:6]}"
                 projects.append((stamp.st_mtime_ns,folder.name,label))
@@ -316,11 +333,14 @@ def action(server, data):
         if type(data["count"]) is not int or not 1 <= data["count"] <= 500:
             raise ValueError("invalid_count")
         locale, backend = batch_options(data)
+        selection = selection_plan(data["selection"],data["count"]) if "selection" in data else None
         key = uuid.uuid4().hex
         folder = local_path(root,key)
         folder.mkdir(parents=True)
         doc = dict(id=key,written_at=now(),count=data["count"],locale=locale,backend=backend,revision=0,rows=[],output=str(folder/"Output"),
                    folder_roles=data.get("folder_roles") is True)
+        if selection is not None:
+            doc["selection"] = selection
         write_receipt(folder/"project.json",doc,create_only=True)
         return doc
     key = data["id"]
@@ -346,10 +366,13 @@ def action(server, data):
             raw = base64.b64decode(data["audio"],validate=True)
             if not 0 < len(raw) <= 5*1024**2:
                 raise ValueError("voice_length")
+            digest = hashlib.sha256(raw).hexdigest()
+            if "selection" in doc and doc["selection"][len(rows)]!={"path":name,"source_hash":digest}:
+                raise ValueError("selection_changed")
             relative = "Input/"+uuid.uuid4().hex
             store(local_path(folder,relative),raw)
             role = Path(name).parent.name if doc.get("folder_roles") else ""
-            rows.append(dict(path=name,source_file=relative,source_hash=hashlib.sha256(raw).hexdigest(),
+            rows.append(dict(path=name,source_file=relative,source_hash=digest,
                              role=role if len(role)<=80 and role.isprintable() else ""))
         else:
             i = data["index"]
@@ -367,6 +390,8 @@ def action(server, data):
                     process(server,folder,doc,i,data)
             else:
                 raise ValueError("incomplete")
+        if len(rows)==doc["count"]:
+            doc.pop("selection",None)
         doc["revision"] += 1
         write_receipt(path,doc)
         if data.get("compact") is True and op in ("add","process"):
@@ -380,7 +405,7 @@ def handle(handler, data):
     try:
         result = action(handler.server,data)
     except (KeyError,ValueError,TypeError,OSError,JobLockedError,subprocess.SubprocessError) as exc:
-        code = str(exc) if str(exc) in {"duplicate","stale","voice_length","invalid_path","incomplete",
+        code = str(exc) if str(exc) in {"duplicate","stale","voice_length","invalid_path","incomplete","selection_changed",
                                         "export_changed","export_space","export_collision"} else "audio_unavailable"
         return handler.json({"error":code},409)
     return handler.json(result)

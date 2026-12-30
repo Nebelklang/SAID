@@ -723,6 +723,7 @@
   "quick.auto": "自动",
   "quick.new": "新建批次",
   "quick.start": "开始批处理",
+  "quick.uploadPaused": "导入中断。请重新启动批处理，检查已保存的文件并继续。",
   "quick.changed": "源文件已更改",
   "quick.rejected": "无法添加所选文件。请检查路径是否重复、文件大小和格式是否符合要求。",
   "quick.reselect": "请选择相同文件以继续。",

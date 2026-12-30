@@ -723,6 +723,7 @@
   "quick.auto": "Automatisch",
   "quick.new": "Neuer Stapel",
   "quick.start": "Stapel starten",
+  "quick.uploadPaused": "Import unterbrochen. Stapel erneut starten, um den gespeicherten Stand zu prüfen und fortzufahren.",
   "quick.changed": "Original geändert",
   "quick.rejected": "Auswahl abgelehnt. Doppelte Pfade, Größe oder Format prüfen.",
   "quick.reselect": "Für die Wiederaufnahme dieselbe Auswahl verwenden.",

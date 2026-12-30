@@ -207,6 +207,31 @@ def test_folder_roles_and_reopen_labels(tmp_path):
         assert projects["labels"][job["id"]].startswith("Scene/Guard/01.wav · 0/2")
 
 
+def test_selection_binds_unfinished_files(tmp_path):
+    import hashlib
+    server = SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(**data):
+        return quick.action(server,data)
+    digest = hashlib.sha256(base64.b64decode(clip())).hexdigest()
+    a,b = [dict(path=n,source_hash=digest) for n in ("A.wav","B.wav")]
+    for invalid in ([a], [a,a], [a,dict(b,path="a.wav")], [a,dict(b,path="../B.wav")],
+                    [a,dict(b,source_hash="x")], [a,dict(b,extra="!")], None):
+        with pytest.raises(ValueError):
+            call(action="create",count=2,selection=invalid)
+    assert not call(action="list")["ids"]
+    key = call(action="create",count=2,selection=[a,b])["id"]
+    assert call(action="list")["labels"][key].startswith("A.wav")
+    call(action="add",id=key,revision=0,path=a["path"],audio=clip())
+    for name,payload in (("C.wav",clip()),("B.wav","AQ==")):
+        with pytest.raises(ValueError,match="selection_changed"):
+            call(action="add",id=key,revision=1,path=name,audio=payload)
+    doc = call(action="open",id=key)
+    assert doc["selection"]==[a,b] and doc["revision"]==1
+    assert len(list((tmp_path/"QuickAudio"/key/"Input").iterdir()))==1
+    done = call(action="add",id=key,revision=1,path="B.wav",audio=clip())
+    assert "selection" not in done and len(done["rows"])==2
+
+
 def test_first_launch_audio_entry(tmp_path, monkeypatch):
     from said.ui.server import make_server
     pw = pytest.importorskip("playwright.sync_api")
@@ -292,10 +317,52 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(panel.get_by_text("Iniciar lote",exact=True)).to_be_enabled()
             pw.expect(panel.locator("output")).to_contain_text("Guard/b.wav")
             page.locator("#language").select_option("de")
-            panel.get_by_text("Stapel starten",exact=True).press("Enter")
+            def interrupt_upload(route):
+                body = route.request.post_data_json
+                if body.get("action")=="add" and body.get("revision")==1:
+                    route.abort()
+                else:
+                    route.continue_()
+            page.route("**/api/quick-audio",interrupt_upload)
+            start = panel.get_by_text("Stapel starten",exact=True)
+            start.press("Enter")
+            pw.expect(start).to_be_enabled(timeout=12000)
+            page.unroute("**/api/quick-audio",interrupt_upload)
+            assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==1
+            page.reload()
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            saved = panel.locator("details").first.locator("select").last
+            pw.expect(saved.locator("option")).to_have_count(2)
+            saved.select_option(index=1)
+            pw.expect(panel.locator("output")).to_contain_text("1 / 3")
+            last = folder/"Other/c.wav"
+            last.write_bytes(b"changed")
+            picker = panel.locator('input[webkitdirectory]')
+            picker.set_input_files(folder)
+            start.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Original geändert: Scene/Other/c.wav")
+            assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==1
+            assert not calls
+            last.write_bytes(base64.b64decode(clip()))
+            picker.set_input_files(folder)
+            def lose_receipt(route):
+                body = route.request.post_data_json
+                if body.get("action")=="add" and body.get("revision")==1:
+                    assert route.fetch().ok
+                    route.abort()
+                else:
+                    route.continue_()
+            page.route("**/api/quick-audio",lose_receipt)
+            start.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Import unterbrochen")
+            page.unroute("**/api/quick-audio",lose_receipt)
+            assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==2
+            assert not calls
+            start.press("Enter")
             resume = panel.get_by_text("Mit CPU fortsetzen",exact=True)
             pw.expect(resume).to_be_visible(timeout=15000)
             assert calls == ["vulkan","vulkan"]
+            assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==3
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             projects = panel.locator("details").first.locator("select").last

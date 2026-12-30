@@ -160,15 +160,34 @@ export function quickAudio(request,t,setupView){
     pendingSetup=null;
     stop=false;cancel.hidden=false;assistance.hidden=true;
     if(files.length){
-      if(!doc){
-        doc=await api({action:"create",count:files.length,backend:device.value,locale:language.value,folder_roles:folderRoles.checked});
-        projects.add(new Option(doc.id,doc.id,true,true));
-      }
-      for(const [index,row] of doc.rows.entries()){
+      const selection=[];
+      for(const [index,{file,path}] of files.entries()){
         if(stop)return;
-        const digest=await crypto.subtle.digest("SHA-256",await files[index].file.arrayBuffer());
-        if(Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("")!==row.source_hash)
-          throw Error(q("changed")+": "+row.path);
+        note.textContent=(index+1)+" / "+files.length+" · "+path;
+        const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+        const source_hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
+        const expected=doc?.selection?.[index]||doc?.rows[index];
+        if(expected&&(expected.path!==path||expected.source_hash!==source_hash)){
+          files=[];flagDraft(panel,false);
+          throw Error(q("changed")+": "+path+" · "+q("again"));
+        }
+        selection.push({path,source_hash});
+      }
+      if(stop)return;
+      if(doc){
+        // A dropped response can leave the server exactly one upload ahead.
+        const saved=await api({action:"open",id:doc.id});
+        const added=saved.rows.length-doc.rows.length;
+        if(saved.id!==doc.id||saved.count!==selection.length||added<0||added>1||
+           saved.revision!==doc.revision+added||saved.rows.some((row,i)=>
+             row.path!==selection[i]?.path||row.source_hash!==selection[i]?.source_hash)||
+           saved.selection?.some((row,i)=>row.path!==selection[i]?.path||row.source_hash!==selection[i]?.source_hash))
+          throw Error(q("exportStale"));
+        doc=saved;
+      }else{
+        doc=await api({action:"create",count:files.length,selection,backend:device.value,locale:language.value,folder_roles:folderRoles.checked});
+        projects.add(new Option(selection[0].path+" · 0/"+doc.count+" · "+doc.id.slice(0,6),doc.id,true,true));
+        folderRoles.disabled=true;
       }
       for(const {file,path} of files.slice(doc.rows.length)){
         if(stop)return;
@@ -179,8 +198,13 @@ export function quickAudio(request,t,setupView){
           reader.onload=()=>ok(reader.result.split(",")[1]);
           reader.readAsDataURL(file);
         });
-        await update("add",{path,audio});
+        try{await update("add",{path,audio});}
+        catch(error){
+          if(error.status===403)throw error;
+          throw Error(q("uploadPaused")+" · "+path);
+        }
       }
+      delete doc.selection;
       files=[];flagDraft(panel,false);
     }
     await renderPending();
@@ -216,7 +240,11 @@ export function quickAudio(request,t,setupView){
       throw Error(q("rejected")+" "+bad.map(x=>x.path).join(", "));
     const sorted=all.sort((a,b)=>a.path.localeCompare(b.path,undefined,{numeric:true}));
     if(doc&&doc.rows.length<doc.count){
-      if(sorted.length!==doc.count||doc.rows.some((row,i)=>row.path!==sorted[i].path)){
+      // Preserve the saved order even if the browser now sorts names differently.
+      const byPath=new Map(sorted.map(entry=>[entry.path,entry]));
+      if(doc.selection&&doc.selection.every(row=>byPath.has(row.path)))
+        sorted.splice(0,doc.count,...doc.selection.map(row=>byPath.get(row.path)));
+      if(sorted.length!==doc.count||(doc.selection||doc.rows).some((row,i)=>row.path!==sorted[i].path)){
         throw Error(q("reselect"));
       }
     }else{projects.value="";doc=null;noncommercial=false;}

@@ -723,6 +723,7 @@
   "quick.auto": "Auto",
   "quick.new": "New batch",
   "quick.start": "Start batch",
+  "quick.uploadPaused": "Import interrupted. Start the batch again to check saved files and resume.",
   "quick.changed": "Source changed",
   "quick.rejected": "Selection rejected. Check duplicate paths, size or format.",
   "quick.reselect": "Select the same files to resume.",

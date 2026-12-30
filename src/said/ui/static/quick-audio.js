@@ -233,6 +233,43 @@ export function quickAudio(request,t,setupView){
     flagDraft(panel,!!files.length);
     note.textContent=files.length+" · "+files.map(x=>x.path).join(", ");
   }
+  // Drafts belong to the open batch only. Never persist dialogue in browser storage.
+  const drafts=new Map();
+  const renderEdited=button(label("renderEdited"),()=>run(async()=>{
+    stop=false;cancel.hidden=false;
+    let current;
+    try{
+      for(const index of [...drafts.keys()].sort((a,b)=>a-b)){
+        if(stop)break;
+        current=index;
+        note.textContent=(index+1)+" / "+doc.count+" · "+doc.rows[index].path;
+        await renderEdit(index,drafts.get(index));
+        if(!doc.rows[index].take)break;
+      }
+    }finally{
+      if(current!==undefined)refreshEdits(current);
+    }
+  }),{hidden:true});
+  async function renderEdit(index,edit){
+    await process(index,{...edit,voice:Number(edit.voice)});
+    drafts.delete(index);
+  }
+  function syncDrafts(){
+    dirty=drafts.size>0;
+    renderEdited.hidden=!dirty;
+    flagDraft(panel,dirty||!!files.length);
+    start.disabled=projects.disabled=dirty;
+    for(const action of rows.querySelectorAll(".role-voice"))action.disabled=dirty;
+    result.hidden=dirty||!doc.rows.every(row=>row.take);
+  }
+  function refreshEdits(index){
+    const expanded=Array.from(rows.children,item=>item.open);
+    syncDrafts();
+    show();
+    expanded.forEach((open,i)=>{if(open)rows.children[i].open=true;});
+    rows.children[index].open=true;
+    rows.children[index].firstChild.focus();
+  }
   async function process(index,edit){
     await update("process",{index,backend:device.value,locale:language.value,noncommercial,...edit});
   }
@@ -251,11 +288,13 @@ export function quickAudio(request,t,setupView){
       note.textContent+=" · "+q("again");
       return;
     }
-    result.hidden=!doc.rows.every(row=>row.take);
+    result.hidden=dirty||!doc.rows.every(row=>row.take);
     const blocked=doc.rows.find(row=>!row.take&&needs[row.issue]);
     if(blocked)help(blocked);
     doc.rows.forEach((row,index)=>{
       const item=el("details",{},el("summary",{},row.path+" · "+(row.language||"?")+" → DE · "+(row.backend?row.backend.toUpperCase()+" · ":"")+(problems[row.issue]?.()||row.issue||row.delivery||"…")));
+      const marker=el("strong",{hidden:!drafts.has(index)}," · ",label("draft"));
+      item.firstChild.append(marker);
       item.ontoggle=()=>{
         if(!item.open||item.childElementCount>1)return;
         const source=el("textarea",{value:row.source||"",maxLength:400});
@@ -286,16 +325,23 @@ export function quickAudio(request,t,setupView){
             catch(error){show();throw error;}
             rows.children[index].open=true;
             rows.children[index].firstChild.focus();
-          }),{hidden:!affected});
+          }),{className:"role-voice",hidden:!affected,disabled:dirty});
+        const fields={source,target,role,voice,effect,direction};
+        const values=()=>Object.fromEntries(Object.entries(fields).map(([key,node])=>[key,node.value]));
+        const initial=values();
+        const draft=drafts.get(index);
+        if(draft)for(const [key,value] of Object.entries(draft))fields[key].value=value;
         const save=button(label("render"),()=>run(async()=>{
-          await process(index,{source:source.value,target:target.value,role:role.value,voice:Number(voice.value),effect:effect.value,direction:direction.value});
-          dirty=false;flagDraft(panel,false);show();
-          rows.children[index].open=true;rows.children[index].firstChild.focus();
+          await renderEdit(index,values());
+          refreshEdits(index);
         }));
-        for(const node of [source,target,role,voice,effect,direction])node.oninput=()=>{
-          resetExport();
-          dirty=true;applyRole.disabled=true;flagDraft(panel,true);start.disabled=projects.disabled=true;
-          for(const other of rows.children)if(other!==item)other.inert=true;
+        const discard=button(label("discard"),()=>{drafts.delete(index);refreshEdits(index);},{hidden:!draft});
+        for(const node of Object.values(fields))node.oninput=()=>{
+          const edit=values();
+          const changed=Object.keys(fields).some(key=>edit[key]!==initial[key]);
+          if(changed)drafts.set(index,edit);else drafts.delete(index);
+          marker.hidden=discard.hidden=!changed;
+          syncDrafts();
         };
         for(const other of [doc.rows[index-1],doc.rows[index+1]]){
           if(other?.source)item.append(el("small",{},other.path+" · "+other.source+" → "+(other.target||"…")));
@@ -305,9 +351,10 @@ export function quickAudio(request,t,setupView){
         item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
           row.previous_file&&play(label("previous"),"previous"),el("audio",{controls:true})),
           field(label("original"),source),field(label("german"),target),
-          el("div",{className:"row"},field(label("role"),role),field(label("voice"),voice),field(label("effect"),effect),field(label("direction"),direction),save,applyRole));
+          el("div",{className:"row"},field(label("role"),role),field(label("voice"),voice),field(label("effect"),effect),field(label("direction"),direction),save,discard,applyRole));
       };
       rows.append(item);
+      if(drafts.has(index))item.open=true;
     });
   }
   async function run(task){
@@ -332,7 +379,7 @@ export function quickAudio(request,t,setupView){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ 500"),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),projects)),note,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),projects)),note,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
     e.preventDefault();

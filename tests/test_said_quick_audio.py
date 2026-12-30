@@ -324,13 +324,60 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert [r["voice"] for r in updated["rows"]] == [0,0,2]
             assert [bool(r.get("previous_file")) for r in updated["rows"]] == [False,True,False]
             target = line.locator("textarea").last
+            second = panel.locator("details").filter(has=page.locator("summary").filter(has_text="Guard/b.wav"))
+            second.locator("summary").press("Enter")
+            other = second.locator("textarea").last
+            original = other.input_value()
+            other.fill("Separater Entwurf")
+            second.locator("select").last.select_option("whisper")
+            pw.expect(second.get_by_role("button",name="Originalstimme")).to_be_disabled()
+            pw.expect(line.locator("summary")).to_be_enabled()
             target.fill("Noch nicht gespeichert")
             page.locator("#language").select_option("fr")
             pw.expect(line.get_by_text("R\u00e9g\u00e9n\u00e9rer cette r\u00e9plique",exact=True)).to_be_visible()
             pw.expect(target).to_have_value("Noch nicht gespeichert")
             page.locator("#language").select_option("de")
             line.get_by_text("Diese Zeile neu rendern",exact=True).press("Enter")
+            pw.expect(line.locator("summary")).to_be_focused()
+            pw.expect(other).to_have_value("Separater Entwurf")
+            pw.expect(second.locator("select").last).to_have_value("whisper")
+            pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_disabled()
+            pw.expect(panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren")).to_be_hidden()
+            pw.expect(projects).to_be_disabled()
+            assert len(calls)==6
+            second.get_by_role("button",name="Änderungen an dieser Zeile verwerfen").press("Enter")
+            pw.expect(second.locator("summary")).to_be_focused()
+            pw.expect(other).to_have_value(original)
+            pw.expect(projects).to_be_enabled()
+            assert len(calls)==6
             pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_enabled()
+            target.fill("Korrektur A")
+            other.fill("Korrektur B")
+            pw.expect(second.locator("summary strong")).to_be_visible()
+            pw.expect(second.locator("summary strong")).to_contain_text("Ungespeichert")
+            assert page.evaluate("!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
+            def interrupt_second(route):
+                body = route.request.post_data_json
+                if body.get("action")=="process" and body.get("index")==1:
+                    route.abort()
+                else:
+                    route.continue_()
+            page.route("**/api/quick-audio",interrupt_second)
+            render_edits = panel.get_by_role("button",name="Geänderte Zeilen neu rendern")
+            render_edits.press("Enter")
+            pw.expect(second.locator("summary")).to_be_focused(timeout=15000)
+            pw.expect(line.locator("summary strong")).to_be_hidden()
+            pw.expect(second.locator("summary strong")).to_be_visible()
+            pw.expect(other).to_have_value("Korrektur B")
+            assert len(calls)==7
+            page.unroute("**/api/quick-audio",interrupt_second)
+            render_edits.press("Enter")
+            pw.expect(second.locator("summary")).to_be_focused(timeout=15000)
+            pw.expect(second.locator("summary strong")).to_be_hidden()
+            assert len(calls)==8
+            latest = quick.action(server,dict(action="open",id=projects.input_value()))
+            assert [r["target"] for r in latest["rows"]] == ["Korrektur A","Korrektur B","Hallo"]
+            assert page.evaluate("window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
             panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren").press("Enter")
             pw.expect(output).to_contain_text("Exports")
             revised = Path(output.text_content())

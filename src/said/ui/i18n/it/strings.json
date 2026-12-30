@@ -764,6 +764,7 @@
   "quick.reviewLines": "Apri una battuta da verificare",
   "quick.notRendered": "Nessuna registrazione",
   "quick.transcriptReview": "Trascrizione incerta · Ascolta l’originale e verifica il testo",
+  "quick.noActivity": "Nessuna attività vocale rilevata · Ascolta l’originale",
   "quick.digitalSilence": "Segnale decodificato silenzioso",
   "quick.awaitingUpload": "Caricamento in attesa",
   "quick.rendered": "Registrazione generata",

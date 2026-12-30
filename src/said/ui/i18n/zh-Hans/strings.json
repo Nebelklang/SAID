@@ -764,6 +764,7 @@
   "quick.reviewLines": "打开待检查的台词",
   "quick.notRendered": "尚未生成录音",
   "quick.transcriptReview": "转录不确定，请听原音并核对文本",
+  "quick.noActivity": "未检测到语音活动，请听原音",
   "quick.digitalSilence": "解码后的信号为静音",
   "quick.awaitingUpload": "等待上传",
   "quick.rendered": "已生成录音",

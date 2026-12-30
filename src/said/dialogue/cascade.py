@@ -169,15 +169,26 @@ def recognize_recording(session, raw, locale):
         if fallback:
             paths.append(Path(fallback)/"model.bin")
         identity = (locale == "auto", tuple((path, stamp(path.stat())) for path in paths))
-        if getattr(session, "_asr_path", None) != identity:
-            session._asr = recognizer(fallback) if locale == "auto" else recognizer()
-            session._asr_path = identity
         with tempfile.TemporaryDirectory(prefix="said-asr-") as folder:
             path = Path(folder)/"cue.wav"
             path.write_bytes(raw)
             window = spoken_reference.pcm_window(path, hashlib.sha256(raw).hexdigest(), {})
             if not .08 <= window.length/window.sample_rate <= 120:
                 raise ValueError("voice_length")
+            if locale == "auto":
+                from .asr_backend import BACKEND
+                from .speech_windows import RATE, islands
+                # Match the standalone recognizer's VAD before loading its large
+                # model. Other formats still need the recognizer's resampling.
+                if BACKEND == "standalone-1":
+                    with wave.open(str(path),"rb") as stream:
+                        if stream.getparams()[:3] == (1,2,RATE):
+                            pcm = stream.readframes(stream.getnframes())
+                            if not islands(pcm,recognizer_defaults=True):
+                                raise ValueError("no_activity")
+            if getattr(session, "_asr_path", None) != identity:
+                session._asr = recognizer(fallback) if locale == "auto" else recognizer()
+                session._asr_path = identity
             job = SimpleNamespace(locale=locale, expected_text_sha256=None, detect_language=True)
             result = session._asr(job, window)
             if not result["text"].strip():

@@ -764,6 +764,7 @@
   "quick.reviewLines": "검토할 대사 열기",
   "quick.notRendered": "녹음 없음",
   "quick.transcriptReview": "받아쓰기가 불확실합니다. 원음을 듣고 텍스트를 확인하세요",
+  "quick.noActivity": "음성 구간이 감지되지 않았습니다. 원음을 들어 보세요",
   "quick.digitalSilence": "디코딩된 신호가 무음입니다",
   "quick.awaitingUpload": "업로드 대기 중",
   "quick.rendered": "음성 생성 완료",

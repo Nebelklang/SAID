@@ -131,6 +131,7 @@ def test_window_and_pronunciation_are_independent(tmp_path,monkeypatch):
 
 
 @pytest.mark.parametrize("reason,issue",[("no_speech","no_speech"),("voice_review","transcript_review"),
+                                          ("no_activity","no_activity"),
                                           ("voice_language","voice_language")])
 def test_unresolved_speech_remains_editable(tmp_path,monkeypatch,reason,issue):
     server = SimpleNamespace(disc=DiscSession(None,tmp_path))
@@ -322,6 +323,36 @@ def test_mixed_translation_languages(tmp_path,monkeypatch):
     assert saved["rows"][3]["issue"]=="model_not_ready" and saved["rows"][3]["source"]=="Salve"
 
 
+def test_auto_activity_precedes_model_and_keeps_quiet_speech(tmp_path,monkeypatch):
+    from said.core import model_setup
+    from said.dialogue import asr_backend, cascade, speech_windows
+    (tmp_path/"model.bin").write_bytes(b"fixture")
+    monkeypatch.setattr(model_setup,"configured_parakeet",lambda:None)
+    monkeypatch.setattr(model_setup,"configured_faster_whisper_directory",lambda:tmp_path)
+    monkeypatch.setattr(asr_backend,"BACKEND","standalone-1")
+    calls=[]
+    def islands(pcm,*,recognizer_defaults):
+        assert recognizer_defaults and len(pcm)==32000
+        return [(0,16000)] if pcm[0]==1 else []
+    monkeypatch.setattr(speech_windows,"islands",islands)
+    def factory(model):
+        calls.append(model)
+        return lambda job,window:dict(text="Wait",language="en",
+            words=[dict(text="Wait",start_sample=0,end_sample=16000)])
+    monkeypatch.setattr(cascade,"recognizer",factory)
+    session=SimpleNamespace()
+    raw=base64.b64decode(clip())
+    quiet=raw[:44]+b"\x01\0"*16000
+    noise=raw[:44]+b"\x02\0"*16000
+    with pytest.raises(ValueError,match="no_activity"):
+        cascade.recognize_recording(session,noise,"auto")
+    assert calls==[]
+    assert cascade.recognize_recording(session,quiet,"auto")==("Wait","en")
+    with pytest.raises(ValueError,match="no_activity"):
+        cascade.recognize_recording(session,noise,"auto")
+    assert calls==[tmp_path]
+
+
 def test_language_confidence(monkeypatch):
     from said.dialogue import local_asr
     fake = SimpleNamespace(language="fr",language_probability=.91)
@@ -335,9 +366,22 @@ def test_language_confidence(monkeypatch):
     assert run("auto")[0].detected_language == "fr"
     with pytest.raises(ValueError,match="voice_language"):
         run("en")
-    fake.language_probability = .2
-    with pytest.raises(ValueError,match="voice_language"):
+    for probability in (.2,float("nan"),1.1):
+        fake.language_probability = probability
+        with pytest.raises(ValueError,match="voice_language"):
+            run("auto")
+    fake.duration_after_vad=0
+    with pytest.raises(ValueError,match="no_activity"):
         run("auto")
+    fake.duration_after_vad=1
+    fake.language_probability=.91
+    weak = SimpleNamespace(**vars(span))
+    engine.model.transcribe=lambda *a,**kw: (iter([span,weak]),fake)
+    for weak.no_speech_prob,weak.avg_logprob in ((.6,0),(.1,-1),(float("nan"),0)):
+        with pytest.raises(ValueError,match="voice_review"):
+            run("auto")
+    weak.no_speech_prob,weak.avg_logprob=.1,-.2
+    assert len(run("auto"))==2
 
 
 def test_direction_is_scoped():
@@ -1042,6 +1086,30 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             pw.expect(share).to_be_enabled()
             pw.expect(share).not_to_be_checked()
+            # A quiet radio line must remain playable and manually correctable.
+            def uncertain(disc,raw,locale):
+                if locale=="auto":
+                    raise ValueError("no_activity")
+                return "Hallo"
+            monkeypatch.setattr(quick,"recognize_recording",uncertain)
+            source_menu.select_option("auto")
+            panel.locator('input[type="file"]').first.set_input_files(wav("radio.wav",source_bytes))
+            start.press("Enter")
+            radio=panel.locator("details").filter(has=page.locator("summary").filter(has_text="radio.wav"))
+            pw.expect(radio.locator("summary")).to_contain_text("Keine Sprachaktivität erkannt")
+            assert download_report()["by_status"]=={"no_activity":1}
+            radio.locator("summary").press("Enter")
+            radio.get_by_role("button",name="A · Original",exact=True).press("Enter")
+            pw.expect(radio.locator("audio")).to_have_attribute("data-kind","source")
+            radio.get_by_label("Originalsprache dieser Zeile").select_option("en")
+            radio.get_by_label("Original",exact=True).fill("Hello")
+            radio.get_by_label("Deutsch",exact=True).fill("Hallo")
+            radio.get_by_text("Diese Zeile neu rendern",exact=True).press("Enter")
+            pw.expect(radio.get_by_role("button",name="B · DE",exact=True)).to_be_visible()
+            corrected=download_report()
+            assert corrected["takes"]==1 and corrected["clips"][0]["source_language"]=="en"
+            assert corrected["clips"][0]["detected_language"] is None
+            panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             def previous_list(route):
                 if route.request.post_data_json["action"]!="list":
                     return route.continue_()

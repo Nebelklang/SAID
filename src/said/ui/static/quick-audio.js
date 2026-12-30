@@ -71,7 +71,7 @@ export function quickAudio(request,t,setupView){
     voice_length:label("length"),
     pronunciation_review:label("pronunciation"),check_failed:label("checkFailed"),
     ending:label("ending"),timing:label("timing"),
-    digital_silence:label("digitalSilence"),no_speech:label("noSpeech"),invalid_reference:label("sample"),
+    no_activity:label("noActivity"),digital_silence:label("digitalSilence"),no_speech:label("noSpeech"),invalid_reference:label("sample"),
     audio_error:label("audio")
   };
   const assistance=el("div",{className:"stack",hidden:true});

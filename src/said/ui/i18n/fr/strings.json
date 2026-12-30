@@ -764,6 +764,7 @@
   "quick.reviewLines": "Ouvrir une réplique à vérifier",
   "quick.notRendered": "Aucune prise",
   "quick.transcriptReview": "Transcription incertaine · Écoutez l’original et vérifiez le texte",
+  "quick.noActivity": "Aucune activité vocale détectée · Écoutez l’original",
   "quick.digitalSilence": "Signal décodé silencieux",
   "quick.awaitingUpload": "Envoi en attente",
   "quick.rendered": "Prise générée",

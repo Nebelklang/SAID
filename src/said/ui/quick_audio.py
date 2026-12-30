@@ -385,7 +385,7 @@ def process(server, root, doc, i, data):
             check_pronunciation(disc,row,raw)
     except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
         row["issue"] = str(error) if str(error) in {
-            "voice_review","voice_length","voice_language","no_speech","digital_silence","speech_setup","translation","translation_consent",
+            "voice_review","voice_length","voice_language","no_speech","no_activity","digital_silence","speech_setup","translation","translation_consent",
             "unsupported_source",
             "model_not_ready","vulkan_unavailable","invalid_reference","invalid_spoken_text",
             "native_render_timeout","preview_unavailable","stale"} else "audio_error"

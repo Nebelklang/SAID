@@ -764,6 +764,7 @@
   "quick.reviewLines": "Zeile zur Prüfung öffnen",
   "quick.notRendered": "Noch keine Aufnahme",
   "quick.transcriptReview": "Transkription unsicher · Original anhören und Text prüfen",
+  "quick.noActivity": "Keine Sprachaktivität erkannt · Original anhören",
   "quick.digitalSilence": "Dekodiertes Signal ist still",
   "quick.awaitingUpload": "Upload ausstehend",
   "quick.rendered": "Aufnahme erstellt",

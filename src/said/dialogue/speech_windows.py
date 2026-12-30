@@ -44,13 +44,14 @@ def dialogue_pcm(pcm, separate):
     return result.tobytes()
 
 
-def islands(pcm):
+def islands(pcm, *, recognizer_defaults=False):
     import numpy as np
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
     audio = np.frombuffer(pcm, dtype="<i2").astype("float32") / 32768
-    options = VadOptions(threshold=.35, min_speech_duration_ms=100,
-                         max_speech_duration_s=12, min_silence_duration_ms=550, speech_pad_ms=0)
+    options = VadOptions() if recognizer_defaults else VadOptions(
+        threshold=.35, min_speech_duration_ms=100, max_speech_duration_s=12,
+        min_silence_duration_ms=550, speech_pad_ms=0)
     return [(v["start"], v["end"]) for v in get_speech_timestamps(audio, options, sampling_rate=RATE)]
 
 

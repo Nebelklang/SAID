@@ -764,6 +764,7 @@
   "quick.reviewLines": "Abrir una línea para revisar",
   "quick.notRendered": "Sin toma",
   "quick.transcriptReview": "Transcripción dudosa · Escucha el original y revisa el texto",
+  "quick.noActivity": "No se detectó actividad de voz · Escucha el original",
   "quick.digitalSilence": "Señal decodificada en silencio",
   "quick.awaitingUpload": "Carga pendiente",
   "quick.rendered": "Toma generada",

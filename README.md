@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a20** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a21** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -166,7 +166,12 @@ Files excluded before project creation are outside the report.
 
 If the decoded signal is entirely silent, SAID skips recognition and keeps
 the original for correction. Quiet recordings still go through recognition.
-No speech detected does not establish that a clip contains only sound effects.
+With automatic language detection, the standalone Faster Whisper adapter
+checks for voice activity before loading the transcription model. If the
+detector finds none, the original stays available to listen to and transcribe
+manually. This can happen with whispers and distorted radio calls as well as
+sound effects. When the recognizer returns both strong and uncertain segments,
+the line is held for review to avoid dubbing a partial transcript.
 
 If a clip is silent, cannot be decoded or is outside the duration limit, open that
 line and choose **Choose corrected audio**. SAID checks the replacement

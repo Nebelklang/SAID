@@ -175,13 +175,16 @@ export function quickAudio(request,t,setupView){
   }
   const review=el("select",{"aria-label":label("reviewLines"),hidden:true});
   const heldLines=el("select",{"aria-label":label("held"),hidden:true});
-  for(const menu of [review,heldLines])menu.onchange=()=>{
-    if(!menu.value)return;
-    const item=rows.children[Number(menu.value)];
-    menu.value="";
+  function openLine(index){
+    const item=rows.children[index];
     item.open=true;
     item.firstChild.focus();
     item.firstChild.scrollIntoView({block:"center"});
+  }
+  for(const menu of [review,heldLines])menu.onchange=()=>{
+    if(!menu.value)return;
+    openLine(Number(menu.value));
+    menu.value="";
   };
   const delivery={auto:label("fromSource"),neutral:label("neutral"),whisper:label("whisper"),
     emphasis:label("emphasis"),joy:label("joy"),sad:label("sad"),fear:label("fear"),anger:label("anger")};
@@ -252,7 +255,7 @@ export function quickAudio(request,t,setupView){
         if(!groups.has(hash))groups.set(hash,{refs:[],clips:[]});
         return groups.get(hash);
       }
-      for(const clip of summary.clips)group(clip.original_hash||clip.source_hash).clips.push(clip);
+      summary.clips.forEach((clip,index)=>group(clip.original_hash||clip.source_hash).clips.push({clip,index}));
       const progress=el("progress",{max:audio.length,value:0,"aria-label":label("compareFolder")});
       output.replaceChildren(progress);
       choose.disabled=true;
@@ -276,18 +279,56 @@ export function quickAudio(request,t,setupView){
         if(current!==generation||!output.isConnected)return;
         let matched=0;
         const differences=el("ul",{}),matches=el("ul",{});
+        const breakdown=new Map(),entries=[];
+        const languageOf=clip=>clip.original_hash&&clip.original_hash!==clip.source_hash
+          ?"replaced":clip.detected_language||"unknown";
+        const names={unknown:label("undetected"),replaced:label("replacedInput"),ambiguous:label("mixedCopies")};
+        const name=code=>names[code]||(()=>sourceName(code));
         for(const {refs,clips} of groups.values()){
-          matched+=Math.min(refs.length,clips.length);
+          const count=Math.min(refs.length,clips.length);
+          matched+=count;
+          // Surplus copies with different results have no unique pairing.
+          const codes=clips.map(({clip})=>languageOf(clip));
+          const ambiguous=count>0&&clips.length>count&&new Set(codes).size>1;
+          const covered=ambiguous?["ambiguous"]:codes.slice(0,count);
+          for(const code of covered)
+            breakdown.set(code,(breakdown.get(code)||0)+(ambiguous?count:1));
           const equal=refs.length===clips.length;
           const item=el("li",{},label("referenceFiles")," × "+refs.length+" · ",label("batchReport")," × "+clips.length);
           for(const path of refs)item.append(el("div",{dir:"auto"},path));
-          for(const clip of clips)item.append(el("div",{dir:"auto"},clip.path," · ",states[clip.status]||label("failed")));
+          if(ambiguous)item.append(el("strong",{},names.ambiguous));
+          for(const {clip,index} of clips){
+            const jump=button(clip.path,()=>{if(!busy&&!dirty&&item.isConnected)openLine(index);},{dir:"auto"});
+            item.append(el("div",{},jump," · ",name(languageOf(clip))," · ",states[clip.status]||label("failed")));
+          }
+          if(refs.length>clips.length)covered.push("missing");
+          if(clips.length>refs.length)covered.push("extra");
+          entries.push({item,covered});
           (equal?matches:differences).append(item);
         }
         const totals=el("p",{},label("byteMatches")," · "+matched+" / "+audio.length," · ",
           label("missingFiles")," · "+(audio.length-matched)," · ",label("extraFiles")," · "+(summary.total-matched));
-        output.replaceChildren(totals,skipped,differences);
-        if(matches.childElementCount)output.append(el("details",{},el("summary",{},label("byteMatches")),matches));
+        const details=el("details",{hidden:!matches.childElementCount},el("summary",{},label("byteMatches")),matches);
+        output.replaceChildren(totals,skipped);
+        {
+          const filter=el("select",{"aria-label":label("compareFolder")},el("option",{value:""},label("allGroups")));
+          if(audio.length>matched)filter.append(el("option",{value:"missing"},label("missingFiles")));
+          if(summary.total>matched)filter.append(el("option",{value:"extra"},label("extraFiles")));
+          const counts=el("ul",{className:"matched-languages"});
+          for(const [code,n] of breakdown){
+            const caption=()=>name(code)()+" · "+n+" / "+audio.length;
+            counts.append(el("li",{},caption));
+            filter.append(el("option",{value:code},caption));
+          }
+          filter.onchange=()=>{
+            for(const {item,covered} of entries)item.hidden=!!filter.value&&!covered.includes(filter.value);
+            details.hidden=!matches.querySelector("li:not([hidden])");
+            details.open=!!filter.value&&!details.hidden;
+          };
+          if(matched)output.append(el("strong",{},label("matchedLanguage")),counts);
+          output.append(filter);
+        }
+        output.append(differences,details);
       }catch{
         if(current===generation)output.replaceChildren(el("p",{},label("failed")));
       }finally{

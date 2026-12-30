@@ -1026,6 +1026,59 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
             worker.join()
 
 
+def check_large_reference_comparison(server,page,panel,tmp_path,pw):
+    # Synthetic saved detections exercise matching and navigation, not ASR quality.
+    from hashlib import sha256
+    reference=tmp_path/"reference-large"
+    reference.mkdir()
+    raw=base64.b64decode(clip())
+    doc=quick.action(server,dict(action="create",count=1548))
+    doc["transcribe_only"]=True
+    folder=tmp_path/"QuickAudio"/doc["id"]
+    for i in range(doc["count"]):
+        data=raw[:-2]+i.to_bytes(2,"little")
+        digest=sha256(data).hexdigest()
+        row=dict(path=f"scene/{i}.wav",source_hash=digest,source="Text",detected_language="en",language="en")
+        if i<621:
+            (reference/f"ref-{i}.wav").write_bytes(data)
+        if i==620:
+            # One file in the reference folder is absent from the batch.
+            row["source_hash"]=sha256(b"unrelated").hexdigest()
+        if i==619:
+            row.update(original_hash=digest,source_hash=sha256(b"replacement").hexdigest())
+        if 600<=i<619:
+            row.pop("detected_language")
+            row.update(source="",issue="no_activity")
+        if 590<=i<600:
+            row.update(detected_language="de",language="de")
+        doc["rows"].append(row)
+    quick.write_receipt(folder/"project.json",doc)
+    page.reload()
+    panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+    panel.locator("details").first.locator("select").last.select_option(doc["id"])
+    report=panel.locator(".batch-report")
+    report.locator("summary").press("Enter",timeout=30000)
+    with page.expect_file_chooser() as picker:
+        report.get_by_role("button",name="Referenzordner vergleichen").press("Enter")
+    picker.value.set_files(reference)
+    result=report.locator(".reference-results")
+    pw.expect(result).to_contain_text("Identische Dateien · 620 / 621",timeout=90000)
+    pw.expect(result).to_contain_text("Fehlen im Stapel · 1 · Zusätzlich im Stapel · 928")
+    pw.expect(result.locator(".matched-languages li")).to_have_text([
+        "Englisch · 590 / 621","Deutsch · 10 / 621","Keine Sprache erkannt · 19 / 621","Original ersetzt · 1 / 621"])
+    select=result.get_by_role("combobox")
+    select.select_option("missing")
+    pw.expect(result).to_contain_text("ref-620.wav")
+    pw.expect(result.get_by_role("button")).to_have_count(0)
+    pw.expect(result.locator("li:visible").filter(has_text="ref-")).to_have_count(1)
+    select.select_option("extra")
+    pw.expect(result.get_by_role("button")).to_have_count(928)
+    select.select_option("replaced")
+    pw.expect(result.get_by_role("button")).to_have_count(1)
+    result.get_by_role("button",name="scene/619.wav",exact=True).press("Enter")
+    pw.expect(panel.locator("summary").filter(has_text="scene/619.wav")).to_be_focused()
+
+
 def test_first_launch_audio_entry(tmp_path, monkeypatch):
     from said.ui.server import make_server
     pw = pytest.importorskip("playwright.sync_api")
@@ -1641,6 +1694,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             compare_folder(True)
             pw.expect(comparison).to_contain_text("Identische Dateien · 1 / 2")
             pw.expect(comparison).to_contain_text("Fehlen im Stapel · 1 · Zusätzlich im Stapel · 1")
+            counts=comparison.locator(".matched-languages")
+            pw.expect(counts).to_have_text("Keine Sprache erkannt · 1 / 2")
             pw.expect(comparison).to_contain_text("Manuell übersprungen")
             pw.expect(comparison).to_contain_text("speech.wav")
             pw.expect(comparison).to_contain_text("anderes Dateiformat · 1")
@@ -1650,6 +1705,13 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             page.set_viewport_size({"width":1280,"height":800})
             compare_folder(False)
             pw.expect(comparison).to_contain_text("Identische Dateien · 2 / 2")
+            pw.expect(counts.locator("li")).to_have_text(["Keine Sprache erkannt · 1 / 2","Deutsch · 1 / 2"])
+            picker_language=comparison.get_by_role("combobox")
+            picker_language.select_option("de")
+            pw.expect(comparison.get_by_role("button",name="radio.wav")).to_have_count(0)
+            comparison.get_by_role("button",name="speech.wav").press("Enter")
+            pw.expect(panel.locator("summary").filter(has_text="speech.wav").last).to_be_focused()
+            picker_language.select_option("")
             comparison.locator("summary").press("Enter")
             pw.expect(comparison).to_contain_text("renamed.wav")
             assert comparison.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
@@ -1696,7 +1758,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert corrected["clips"][0]["detected_language"] is None
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             # Analysis is explicit and keeps going after an unrecognizable clip.
-            monkeypatch.setattr(quick,"recognize_recording",lambda *a:("Bridge","en"))
+            detections=iter([("Bridge","en"),("Brücke","de")])
+            monkeypatch.setattr(quick,"recognize_recording",lambda *a:next(detections))
             individual.set_input_files([wav("first.wav",source_bytes),wav("bad.wav",b"bad"),wav("last.wav",source_bytes)])
             scan=panel.get_by_role("button",name="Nur transkribieren",exact=True)
             pw.expect(scan).to_be_enabled()
@@ -1708,7 +1771,18 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert analysis["review"]==1 and analysis["transcripts"]==2
             assert analysis["takes"]==0 and analysis["verified_export"] is None
             assert "Bridge" not in json.dumps(analysis)
-            assert calls==before_scan and analysis["detected_languages"]=={"en":2}
+            assert calls==before_scan and analysis["detected_languages"]=={"en":1,"de":1}
+            # Two identical inputs have conflicting detection results. One
+            # matching reference cannot establish which result to count.
+            (reference/"empty.wav").unlink()
+            compare_folder(True)
+            pw.expect(counts).to_have_text("Kopien nicht eindeutig zuordenbar · 1 / 2")
+            picker_language.select_option("ambiguous")
+            pw.expect(comparison.get_by_role("button")).to_have_count(2)
+            (reference/"duplicate.WAV").write_bytes(source_bytes)
+            compare_folder(False)
+            pw.expect(counts.locator("li")).to_have_text(["Englisch · 1 / 2","Deutsch · 1 / 2"])
+            assert download_report()==analysis
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             # A bare filename shared across two roles cannot identify the missing path.
             import hashlib
@@ -1741,6 +1815,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             projects.select_option(shared_id)
             pw.expect(share).to_be_checked()
             page.unroute("**/api/quick-audio",previous_list)
+            check_large_reference_comparison(server,page,panel,tmp_path,pw)
             server.disc.picker = False
             page.goto(server.url + "/")
             page.wait_for_url("**/#/models")

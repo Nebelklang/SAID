@@ -1940,7 +1940,34 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert download_report()==analysis
             pending=panel.get_by_role("combobox",name="Offene Zeilen nach erkannter Sprache")
             pending.select_option("en")
-            apply_language=panel.get_by_role("button",name="Andere und unklare zurückstellen · 2")
+            unknown=panel.get_by_role("checkbox",name="Auch ohne erkannte Sprache zurückstellen · 1")
+            pw.expect(unknown).not_to_be_checked()
+            hold_one=panel.get_by_role("button",name="Auswahl zurückstellen · 1")
+            hold_one.click()
+            undo_one=panel.get_by_role("button",name="Sprachauswahl aufheben · 1")
+            pw.expect(undo_one).to_be_visible()
+            assert download_report()["by_status"]=={"transcribed":1,"language_hold":1,"audio_error":1}
+            undo_one.click()
+            pw.expect(pending).to_be_visible()
+            analysis=analysis|{"revision":analysis["revision"]+2}
+            assert download_report()==analysis
+            pending.select_option("en")
+            unknown.press("Space")
+            apply_language=panel.get_by_role("button",name="Auswahl zurückstellen · 2")
+            inspect_holds=panel.get_by_role("combobox",name="Vor dem Zurückstellen prüfen")
+            options=inspect_holds.locator("option")
+            pw.expect(options).to_have_count(3)
+            pw.expect(options.nth(1)).to_contain_text("bad.wav · Keine Sprache erkannt · Audio und FFmpeg prüfen")
+            pw.expect(options.nth(2)).to_contain_text("last.wav · Deutsch")
+            pending.select_option("de")
+            pw.expect(options.nth(2)).to_contain_text("first.wav · Englisch")
+            pending.select_option("")
+            pw.expect(inspect_holds).to_be_hidden()
+            pending.select_option("en")
+            inspect_holds.focus()
+            inspect_holds.press("ArrowDown")
+            pw.expect(panel.locator("summary:focus")).to_contain_text("bad.wav")
+            assert download_report()==analysis
             apply_language.press("Enter")
             pw.expect(start).to_be_focused()
             grouped=download_report()
@@ -2166,6 +2193,11 @@ def test_language_holds_are_atomic_and_only_apply_to_pending_lines(tmp_path,monk
         with pytest.raises(ValueError):
             call("language_holds",**(fields|invalid))
     assert call("open",id=key)==doc
+    for changes in (dict(keep_unknown=1),dict(keep_unknown=True),
+                    dict(keep_unknown=True,language="zz"),dict(keep_unknown=True,count=1,revision=4)):
+        with pytest.raises(ValueError):
+            call("language_holds",**(fields|changes))
+        assert call("open",id=key)==doc
     chosen=call("language_holds",**fields)
     assert [r.get("held_for_language") for r in chosen["rows"]]==[None,"de","de",None,None]
     processed=[]
@@ -2482,6 +2514,8 @@ def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
             page.set_default_timeout(10000)
             page.goto(server.url+"/?boot="+server.boot)
             panel=page.locator(".quick-audio")
+            # Playwright can inject files into a disabled fieldset during startup.
+            pw.expect(panel.locator('input[type="file"]').first).to_be_enabled()
             panel.locator('input[type="file"]').first.set_input_files(
                 dict(name="line.wav",mimeType="audio/wav",buffer=base64.b64decode(clip())))
             panel.get_by_text("Start batch",exact=True).click()

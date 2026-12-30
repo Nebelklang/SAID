@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a36** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a37** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -180,9 +180,10 @@ remain available for comparison. Start the batch to render pending lines.
 Supplied translations require no automatic translation.
 
 After automatic transcription, use **Pending lines by detected language**
-to choose which language to dub. The button shows how many remaining lines
-will be held, including unidentified clips. Confirm with **Hold other and
-unidentified languages**, then **Start batch**. Existing takes and manually
+to choose which language to dub. Clips with no detected language stay in the
+batch unless you explicitly include them in the hold. **Review before holding**
+lists affected files and errors. Select a file to inspect it before committing
+the change. Confirm with **Hold selection**, then **Start batch**. Existing takes and manually
 held lines stay untouched. A line used as a voice reference cannot be held.
 Use the partial export to save available takes. Restore individual lines or
 use **Undo language selection** to bring back just the group you held.

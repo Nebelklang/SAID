@@ -263,22 +263,23 @@ def queue_voice(row, index):
     row.update(voice=index,issue="voice_pending")
 
 
-def set_language_holds(rows, language, count):
+def set_language_holds(rows, language, count, *, keep_unknown=False):
     """Change one group atomically, retaining individual holds and all renders."""
-    if type(count) is not int or count<1 or not isinstance(language,str):
+    if type(count) is not int or count<1 or not isinstance(language,str) or type(keep_unknown) is not bool:
         raise ValueError("invalid_selection")
     marked = [row for row in rows if row.get("held_for_language")]
     if language:
         pending = [i for i,row in enumerate(rows) if not row.get("take") and not row.get("held")]
-        excluded = {i for i in pending if rows[i].get("detected_language") != language}
-        if marked or len(excluded)!=count or count>=len(pending):
+        detected = {i:rows[i].get("detected_language") for i in pending}
+        excluded = {i for i,code in detected.items() if code != language and (code or not keep_unknown)}
+        if marked or language not in detected.values() or len(excluded)!=count:
             raise ValueError("invalid_selection")
         if any(row.get("voice",i)!=i and row["voice"] in excluded for i,row in enumerate(rows)):
             raise ValueError("voice_in_use")
         for i in excluded:
             rows[i].update(held=True,held_for_language=language)
     else:
-        if len(marked)!=count or any(not row.get("held") or row.get("take") for row in marked):
+        if keep_unknown or len(marked)!=count or any(not row.get("held") or row.get("take") for row in marked):
             raise ValueError("invalid_selection")
         for row in marked:
             row.pop("held")
@@ -783,7 +784,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
@@ -849,7 +850,7 @@ def action(server, data):
         elif op == "language_holds":
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
-            set_language_holds(rows,data["language"],data["count"])
+            set_language_holds(rows,data["language"],data["count"],keep_unknown=data.get("keep_unknown",False))
         elif op == "add":
             name = clip_path(data["path"])
             if len(rows)>=doc["count"] or any(x["path"].casefold()==name.casefold() for x in rows):

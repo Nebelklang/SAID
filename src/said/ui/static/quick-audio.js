@@ -409,7 +409,7 @@ export function quickAudio(request,t,setupView){
     if(!languageNames.has(key))languageNames.set(key,languageName(code==="zh"?"zh-Hans":code)||code);
     return languageNames.get(key);
   }
-  let canGroup=false,canAlternate=false,canSheet=false;
+  let canKeepUnknown=false,canGroup=false,canAlternate=false,canSheet=false;
   const scriptPreview=el("div",{role:"status"});
   function sheetRequest(action,fields={}){
     return api({action,id:doc.id,revision:doc.revision,...fields}).catch(error=>{
@@ -471,12 +471,18 @@ export function quickAudio(request,t,setupView){
     if(!marked.length&&(!counts.size||[...counts.values()].includes(pending.length)))return;
     const select=choice([["",label("chooseDetected")],...[...counts].map(([code,n])=>
       [code,()=>sourceName(code)+" · "+n+" / "+pending.length])]);
-    const amount=()=>marked.length||pending.length-counts.get(select.value);
-    const apply=button(marked.length?()=>q("restoreGroup")+" · "+marked.length:label("holdOthers"),()=>run(async()=>{
+    const unknown=pending.filter(row=>!row.detected_language).length;
+    const include=el("input",{type:"checkbox"});
+    const optional=canKeepUnknown&&!marked.length&&unknown>0;
+    const keepUnknown=()=>optional&&!include.checked;
+    const toggle=el("label",{hidden:true},include," ",label("holdUnknown")," · "+unknown);
+    let count=marked.length;
+    const apply=button(marked.length?()=>q("restoreGroup")+" · "+marked.length:
+      (canKeepUnknown?label("holdSelection"):label("holdOthers")),()=>run(async()=>{
       if(dirty||!apply.isConnected||groupPanel.hidden||(!marked.length&&!select.value))return;
       try{
         doc=await api({action:"language_holds",id:doc.id,revision:doc.revision,
-          language:marked.length?"":select.value,count:amount()});
+          language:marked.length?"":select.value,count,...(keepUnknown()?{keep_unknown:true}:{})});
       }catch(error){
         if(error.body?.error==="voice_in_use")throw Error(q("voiceInUse"));
         throw Error(q("exportStale"));
@@ -487,15 +493,44 @@ export function quickAudio(request,t,setupView){
     }).then(changed=>{
       if(changed)start.focus();
     }),{disabled:!marked.length});
-    select.onchange=()=>{
-      apply.disabled=!select.value;
-      preview.textContent=select.value?" · "+amount():"";
+    const inspect=choice([]);
+    const warning=el("span",{role:"status"},label("voiceInUse"));
+    const affected=field(label("inspectHolds"),inspect);
+    affected.hidden=warning.hidden=true;
+    inspect.onchange=()=>{
+      if(!inspect.value||busy||dirty||!inspect.isConnected)return;
+      openLine(Number(inspect.value));
+      inspect.value="";
+    };
+    select.onchange=include.onchange=()=>{
+      toggle.hidden=!optional||!select.value;
+      const excluded=new Set();
+      if(select.value)doc.rows.forEach((row,index)=>{
+        if(!row.held&&!row.take&&row.detected_language!==select.value&&
+          (row.detected_language||!keepUnknown()))excluded.add(index);
+      });
+      const links=doc.rows.flatMap((row,index)=>
+        row.voice!==index&&excluded.has(row.voice)?[index]:[]);
+      count=excluded.size;
+      warning.hidden=!links.length;
+      affected.hidden=!excluded.size;
+      apply.disabled=!excluded.size||!!links.length;
+      preview.textContent=select.value?" · "+count:"";
+      inspect.replaceChildren(el("option",{value:""},()=>q("files")+" · "+excluded.size),
+        ...links.map(index=>el("option",{value:String(index),dir:"auto"},()=>
+          q("voice")+" · "+doc.rows[index].path+" ← "+doc.rows[doc.rows[index].voice].path)),
+        ...Array.from(excluded,index=>{
+          const row=doc.rows[index];
+          return el("option",{value:String(index),dir:"auto"},()=>
+            [row.path,row.detected_language?sourceName(row.detected_language):q("undetected"),
+              row.issue&&(problems[row.issue]?.()||q("failed"))].filter(Boolean).join(" · "));
+        }));
     };
     const preview=el("span",{});
     apply.append(preview);
     groupPanel.replaceChildren(marked.length?
       el("span",{},label("languageHold")," · ",()=>sourceName(marked[0].held_for_language)):
-      field(label("pendingLanguage"),select),apply);
+      field(label("pendingLanguage"),select),toggle,affected,warning,apply);
     groupPanel.hidden=false;
   }
   const language=choice([["auto",label("auto")]]);
@@ -1184,6 +1219,7 @@ export function quickAudio(request,t,setupView){
     canAlternate=result.alternate_take===true;
     canSheet=result.script_sheet===true;
     canGroup=result.language_holds===true;
+    canKeepUnknown=result.keep_unknown===true;
     serverBatch=result.server_batch===true;
     transcribe.hidden=!serverBatch||result.transcribe_batch!==true;
     if(result.active)return watchBatch(result.active);

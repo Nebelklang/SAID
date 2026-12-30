@@ -389,6 +389,7 @@ export function quickAudio(request,t,setupView){
     for(const entry of linked)doc.rows[entry.index]=entry.row;
     Object.assign(doc,{revision:change.revision,locale:change.locale,backend:change.backend});
   }
+  const uploadHint=()=>doc.selection?q("selectMissing"):q("again");
   async function refreshUpload(selection,optional=false){
     // A dropped response can leave the server exactly one upload ahead.
     let saved;
@@ -410,15 +411,19 @@ export function quickAudio(request,t,setupView){
     pendingSetup=null;
     stop=false;cancel.hidden=false;assistance.hidden=true;
     if(files.length){
-      const selection=[];
+      // Keep the original order even after a lost reply advances the server by one.
+      const offset=doc?doc.count-files.length:0;
+      if(offset<0||offset>(doc?.rows.length||0))throw Error(q("reselect"));
+      const selection=(doc?.selection||doc?.rows||[]).slice(0,offset).map(({path,source_hash})=>({path,source_hash}));
       for(const [index,{file,path}] of files.entries()){
         if(stop)return;
         note.textContent=(index+1)+" / "+files.length+" · "+path;
         const source_hash=await audioHash(file);
-        const expected=doc?.selection?.[index]||doc?.rows[index];
+        const expected=doc?.selection?.[offset+index]||doc?.rows[offset+index];
         if(expected&&(expected.path!==path||expected.source_hash!==source_hash)){
           files=[];flagDraft(panel,false);
-          throw Error(q("changed")+": "+path+" · "+q("again"));
+          show();
+          throw Error(q("changed")+": "+path+" · "+uploadHint());
         }
         selection.push({path,source_hash});
       }
@@ -430,7 +435,7 @@ export function quickAudio(request,t,setupView){
         projects.add(new Option(selection[0].path+" · 0/"+doc.count+" · "+doc.id.slice(0,6),doc.id,true,true));
         updateFolderOptions();
       }
-      for(const {file,path} of files.slice(doc.rows.length)){
+      for(const {file,path} of files.slice(doc.rows.length-offset)){
         if(stop){
           showReport();
           note.textContent=doc.rows.length+" / "+doc.count;
@@ -534,10 +539,26 @@ export function quickAudio(request,t,setupView){
     const sorted=all.sort((a,b)=>a.path.localeCompare(b.path,undefined,{numeric:true}));
     if(doc&&doc.rows.length<doc.count){
       // Preserve the saved order even if the browser now sorts names differently.
-      const byPath=new Map(sorted.map(entry=>[entry.path,entry]));
-      if(doc.selection&&doc.selection.every(row=>byPath.has(row.path)))
-        sorted.splice(0,doc.count,...doc.selection.map(row=>byPath.get(row.path)));
-      if(sorted.length!==doc.count||(doc.selection||doc.rows).some((row,i)=>row.path!==sorted[i].path)){
+      if(doc.selection){
+        const missing=doc.selection.slice(doc.rows.length);
+        const plan=sorted.length===doc.count?doc.selection:missing;
+        if(sorted.length!==plan.length)throw Error(q("selectMissing"));
+        const byPath=new Map(sorted.map(entry=>[entry.path,entry]));
+        const direct=plan.every(row=>byPath.has(row.path));
+        const basename=path=>path.split("/").pop();
+        // Individual file pickers omit folders. Only restore unambiguous original paths.
+        if(!direct){
+          const counts=new Map();
+          for(const row of doc.selection){
+            const name=basename(row.path).toLowerCase();
+            counts.set(name,(counts.get(name)||0)+1);
+          }
+          if(sorted.some(entry=>entry.path.includes("/"))||
+             plan.some(({path})=>!byPath.has(basename(path))||counts.get(basename(path).toLowerCase())!==1))
+            throw Error(q("reselect"));
+        }
+        sorted.splice(0,sorted.length,...plan.map(({path})=>({path,file:byPath.get(direct?path:basename(path)).file})));
+      }else if(sorted.length!==doc.count||doc.rows.some((row,i)=>row.path!==sorted[i].path)){
         throw Error(q("reselect"));
       }
     }else{
@@ -548,6 +569,7 @@ export function quickAudio(request,t,setupView){
     if(!files.length)clearSkipped();
     report.hidden=true;
     files=sorted;
+    missingList.hidden=true;
     if(rejected.length){
       excluded.hidden=false;
       excluded.open=true;
@@ -648,6 +670,8 @@ export function quickAudio(request,t,setupView){
     }
     updateFolderOptions();
     report.hidden=true;
+    missingList.hidden=true;
+    missingList.replaceChildren();
     if(!doc){note.textContent="";return;}
     if(!dirty)showReport();
     if(doc.rows.length&&projects.selectedIndex>0)
@@ -655,8 +679,17 @@ export function quickAudio(request,t,setupView){
     const count=doc.rows.filter(x=>x.take).length;
     const incomplete=doc.rows.length<doc.count;
     note.replaceChildren(el("span",{},doc.rows.length+" / "+doc.count+" · ",
-      ()=>q("takes",{count})," · "+doc.output,incomplete&&[" · ",label("again")]));
-    if(incomplete)return;
+      ()=>q("takes",{count})," · "+doc.output,incomplete&&[" · ",uploadHint]));
+    if(incomplete){
+      if(doc.selection){
+        const missing=doc.selection.slice(doc.rows.length);
+        missingList.open=false;
+        missingList.replaceChildren(el("summary",{},label("missingInputs")," · "+missing.length),
+          el("ol",{},missing.map(row=>el("li",{dir:"auto"},row.path))));
+        missingList.hidden=false;
+      }
+      return;
+    }
     showExport();
     const blocked=doc.rows.find(row=>!row.held&&needs[row.issue]);
     if(blocked)help(blocked);
@@ -802,7 +835,15 @@ export function quickAudio(request,t,setupView){
     busy=true;panel.disabled=true;
     try{await task();}
     catch(error){note.textContent=error.message||q("failed");}
-    finally{if(!files.length)fileList.hidden=true;cancel.hidden=true;panel.disabled=false;busy=false;projects.disabled=dirty||!!files.length;start.disabled=dirty||!offer.hidden||(!files.length&&(!doc||doc.rows.length!==doc.count));}
+    finally{
+      recent.hidden=!recentId||!!doc||!!files.length||dirty||!offer.hidden;
+      if(!files.length)fileList.hidden=true;
+      cancel.hidden=true;
+      panel.disabled=false;
+      busy=false;
+      projects.disabled=dirty||!!files.length;
+      start.disabled=dirty||!offer.hidden||(!files.length&&(!doc||doc.rows.length!==doc.count));
+    }
   }
   projects.onchange=()=>run(async()=>{
     try{doc=projects.value?await api({action:"open",id:projects.value}):null;}
@@ -814,7 +855,28 @@ export function quickAudio(request,t,setupView){
     language.value=doc?.locale||"auto";
     device.value=doc?.backend||"auto";
     show();
+    if(!doc&&projects.options.length>1){
+      const saved=await api({action:"list"});
+      showRecent(saved);
+    }
   });
+  const missingList=el("details",{hidden:true,className:"missing-inputs"});
+  let recentId;
+  const recent=el("div",{className:"row",hidden:true});
+  function showRecent(saved){
+    recentId=saved.unfinished;
+    recent.replaceChildren();
+    if(!recentId)return;
+    const id=recentId;
+    if(!Array.from(projects.options).some(option=>option.value===id))
+      projects.add(new Option(saved.labels[id],id));
+    recent.append(button(label("openPending"),async()=>{
+      if(busy||dirty||files.length||doc||!offer.hidden)return;
+      projects.value=id;
+      await projects.onchange();
+      if(doc?.id===id)(start.disabled?chooseFiles:start).focus();
+    }),el("span",{dir:"auto"},saved.labels[id]));
+  }
   const chooseFiles=button(label("files"),()=>input.click());
   const capacity=el("span",{},String(maxClips));
   const panel=el("fieldset",{className:"stack quick-audio"},el("legend",{},label("title")),
@@ -823,7 +885,7 @@ export function quickAudio(request,t,setupView){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects)),note,fileList,offer,excluded,report,review,heldLines,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects)),note,recent,missingList,fileList,offer,excluded,report,review,heldLines,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
     e.preventDefault();
@@ -853,6 +915,7 @@ export function quickAudio(request,t,setupView){
       language.append(el("option",{value:code},name));
     }
     for(const id of result.ids)projects.add(new Option(result.labels?.[id]||id,id));
+    showRecent(result);
     if(result.ids.length)note.replaceChildren(el("span",{},()=>q("saved",{count:result.ids.length})));
   });
   const cancel=button(label("stop"),()=>{stop=true;cancel.hidden=true;},{hidden:true});

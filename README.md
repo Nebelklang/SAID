@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a25** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a26** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -152,8 +152,11 @@ You can add up to 2,000 WAV, FLAC, MP3, OGG, M4A or OPUS clips, each 1 to 15
 seconds long and up to 5 MiB. If a folder includes empty or oversized audio
 files or duplicate paths, review the exclusions and choose **Use only eligible
 files** to keep the remaining clips. Cancel to keep your previous selection.
-When resuming an interrupted import, select the same folder again. SAID
-checks the selected originals against the saved batch before continuing.
+After an interruption, **Open unfinished batch** loads the most recently
+modified unfinished batch without starting a render. If an upload stopped,
+expand **Missing files**. Select the original folder again or select all
+missing files together. Individual file names must be unique within the
+batch. For repeated names use the original folder to preserve paths.
 
 Open **Batch report** for a breakdown of the saved selection, including
 pending uploads. **Save report as JSON** records relative clip paths, hashes,
@@ -202,9 +205,10 @@ model or confirm its download, then save the path. SAID retries the paused
 line when the required model is ready. You can also resume manually. Local NLLB translation requires confirmation of
 noncommercial use. You can also enter German text yourself.
 
-Reopen a saved batch under Details. For a partially uploaded batch, reselect
-the same files. New batches check the paths and contents of the entire selection
-before resuming. Older batches can verify only previously uploaded clips.
+Other saved batches remain under Details. New batches match the paths and
+hashes of every reselected file before uploading and retain saved originals.
+Older batches without a selection plan need the entire selection again and
+can verify only previously uploaded clips.
 If an upload loses its reply, start the batch again to check what was saved.
 
 Use **Open a line for review** to jump to a warning or a missing take.

@@ -12,7 +12,7 @@ import tempfile
 import uuid
 import wave
 
-from ..core.jobs import now, project_lock, rename_exclusive, write_receipt, JobLockedError
+from ..core.jobs import now, project_lock, read_json, rename_exclusive, write_receipt, JobLockedError
 from ..review.files import read_stable_bytes
 from ..text.print_translation import SOURCES, source_key
 from ..dialogue.cascade import recognize_recording
@@ -420,6 +420,7 @@ def action(server, data):
     op = data["action"]
     if op == "list":
         projects = []
+        unfinished = set()
         for folder in root.glob("*"):
             if not re.fullmatch("[a-f0-9]{32}",folder.name):
                 continue
@@ -430,18 +431,23 @@ def action(server, data):
                 stamp = path.stat()
                 label = folder.name
                 if stamp.st_size <= 4*1024**2:
-                    saved = json.loads(path.read_bytes())
+                    saved = read_json(path)
                     rows = saved["rows"]
                     if rows or saved.get("selection"):
                         name = clip_path((rows or saved["selection"])[0]["path"])
                         done = sum(bool(row.get("take")) for row in rows)
                         label = f"{name} · {done}/{saved['count']} · {folder.name[:6]}"
+                        if len(rows)<saved["count"] or any(
+                                not row.get("held") and (not row.get("take") or row.get("check_pending")
+                                or row.get("issue")=="speech_setup") for row in rows):
+                            unfinished.add(folder.name)
                 projects.append((stamp.st_mtime_ns,folder.name,label))
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 projects.append((0,folder.name,folder.name))
         projects.sort(reverse=True)
         from ..dialogue.nemo_asr import LANGUAGES
         return {"max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
+                "unfinished":next((key for _,key,_ in projects if key in unfinished),None),
                 "source_languages":list(SOURCE_LANGUAGES),"parakeet_languages":sorted(LANGUAGES)}
     if op == "create":
         if type(data["count"]) is not int or not 1 <= data["count"] <= MAX_CLIPS:
@@ -553,7 +559,9 @@ def action(server, data):
         if len(rows)==doc["count"]:
             doc.pop("selection",None)
         doc["revision"] += 1
-        write_receipt(path,doc,full_snapshot=True)
+        # A concurrent batch listing may briefly hold the receipt on Windows.
+        # Retry the atomic replacement only, never the upload or render.
+        write_receipt(path,doc,full_snapshot=True,replace_wait=0.25)
         if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold"):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],

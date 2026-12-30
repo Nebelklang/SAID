@@ -650,6 +650,53 @@ def test_large_selection_resume_and_limit(tmp_path):
         call(action="export",id=key,revision=1)
 
 
+def test_quick_upload_retries_only_the_receipt_on_windows_reader_conflict(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    key=quick.action(server,dict(action="create",count=2))["id"]
+    folder=tmp_path/"QuickAudio"/key
+    receipt=folder/"project.json"
+    replace=quick.os.replace
+    attempts=[]
+    def reader(source,target):
+        if target==receipt:
+            attempts.append(source)
+            if len(attempts)==1:
+                error=PermissionError("receipt in use")
+                error.winerror=5
+                raise error
+        return replace(source,target)
+    monkeypatch.setattr(quick.os,"replace",reader)
+    saved=quick.action(server,dict(action="add",id=key,revision=0,path="A.wav",audio=clip()))
+    assert len(attempts)==2 and attempts[0]==attempts[1]
+    assert saved["revision"]==1 and len(saved["rows"])==1
+    assert len(list((folder/"Input").iterdir()))==1
+    assert quick.action(server,dict(action="open",id=key))==saved
+
+
+def test_recent_unfinished_ignores_finished_and_held_batches(tmp_path):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    def create(name):
+        key=call("create",count=1)["id"]
+        return call("add",id=key,revision=0,path=name,audio=clip())
+    older=create("first.wav")
+    newer=create("later.wav")
+    def save(doc,**state):
+        doc["rows"][0].update(state)
+        quick.write_receipt(tmp_path/"QuickAudio"/doc["id"]/"project.json",doc)
+    save(newer,held=True)
+    assert call("list")["unfinished"]==older["id"]
+    save(older,take=True)
+    assert call("list")["unfinished"] is None
+    save(older,check_pending=True)
+    assert call("list")["unfinished"]==older["id"]
+    save(older,check_pending=False,issue="speech_setup")
+    assert call("list")["unfinished"]==older["id"]
+    save(older,issue="")
+    assert call("list")["unfinished"] is None
+
+
 def test_selection_binds_unfinished_files(tmp_path):
     import hashlib
     server = SimpleNamespace(disc=DiscSession(None,tmp_path))
@@ -664,6 +711,7 @@ def test_selection_binds_unfinished_files(tmp_path):
     assert not call(action="list")["ids"]
     key = call(action="create",count=2,selection=[a,b])["id"]
     assert call(action="list")["labels"][key].startswith("A.wav")
+    assert call(action="list")["unfinished"]==key
     call(action="add",id=key,revision=0,path=a["path"],audio=clip())
     for name,payload in (("C.wav",clip()),("B.wav","AQ==")):
         with pytest.raises(ValueError,match="selection_changed"):
@@ -824,8 +872,16 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             saved = panel.locator("details").first.locator("select").last
             pw.expect(saved.locator("option")).to_have_count(2)
-            saved.select_option(index=1)
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            recent=panel.get_by_role("button",name="Offenen Stapel laden")
+            recent.press("Enter")
+            pw.expect(panel.get_by_role("button",name="Dateien",exact=True)).to_be_focused()
+            pw.expect(recent).to_be_hidden()
             pw.expect(panel.locator("output")).to_contain_text("1 / 3")
+            missing=panel.locator(".missing-inputs")
+            missing.locator("summary").press("Enter")
+            pw.expect(missing.locator("li")).to_have_text(["Scene/Guard/b.wav","Scene/Other/c.wav"])
+            assert not calls
             report = panel.locator(".batch-report")
             def download_report():
                 if not report.evaluate("node=>node.open"):
@@ -853,8 +909,15 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(panel.locator("output")).to_contain_text("Original geändert: Scene/Other/c.wav")
             assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==1
             assert not calls
+            # A flat file picker can restore unique original names, never a changed file.
+            individual=panel.locator('input[type="file"]').first
+            individual.set_input_files([last,folder/"Guard/b.wav"])
+            start.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Original geändert: Scene/Other/c.wav")
+            assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==1
             last.write_bytes(base64.b64decode(clip()))
-            picker.set_input_files(folder)
+            individual.set_input_files([last,folder/"Guard/b.wav"])
+            pw.expect(missing).to_be_hidden()
             def lose_receipt(route):
                 body = route.request.post_data_json
                 if body.get("action")=="add" and body.get("revision")==1:
@@ -898,8 +961,10 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             projects = panel.locator("details").first.locator("select").last
             pw.expect(projects.locator("option")).to_have_count(2)
-            projects.select_option(index=1)
+            recent.click()
+            pw.expect(start).to_be_focused()
             pw.expect(resume).to_be_visible()
+            assert calls==["vulkan","vulkan"]
             pw.expect(device).to_have_value("vulkan")
             resume.press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("3 Aufnahmen",timeout=15000)
@@ -1303,18 +1368,33 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert "held" not in corrected["by_status"]
             assert corrected["clips"][0]["detected_language"] is None
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
+            # A bare filename shared across two roles cannot identify the missing path.
+            import hashlib
+            plan=[dict(path=f"Actors/{role}/line.wav",source_hash=hashlib.sha256(source_bytes).hexdigest())
+                  for role in ("A","B")]
+            created=quick.action(server,dict(action="create",selection=plan,count=2))
+            quick.action(server,dict(action="add",id=created["id"],revision=0,
+                                     path=plan[0]["path"],audio=base64.b64encode(source_bytes).decode()))
+            page.reload()
+            recent.click()
+            pw.expect(missing.locator("summary")).to_contain_text("Fehlende Dateien · 1")
+            individual.set_input_files([wav("line.wav",source_bytes)])
+            pw.expect(panel.locator("output")).to_contain_text("dieselbe Auswahl")
+            pw.expect(start).to_be_disabled()
+            assert quick.action(server,dict(action="open",id=created["id"]))["revision"]==1
             def previous_list(route):
                 if route.request.post_data_json["action"]!="list":
                     return route.continue_()
                 response=route.fetch()
                 data=response.json()
-                for key in ("source_languages","parakeet_languages"):
+                for key in ("source_languages","parakeet_languages","unfinished"):
                     data.pop(key)
                 route.fulfill(response=response,json=data)
             page.route("**/api/quick-audio",previous_list)
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             pw.expect(source_menu.locator("option")).to_have_count(12)
+            pw.expect(recent).to_have_count(0)
             projects.select_option(shared_id)
             pw.expect(share).to_be_checked()
             page.unroute("**/api/quick-audio",previous_list)

@@ -77,12 +77,15 @@ def ensure_runtime(root, backend="cpu"):
         materialize(root, source)
         flags = [f"-DENGINE_ENABLE_{kind.upper()}={'ON' if backend == kind else 'OFF'}"
                  for kind in ("cuda", "hip", "metal", "vulkan")]
+        # Respect a lower build budget on machines shared with other work.
+        budget = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "")
+        jobs = budget if budget in ("1","2","3") else "4"
         with (build / "build.log").open("wb") as log:
             for cmd in ([cmake, "-S", str(source), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release",
                          "-DSPM_ENABLE_SHARED=OFF", "-DAUDIOCPP_DEPLOYMENT_BUILD=OFF", "-DENGINE_ENABLE_LLAMAFILE=OFF",
                          "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=" + str(build / "bin"), *flags],
                         [cmake, "--build", str(build), "--target", "audiocpp_cli", "--config", "Release",
-                         "--parallel", "4"]):
+                         "--parallel", jobs]):
                 if subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode:
                     raise RuntimeError("native_build_failed")
         if revision(backend) != stamp:

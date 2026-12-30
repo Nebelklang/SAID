@@ -62,8 +62,51 @@ def restore(name, data, entry):
     return patched
 
 
+def _reuse_tree(folder, destination, files):
+    """Import only pinned final source bytes from an earlier SAID build."""
+    from ..core.model_setup import _local_path
+    from ..core.pack_catalog import local_files, plain_path
+    from ..review.files import read_stable_bytes
+
+    root = Path(_local_path(folder))
+    plain_path(root, directory=True)
+    checked = {}
+    parents = {root}
+    for name, entry in files.items():
+        path = root / name
+        for parent in path.relative_to(root).parents:
+            if root / parent not in parents:
+                plain_path(root / parent, directory=True)
+                parents.add(root / parent)
+        plain_path(path)
+        data = read_stable_bytes(path, limit=8 << 20).replace(b"\r\n", b"\n")
+        # A patched file must match the final digest, never just the upstream one.
+        if hashlib.sha256(data).hexdigest() != entry[0 if len(entry)==1 else 1]:
+            raise ValueError("upstream_file_changed")
+        checked[name] = data
+    for path in SOURCE.rglob("*"):
+        if path.is_file() and path.name!="upstream.json" and path.suffix!=".patch":
+            checked[path.relative_to(SOURCE).as_posix()] = path.read_bytes()
+    if os.path.lexists(destination):
+        # A retry may find a partially written tree. Never build extra files.
+        for name in local_files(destination):
+            if name not in checked or read_stable_bytes(destination/name, limit=8 << 20)!=checked[name]:
+                raise ValueError("native_source_changed")
+            del checked[name]
+    for name, data in checked.items():
+        target = destination / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        with target.open("xb") as stream:
+            stream.write(data)
+
+
 def materialize(root, destination):
     files = json.loads((SOURCE / "upstream.json").read_bytes())
+    cached = os.getenv("SAID_DRAMA_SOURCE_TREE")
+    if cached:
+        if os.getenv("SAID_DRAMA_SOURCE_ARCHIVE"):
+            raise ValueError("conflicting_source_settings")
+        return _reuse_tree(cached, destination, files)
     # No archive-controlled paths, links, permissions or build commands.
     with tarfile.open(archive(root), "r|gz") as upstream:
         for member in upstream:

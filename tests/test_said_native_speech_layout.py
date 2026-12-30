@@ -10,6 +10,44 @@ import pytest
 from said.native import runtime, speech_layout
 
 
+def test_reuse_verified_native_sources(tmp_path,monkeypatch):
+    import hashlib
+    from said.native import sources
+    def sha(raw):
+        return hashlib.sha256(raw).hexdigest()
+    bundled,old,target=[tmp_path/name for name in ("bundled","old","target")]
+    bundled.mkdir()
+    (old/"src").mkdir(parents=True)
+    (bundled/"upstream.json").write_text(json.dumps({
+        "src/model.cpp":[sha(b"original"),sha(b"patched"),[]],
+        "header.h":[sha(b"header\n")]}))
+    (bundled/"CMakeLists.txt").write_bytes(b"current")
+    (old/"CMakeLists.txt").write_bytes(b"foreign")
+    (old/"tool.exe").write_bytes(b"foreign")
+    (old/"src/model.cpp").write_bytes(b"original")
+    (old/"header.h").write_bytes(b"header\r\n")
+    monkeypatch.setattr(sources,"SOURCE",bundled)
+    monkeypatch.setattr(sources,"archive",lambda _:pytest.fail("unexpected download"))
+    monkeypatch.setenv("SAID_DRAMA_SOURCE_TREE",str(old))
+    monkeypatch.setenv("SAID_DRAMA_SOURCE_ARCHIVE","explicit")
+    with pytest.raises(ValueError,match="conflicting_source_settings"):
+        sources.materialize(tmp_path,target)
+    monkeypatch.delenv("SAID_DRAMA_SOURCE_ARCHIVE")
+    with pytest.raises(ValueError,match="upstream_file_changed"):
+        sources.materialize(tmp_path,target)
+    assert not target.exists()
+    (old/"src/model.cpp").write_bytes(b"patched")
+    sources.materialize(tmp_path,target)
+    assert (target/"CMakeLists.txt").read_bytes()==b"current"
+    assert (target/"header.h").read_bytes()==b"header\n"
+    assert (target/"src/model.cpp").read_bytes()==b"patched"
+    assert not (target/"tool.exe").exists()
+    sources.materialize(tmp_path,target)
+    (target/"extra.cmake").write_bytes(b"unexpected")
+    with pytest.raises(ValueError,match="native_source_changed"):
+        sources.materialize(tmp_path,target)
+
+
 def test_reject_incomplete_speech_metadata(tmp_path):
     model = tmp_path / "short.gguf"
     model.write_bytes(b"GGUF" + (3).to_bytes(4, "little") + (1531).to_bytes(8, "little"))
@@ -77,6 +115,21 @@ def test_native_speech_preview_uses_selected_path(tmp_path, monkeypatch, variant
     result = runtime.render(model, "Test", root=tmp_path,backend=backend)
     assert result["samples"] == 2048 and result["engine"] == "drama3-lowmem"
     assert not list(tmp_path.glob("voice-*"))
+
+
+def test_real_audio_checkpoint():
+    filename = os.getenv("SAID_TEST_Q4_AUDIO")
+    if not filename:
+        pytest.skip("Set SAID_TEST_Q4_AUDIO to a local pinned model")
+    pin = runtime.DRAMA_VARIANTS["q4"]
+    result = runtime.render(Path(filename), "Hallo Welt.", seconds=3, backend="cpu",
+                            threads=2, expected_sha256=pin.sha256)
+    assert result["model_sha256"] == pin.sha256 and result["variant"] == "q4"
+    assert result["engine"] == "drama3-lowmem" and result["backend"] == "cpu"
+    assert 0 < result["frames"] < result["frame_budget"]
+    assert result["samples"] == result["frames"] * 2048
+    assert result["rate"] == 44100
+    assert not result["reached_limit"]
 
 
 def test_real_speech_checkpoint(monkeypatch):

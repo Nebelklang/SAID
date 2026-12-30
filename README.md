@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a28** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a29** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -1007,6 +1007,14 @@ line before using the model. A failed preview never switches models.
 | --- | --- | --- |
 | `q2`, `q3`, `q4`, `q4-compact`, `q4-f32`, `q4-bf16` | SAID checks a pinned source archive, applies Nebelklang's changes and builds the runtime. Install CMake 3.20 or newer and a C++17 compiler first. | Set `SAID_DRAMA_SOURCE_ARCHIVE` to the verified tar.gz. |
 | `q4-speech`, `q5`, `q6`, `q8`, `f16` | On CPU and Vulkan, SAID reads the pinned GGUF directly with Nebelklang's loader, including the embedded codec. | Use the same source archive and compiler as for `q4`. For Vulkan, install the Vulkan SDK with glslc and a compatible graphics driver. |
+
+If you already built the low-memory runtime, you can use its unpacked
+sources offline. Set `SAID_DRAMA_SOURCE_TREE` to the absolute path of the
+previous build's `source` directory instead of setting `SAID_DRAMA_SOURCE_ARCHIVE`.
+SAID checks the final SHA-256 of every required upstream file, including the
+patched files. It supplies its own build configuration and compiles again.
+A mismatch stops the build without downloading anything. To limit compiler
+jobs, set `CMAKE_BUILD_PARALLEL_LEVEL` to 1, 2 or 3. The default is four.
 
 Under **Models > Render speech > Processing device**, choose CPU (default)
 or GPU via Vulkan. The result names the engine and backend. Vulkan can

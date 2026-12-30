@@ -15,13 +15,14 @@ async function collect(entry,prefix,files){
 }
 
 export function quickAudio(request,t,setupView){
-  const q=(key,values={})=>t("quick."+key).replace(/\{(count|role)\}/g,(_,name)=>values[name]);
+  const q=(key,values={})=>t("quick."+key).replace(/\{(count|role|total)\}/g,(_,name)=>values[name]);
   const label=key=>()=>q(key);
   const api=data=>request("/api/quick-audio",data);
   const note=el("output",{role:"status"});
   const exportPath=el("code",{dir:"auto"});
   const exportBatch=button(label("exportBatch"),()=>run(publish));
-  const result=el("div",{className:"row",hidden:true},exportBatch,
+  const partialAction=el("span",{});
+  const result=el("div",{className:"row",hidden:true},exportBatch,partialAction,
     el("span",{"aria-live":"polite"},exportPath));
   let verifiedExport=null;
   function resetExport(){
@@ -29,15 +30,28 @@ export function quickAudio(request,t,setupView){
     result.hidden=true;
     exportPath.textContent="";
   }
-  async function publish(){
+  function showExport(){
+    const total=doc.count,count=doc.rows.filter(row=>row.take).length;
+    result.hidden=dirty||!count||doc.rows.length!==total;
+    exportBatch.hidden=count!==total;
+    partialAction.replaceChildren();
+    if(count&&count<total)
+      partialAction.append(button(()=>q("exportPartial",{count,total}),()=>run(()=>publish(true))));
+  }
+  async function publish(partial=false){
     if(dirty||!doc||result.hidden)return;
+    const takes=doc.rows.filter(row=>row.take),count=takes.length;
+    if(!count||doc.rows.length!==doc.count||partial!==(count<doc.count))return;
     cancel.hidden=true;
     verifiedExport=null;
     exportPath.replaceChildren(el("span",{},label("exporting")));
     try{
-      const data=await api({action:"export",id:doc.id,revision:doc.revision});
-      if(data.revision!==doc.revision||data.count!==doc.count||!data.folder)throw Error();
-      verifiedExport={revision:data.revision,count:data.count};
+      const data=await api({action:partial?"export_partial":"export",id:doc.id,revision:doc.revision,count});
+      if(data.revision!==doc.revision||data.count!==count||!data.folder||
+         !!data.partial!==partial||(partial&&data.total!==doc.count))throw Error();
+      if(!Array.isArray(data.paths)||data.paths.length!==count||
+         data.paths.some((path,i)=>typeof path!=="string"||takes[i].take_file.split("/").slice(2).join("/")!==path))throw Error();
+      verifiedExport={receipt:{revision:data.revision,count},paths:new Map(takes.map((row,i)=>[row,data.paths[i]]))};
       exportPath.textContent=data.folder;
     }catch(error){
       const why={export_space:label("exportSpace"),export_changed:label("exportChanged"),
@@ -175,6 +189,7 @@ export function quickAudio(request,t,setupView){
       if(row?.detected_language)add(languages,row.detected_language);
       return {path:row?.path??doc.selection?.[i]?.path??null,status,
         source_hash:row?.source_hash??doc.selection?.[i]?.source_hash??null,
+        exported_path:verifiedExport?.paths.get(row)??null,
         original_hash:row?.original_hash,detected_language:row?.detected_language??null,
         source_language:row?.language??null,take:!!row?.take,take_hash:row?.take?row.take_hash:null,
         needs_review:!!row&&!!needsReview(row),source_error:!!row?.source_error,
@@ -184,7 +199,9 @@ export function quickAudio(request,t,setupView){
     return {schema:"said.quick_audio.batch.v1",revision:doc.revision,total:doc.count,
       uploaded:doc.rows.length,takes:clips.filter(c=>c.take).length,
       review:clips.filter(c=>c.needs_review).length,by_status:Object.fromEntries(counts),
-      detected_languages:Object.fromEntries(languages),verified_export:verifiedExport,clips};
+      detected_languages:Object.fromEntries(languages),
+      verified_export:verifiedExport?.receipt.count===doc.count?verifiedExport.receipt:null,
+      verified_partial_export:verifiedExport?.receipt.count<doc.count?verifiedExport.receipt:null,clips};
   }
   function showReport(){
     const summary=batchReport(),revision=doc.revision;
@@ -478,7 +495,7 @@ export function quickAudio(request,t,setupView){
     flagDraft(panel,dirty||!!files.length);
     start.disabled=projects.disabled=dirty;
     for(const action of rows.querySelectorAll(".role-voice,.repair-source"))action.disabled=dirty;
-    result.hidden=dirty||!doc.rows.every(row=>row.take);
+    showExport();
     report.hidden=dirty;
   }
   function refreshEdits(index){
@@ -512,7 +529,7 @@ export function quickAudio(request,t,setupView){
     note.replaceChildren(el("span",{},doc.rows.length+" / "+doc.count+" · ",
       ()=>q("takes",{count})," · "+doc.output,incomplete&&[" · ",label("again")]));
     if(incomplete)return;
-    result.hidden=dirty||!doc.rows.every(row=>row.take);
+    showExport();
     const blocked=doc.rows.find(row=>needs[row.issue]);
     if(blocked)help(blocked);
     const flagged=doc.rows.filter(needsReview);

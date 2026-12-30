@@ -831,6 +831,7 @@
   "medium.videoDub": "Stimmen ersetzen",
   "medium.voice": "Stumme Stellen vertonen",
   "medium.both": "Beides",
+  "quick.exportPartial": "Teilexport · {count} von {total} Aufnahmen",
   "quick.exportBatch": "Aktuelle Aufnahmen exportieren",
   "quick.exporting": "Dateien werden geprüft…",
   "quick.exportSpace": "Speicherplatz freigeben und erneut versuchen.",

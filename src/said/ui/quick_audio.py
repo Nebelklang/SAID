@@ -142,10 +142,18 @@ def wav_path(name):
     return name if name.lower().endswith(".wav") else name+".wav"
 
 
-def export_batch(folder, doc):
+def export_batch(folder, doc, *, partial_count=None):
     rows, revision = doc["rows"], doc["revision"]
     if (type(revision) is not int or revision < 0 or len(rows) != doc["count"]
-            or not 1 <= len(rows) <= MAX_CLIPS or not all(row.get("take") for row in rows)):
+            or not 1 <= len(rows) <= MAX_CLIPS):
+        raise ValueError("incomplete")
+    if partial_count is not None:
+        if type(partial_count) is not int or not 0 < partial_count < len(rows):
+            raise ValueError("incomplete")
+        rows = [row for row in rows if row.get("take")]
+        if len(rows) != partial_count:
+            raise ValueError("stale")
+    elif not all(row.get("take") for row in rows):
         raise ValueError("incomplete")
     paths = [wav_path(row["path"]) for row in rows]
     folded = {name.casefold() for name in paths}
@@ -159,7 +167,8 @@ def export_batch(folder, doc):
             raise ValueError("stale")
     parent = local_path(folder,"Exports")
     parent.mkdir(exist_ok=True)
-    target = local_path(parent,f"DE-{revision}")
+    prefix = "DE-partial" if partial_count is not None else "DE"
+    target = local_path(parent,f"{prefix}-{revision}")
     def verify(directory):
         names = set()
         def fail(error):
@@ -187,7 +196,10 @@ def export_batch(folder, doc):
                 store(local_path(stage,name),read(folder,row,"take"))
             verify(stage)
             rename_exclusive(stage,target)
-    return {"folder":str(target),"count":len(rows),"revision":revision}
+    result = {"folder":str(target),"count":len(rows),"revision":revision,"paths":paths}
+    if partial_count is not None:
+        result.update(partial=True,total=doc["count"])
+    return result
 
 
 def previous_cue(rows, index, language):
@@ -453,6 +465,10 @@ def action(server, data):
         linked = []
         if data.get("revision") != doc["revision"]:
             raise ValueError("stale")
+        if op == "export_partial":
+            if type(data.get("count")) is not int:
+                raise ValueError("incomplete")
+            return export_batch(folder,doc,partial_count=data["count"])
         if op == "export":
             return export_batch(folder,doc)
         if op == "add":

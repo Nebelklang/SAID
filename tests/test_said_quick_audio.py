@@ -970,6 +970,22 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             projects.select_option(broken_id)
             pw.expect(report).to_be_visible()
             assert download_report()==partial
+            project_dir = Path(before["output"]).parent
+            assert not (project_dir/"Exports").exists()
+            part_button = panel.get_by_role("button",name="Teilexport · 2 von 3 Aufnahmen")
+            pw.expect(part_button).to_be_visible()
+            part_button.press("Enter")
+            pw.expect(output).to_contain_text("DE-partial-")
+            part_dir = Path(output.text_content())
+            assert {p.name for p in part_dir.iterdir()}=={"a.wav","c.wav"}
+            for i in (0,2):
+                take=before["rows"][i]
+                assert (part_dir/take["path"]).read_bytes()==quick.read(project_dir,take,"take")
+            receipt = download_report()
+            assert receipt["verified_export"] is None
+            assert [r["exported_path"] for r in receipt["clips"]]==["a.wav",None,"c.wav"]
+            assert receipt["verified_partial_export"]=={"count":2,"revision":before["revision"]}
+            assert quick.action(server,dict(action="open",id=broken_id))==before
             broken = panel.locator("details").filter(has=page.locator("summary").filter(has_text="bad.wav"))
             broken.locator("summary").press("Enter")
             repair = broken.get_by_role("button",name="Korrigierte Audiodatei wählen")
@@ -991,12 +1007,19 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             complete = download_report()
             assert complete["verified_export"]=={"count":3,"revision":after["revision"]}
             assert complete["takes"]==3 and complete["detected_languages"]=={"de":3}
+            pw.expect(part_button).to_be_hidden()
+            assert complete["verified_partial_export"] is None
+            assert [r["exported_path"] for r in complete["clips"]]==["a.wav","bad.wav","c.wav"]
+            assert Path(output.text_content())!=part_dir
+            assert {p.name for p in part_dir.iterdir()}=={"a.wav","c.wav"}
             assert complete["clips"][1]["original_hash"]==partial["clips"][1]["source_hash"]
             altered = Path(output.text_content())/"bad.wav"
             altered.write_bytes(b"edited outside")
             panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren").press("Enter")
             pw.expect(output).to_contain_text("Der Ausgabeordner wurde verändert")
-            assert download_report()["verified_export"] is None
+            unverified = download_report()
+            assert unverified["verified_export"] is None
+            assert all(r["exported_path"] is None for r in unverified["clips"])
             assert altered.read_bytes()==b"edited outside"
             assert all(before["rows"][i]==after["rows"][i] for i in (0,2))
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
@@ -1175,7 +1198,7 @@ def test_quick_audio_catalogs():
         assert {k for k in labels if k.startswith("quick.")} == keys, tag
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
-            expected = {"quick.maxClips":["count"],"quick.applyRole":["count","role"], "quick.takes":["count"],
+            expected = {"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"], "quick.takes":["count"],
                         "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
@@ -1201,6 +1224,45 @@ def test_large_batch_export(tmp_path):
         assert result["count"] == len(rows)
         assert {p.relative_to(output).as_posix():p.read_bytes()
                 for p in output.rglob("*.wav")} == expected
+
+
+def test_partial_export_is_explicit_and_verified(tmp_path):
+    import hashlib
+    server = SimpleNamespace(disc=DiscSession(None,tmp_path))
+    key = quick.action(server,dict(action="create",count=3))["id"]
+    root = tmp_path/"QuickAudio"/key
+    def export(action="export_partial",**kwargs):
+        return quick.action(server,dict(action=action,id=key,revision=3,**kwargs))
+    for i,name in enumerate(("A/a.wav","B/a.mp3","broken.wav")):
+        quick.action(server,dict(action="add",id=key,revision=i,path=name,audio=clip()))
+    doc = quick.action(server,dict(action="open",id=key))
+    for i,row in enumerate(doc["rows"][:2]):
+        raw = bytes([i])
+        relative = f"Output/{i}/{quick.wav_path(row['path'])}"
+        quick.store(root/relative,raw)
+        row.update(take=True,take_file=relative,take_hash=hashlib.sha256(raw).hexdigest())
+    quick.write_receipt(root/"project.json",doc)
+    for params in ({},{"count":None},{"count":True},{"count":0},{"count":3},{"count":4}):
+        with pytest.raises(ValueError,match="incomplete"):
+            export(**params)
+    with pytest.raises(ValueError,match="stale"):
+        export(count=1)
+    with pytest.raises(ValueError,match="incomplete"):
+        export("export",count=2)
+    assert not (root/"Exports").exists()
+    result = export(count=2)
+    assert result==export(count=2)
+    assert result["paths"]==["A/a.wav","B/a.mp3.wav"]
+    folder=Path(result["folder"])
+    assert folder==root/"Exports"/"DE-partial-3"
+    assert (folder/"A/a.wav").read_bytes()==bytes([0])
+    edited = folder/"B/a.mp3.wav"
+    assert edited.read_bytes()==bytes([1])
+    edited.write_bytes(b"edited")
+    with pytest.raises(ValueError,match="export_changed"):
+        export(count=2)
+    assert edited.read_bytes()==b"edited"
+    assert quick.action(server,dict(action="open",id=key))==doc
 
 
 def test_complete_export(tmp_path,monkeypatch):

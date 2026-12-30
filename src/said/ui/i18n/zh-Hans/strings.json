@@ -831,6 +831,7 @@
   "medium.videoDub": "替换语音",
   "medium.voice": "为无声片段配音",
   "medium.both": "两者都做",
+  "quick.exportPartial": "部分导出 · 共 {total} 条，导出 {count} 条",
   "quick.exportBatch": "导出当前录音",
   "quick.exporting": "正在检查文件…",
   "quick.exportSpace": "请释放空间后重试。",

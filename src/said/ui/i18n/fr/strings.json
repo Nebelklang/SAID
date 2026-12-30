@@ -831,6 +831,7 @@
   "medium.videoDub": "Doubler les voix",
   "medium.voice": "Ajouter une voix aux scènes muettes",
   "medium.both": "Les deux",
+  "quick.exportPartial": "Export partiel · {count} prises sur {total}",
   "quick.exportBatch": "Exporter les prises actuelles",
   "quick.exporting": "Vérification des fichiers…",
   "quick.exportSpace": "Libérez de l’espace et réessayez.",

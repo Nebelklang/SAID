@@ -831,6 +831,7 @@
   "medium.videoDub": "音声を吹き替える",
   "medium.voice": "無音の場面に声を付ける",
   "medium.both": "両方",
+  "quick.exportPartial": "部分書き出し · 全{total}件中{count}件",
   "quick.exportBatch": "現在のテイクを書き出す",
   "quick.exporting": "ファイルを確認中…",
   "quick.exportSpace": "空き容量を増やして再試行してください。",

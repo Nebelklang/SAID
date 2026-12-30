@@ -831,6 +831,7 @@
   "medium.videoDub": "Doblar voces",
   "medium.voice": "Dar voz a escenas mudas",
   "medium.both": "Ambas opciones",
+  "quick.exportPartial": "Exportación parcial · {count} de {total} tomas",
   "quick.exportBatch": "Exportar tomas actuales",
   "quick.exporting": "Comprobando archivos…",
   "quick.exportSpace": "Libera espacio y vuelve a intentarlo.",

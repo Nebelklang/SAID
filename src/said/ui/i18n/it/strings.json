@@ -831,6 +831,7 @@
   "medium.videoDub": "Doppia le voci",
   "medium.voice": "Dai voce alle scene mute",
   "medium.both": "Entrambe",
+  "quick.exportPartial": "Esportazione parziale · {count} registrazioni su {total}",
   "quick.exportBatch": "Esporta registrazioni attuali",
   "quick.exporting": "Verifica dei file…",
   "quick.exportSpace": "Libera spazio e riprova.",

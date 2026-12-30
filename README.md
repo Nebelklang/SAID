@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a19** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a20** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -209,6 +209,14 @@ and effect. Rendering one row leaves
 the others alone. Use **Render edited lines** to apply several corrections.
 Unrendered drafts stay in the current tab. The panel lists unsupported files
 from mixed folders.
+
+If some clips still need a take, **Partial export** shows how many are
+available. Choose it to copy all current takes, including those with review
+warnings, into `Exports/DE-partial-<revision>`. Missing clips remain in the
+project. Save the batch report to see which clips have takes and check
+`verified_partial_export` for the verified count. Each exported clip lists its relative
+`exported_path` in the report. A partial export always
+requires a click and leaves the full export separate.
 
 When every line has a take, **Start batch** collects the current WAV files in
 a separate folder under `Exports`. A path such as `Guard/line.mp3` becomes

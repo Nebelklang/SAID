@@ -831,6 +831,7 @@
   "medium.videoDub": "Dub voices",
   "medium.voice": "Voice silent scenes",
   "medium.both": "Both",
+  "quick.exportPartial": "Partial export · {count} of {total} takes",
   "quick.exportBatch": "Export current takes",
   "quick.exporting": "Checking files…",
   "quick.exportSpace": "Free up space and retry.",

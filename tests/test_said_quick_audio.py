@@ -836,6 +836,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                     save_report.press("Enter")
                 return json.loads(download.value.path().read_bytes())
             initial_report = download_report()
+            pw.expect(report.locator(".reference-check")).to_have_count(0)
             assert initial_report["uploaded"]==1 and initial_report["total"]==3
             assert initial_report["intake"]==dict(presented=6,selected=3,
                 excluded=dict(empty=1,oversized=1,duplicate=0,unsupported=1))
@@ -846,7 +847,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             report.locator("summary").press("Enter")
             last = folder/"Other/c.wav"
             last.write_bytes(b"changed")
-            picker = panel.locator('input[webkitdirectory]')
+            picker = panel.locator(':scope > .row > input[webkitdirectory]')
             picker.set_input_files(folder)
             start.press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("Original geändert: Scene/Other/c.wav")
@@ -1229,6 +1230,59 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(panel.get_by_role("button",name="Teilexport · 1 von 2 Aufnahmen")).to_be_visible()
             assert held_report["clips"][0]["issue"]=="no_activity"
             assert held_report["clips"][0]["exported_path"] is None
+            # A renamed original still matches. Two copies cannot cover two different clips.
+            reference=tmp_path/"verified"
+            reference.mkdir()
+            (reference/"renamed.wav").write_bytes(source_bytes)
+            (reference/"duplicate.WAV").write_bytes(source_bytes)
+            (reference/"notes.txt").write_text("ignored")
+            compare=report.get_by_role("button",name="Referenzordner vergleichen")
+            comparison=report.locator(".reference-results")
+            def compare_folder(keyboard):
+                with page.expect_file_chooser() as picker:
+                    if keyboard:
+                        compare.press("Enter")
+                    else:
+                        compare.click()
+                picker.value.set_files(reference)
+                pw.expect(compare).to_be_enabled()
+            compare_folder(True)
+            pw.expect(comparison).to_contain_text("Identische Dateien · 1 / 2")
+            pw.expect(comparison).to_contain_text("Fehlen im Stapel · 1 · Zusätzlich im Stapel · 1")
+            pw.expect(comparison).to_contain_text("Manuell übersprungen")
+            pw.expect(comparison).to_contain_text("speech.wav")
+            pw.expect(comparison).to_contain_text("anderes Dateiformat · 1")
+            assert "notes.txt" not in comparison.inner_text()
+            assert download_report()==held_report
+            (reference/"duplicate.WAV").write_bytes(source_bytes[:-2]+b"xx")
+            page.set_viewport_size({"width":1280,"height":800})
+            compare_folder(False)
+            pw.expect(comparison).to_contain_text("Identische Dateien · 2 / 2")
+            comparison.locator("summary").press("Enter")
+            pw.expect(comparison).to_contain_text("renamed.wav")
+            assert comparison.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
+            page.set_viewport_size({"width":390,"height":844})
+            assert comparison.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
+            def changed_batch(route):
+                assert route.request.post_data_json=={"action":"open","id":radio_id}
+                response=route.fetch()
+                current=response.json()
+                current["revision"]+=1
+                route.fulfill(response=response,json=current)
+            page.route("**/api/quick-audio",changed_batch)
+            compare_folder(True)
+            pw.expect(comparison).to_contain_text("Stapel erneut öffnen")
+            pw.expect(comparison).not_to_contain_text("2 / 2")
+            page.unroute("**/api/quick-audio",changed_batch)
+            (reference/"empty.wav").touch()
+            compare_folder(True)
+            pw.expect(comparison).to_contain_text("Leere Datei")
+            pw.expect(comparison).not_to_contain_text("2 / 2")
+            report.get_by_role("button",name="Vergleich schließen").press("Enter")
+            pw.expect(compare).to_be_focused()
+            pw.expect(comparison).to_be_empty()
+            pw.expect(report.get_by_role("button",name="Vergleich schließen")).to_have_count(0)
+            assert attempts==[True,False]
             panel.get_by_role("combobox",name="Manuell übersprungen").select_option("0")
             pw.expect(radio.locator("summary")).to_be_focused()
             radio.get_by_role("button",name="A · Original",exact=True).press("Enter")

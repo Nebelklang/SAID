@@ -1,5 +1,12 @@
 import {el,button,flagDraft,speechDevice,languageName,downloadJSON} from "./dom.js";
 
+const audioPath=/\.(wav|flac|mp3|ogg|m4a|opus)$/i;
+const maxBytes=5*1024*1024;
+async function audioHash(file){
+  const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
+}
+
 async function collect(entry,prefix,files){
   const path=prefix+entry.name;
   if(entry.isFile){
@@ -205,8 +212,92 @@ export function quickAudio(request,t,setupView){
       verified_export:verifiedExport?.receipt.count===doc.count?verifiedExport.receipt:null,
       verified_partial_export:verifiedExport?.receipt.count<doc.count?verifiedExport.receipt:null,clips};
   }
+  // Compare original bytes, not editable replacements or the names of game assets.
+  function referenceCheck(summary,states,isCurrent){
+    const output=el("div",{className:"reference-results",role:"status"});
+    const picker=el("input",{type:"file",multiple:true,webkitdirectory:true,hidden:true});
+    const choose=button(label("compareFolder"),()=>picker.click());
+    let generation=0;
+    const clear=button(label("clearComparison"),()=>{
+      generation++;
+      choose.disabled=false;
+      output.replaceChildren();
+      clear.hidden=true;
+      choose.focus();
+    });
+    clear.hidden=true;
+    picker.onchange=async()=>{
+      const selected=Array.from(picker.files);
+      picker.value="";
+      if(!selected.length||busy||dirty||!output.isConnected)return;
+      const current=++generation;
+      const audio=selected.filter(file=>audioPath.test(file.name));
+      clear.hidden=false;
+      const ignored=selected.length-audio.length;
+      const skipped=el("small",{},label("skipped")," · "+ignored);
+      if(!audio.length||audio.length>maxClips){
+        output.replaceChildren(skipped,el("p",{},audio.length?()=>q("maxClips",{count:maxClips}):label("rejected")));
+        return;
+      }
+      const groups=new Map();
+      function group(hash){
+        if(!groups.has(hash))groups.set(hash,{refs:[],clips:[]});
+        return groups.get(hash);
+      }
+      for(const clip of summary.clips)group(clip.original_hash||clip.source_hash).clips.push(clip);
+      const progress=el("progress",{max:audio.length,value:0,"aria-label":label("compareFolder")});
+      output.replaceChildren(progress);
+      choose.disabled=true;
+      try{
+        for(const file of audio){
+          if(!output.isConnected||current!==generation)return;
+          if(!file.size||file.size>maxBytes){
+            output.replaceChildren(skipped,el("p",{},label("rejected")," · ",file.name," · ",
+              label(file.size?"tooLarge":"emptyFile")));
+            return;
+          }
+          const hash=await audioHash(file);
+          if(current!==generation)return;
+          group(hash).refs.push(file.webkitRelativePath||file.name);
+          progress.value++;
+        }
+        if(!await isCurrent()){
+          if(current===generation)output.replaceChildren(el("p",{},label("exportStale")));
+          return;
+        }
+        if(current!==generation||!output.isConnected)return;
+        let matched=0;
+        const differences=el("ul",{}),matches=el("ul",{});
+        for(const {refs,clips} of groups.values()){
+          matched+=Math.min(refs.length,clips.length);
+          const equal=refs.length===clips.length;
+          const item=el("li",{},label("referenceFiles")," × "+refs.length+" · ",label("batchReport")," × "+clips.length);
+          for(const path of refs)item.append(el("div",{dir:"auto"},path));
+          for(const clip of clips)item.append(el("div",{dir:"auto"},clip.path," · ",states[clip.status]||label("failed")));
+          (equal?matches:differences).append(item);
+        }
+        const totals=el("p",{},label("byteMatches")," · "+matched+" / "+audio.length," · ",
+          label("missingFiles")," · "+(audio.length-matched)," · ",label("extraFiles")," · "+(summary.total-matched));
+        output.replaceChildren(totals,skipped,differences);
+        if(matches.childElementCount)output.append(el("details",{},el("summary",{},label("byteMatches")),matches));
+      }catch{
+        if(current===generation)output.replaceChildren(el("p",{},label("failed")));
+      }finally{
+        if(current===generation)choose.disabled=false;
+        if(current===generation&&document.activeElement===document.body&&output.isConnected)choose.focus({preventScroll:true});
+      }
+    };
+    return el("div",{className:"reference-check"},el("small",{},label("compareHint")),
+      el("div",{className:"row"},picker,choose,clear),output);
+  }
   function showReport(){
-    const summary=batchReport(),revision=doc.revision;
+    const summary=batchReport(),revision=doc.revision,id=doc.id;
+    async function isCurrent(){
+      const unchanged=()=>!dirty&&doc?.id===id&&doc.revision===revision;
+      if(!unchanged())return false;
+      const saved=await api({action:"open",id});
+      return unchanged()&&saved.id===id&&saved.revision===revision;
+    }
     const states={...problems,held:label("held"),awaiting_upload:label("awaitingUpload"),
       not_rendered:label("notRendered"),no_contour:label("noContour"),rendered:label("rendered")};
     const list=el("ul",{});
@@ -226,11 +317,11 @@ export function quickAudio(request,t,setupView){
       languages.length?el("p",{},label("detected")," · ",
         ()=>languages.map(([code,n])=>sourceName(code)+" × "+n).join(", ")):null,
       button(label("saveReport"),()=>run(async()=>{
-        if(dirty||!doc||doc.revision!==revision)throw Error(q("exportStale"));
-        const saved=await api({action:"open",id:doc.id});
-        if(saved.id!==doc.id||saved.revision!==revision)throw Error(q("exportStale"));
+        if(!await isCurrent())throw Error(q("exportStale"));
         downloadJSON("said-batch-"+doc.id.slice(0,8)+"-"+revision+".json",JSON.stringify(batchReport(),null,2));
       })));
+    if(summary.uploaded===summary.total&&summary.clips.every(c=>c.original_hash||c.source_hash))
+      report.append(referenceCheck(summary,states,isCurrent));
     report.hidden=false;
   }
   function rowStatus(row){
@@ -323,8 +414,7 @@ export function quickAudio(request,t,setupView){
       for(const [index,{file,path}] of files.entries()){
         if(stop)return;
         note.textContent=(index+1)+" / "+files.length+" · "+path;
-        const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
-        const source_hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
+        const source_hash=await audioHash(file);
         const expected=doc?.selection?.[index]||doc?.rows[index];
         if(expected&&(expected.path!==path||expected.source_hash!==source_hash)){
           files=[];flagDraft(panel,false);
@@ -399,7 +489,7 @@ export function quickAudio(request,t,setupView){
     resetOffer();
     const audio=[],unsupported=[];
     for(const entry of next){
-      if(/\.(wav|flac|mp3|ogg|m4a|opus)$/i.test(entry.path))audio.push(entry);
+      if(audioPath.test(entry.path))audio.push(entry);
       else unsupported.push(entry);
     }
     // Never choose between two incoming originals with the same path.
@@ -411,7 +501,7 @@ export function quickAudio(request,t,setupView){
     const accepted=[],rejected=[];
     for(const entry of audio){
       const reason=counts.get(entry.path.toLowerCase())>1?"duplicate":
-        !entry.file.size?"empty":entry.file.size>5*1024*1024?"oversized":null;
+        !entry.file.size?"empty":entry.file.size>maxBytes?"oversized":null;
       if(reason)rejected.push({reason,item:el("li",{},entry.path+" · ",exclusionLabels[reason])});
       else accepted.push(entry);
     }

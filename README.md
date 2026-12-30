@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a24** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a25** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -167,6 +167,14 @@ upload. It separates duplicate paths, empty files, oversized files and other
 formats from the selected clips. Only counts are saved for exclusions.
 Cancelled additions and repeat selections during recovery do not count again.
 Older projects without these counts show an unknown original total.
+
+After upload, open **Batch report → Compare reference folder** to check a
+curated folder against the original inputs, including manually skipped clips.
+The browser compares SHA-256 hashes locally. Renames match, re-encoded audio
+can differ, and identical copies count only up to the number on each side.
+Expand **Identical files** to see clip statuses. Differences show both sets
+of paths and counts. This checks file coverage, not speech accuracy.
+Reference files and results stay out of the project and downloaded report.
 
 If the decoded signal is entirely silent, SAID skips recognition and keeps
 the original for correction. Quiet recordings still go through recognition.

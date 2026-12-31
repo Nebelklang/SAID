@@ -883,7 +883,28 @@ def test_adjacent_translation(pair,back,expected):
             return {src:back}
         return {src:pair if "|||" in src else "Die Bank."}
     model = SimpleNamespace(translate=translate)
-    assert translate_dialogue(model,"The bank.","eng_Latn",("At the river.","Am Fluss.")) == expected
+    comparison={}
+    assert translate_dialogue(model,"The bank.","eng_Latn",("At the river.","Am Fluss."),
+                              comparison=comparison) == expected
+    assert comparison=={"standalone":"Die Bank."}
+
+
+@pytest.mark.parametrize("failure",[RuntimeError,OSError])
+@pytest.mark.parametrize("step",["source","pair","back"])
+def test_adjacent_translation_keeps_completed_line_on_optional_failure(failure,step):
+    from said.text.print_translation import translate_dialogue
+    def translate(texts,*,source_language,**kwargs):
+        text,=texts
+        phase="back" if source_language=="deu_Latn" else "pair" if "|||" in text else "source"
+        if phase==step:
+            raise failure("translator unavailable")
+        return {text:{"source":"Die Bank.","pair":"Am Fluss. ||| Das Ufer.","back":"The bank."}[phase]}
+    args=(SimpleNamespace(translate=translate),"The bank.","eng_Latn",("At the river.","Am Fluss."))
+    if step=="source":
+        with pytest.raises(failure,match="translator unavailable"):
+            translate_dialogue(*args)
+    else:
+        assert translate_dialogue(*args)=="Die Bank."
 
 
 def test_save_edits_atomic_linked_and_selective(tmp_path,monkeypatch):
@@ -921,6 +942,11 @@ def test_save_edits_atomic_linked_and_selective(tmp_path,monkeypatch):
         with pytest.raises(ValueError,match="voice_in_use"):
             call("save_edits",**(args|dict(edits=changes)))
         assert call("open",id=key)==before
+    assert call("preview_edits",**args)==dict(id=key,revision=8,affected=[0,1,3])
+    assert call("preview_edits",**(args|dict(edits=[edits[1]])))["affected"]==[]
+    with pytest.raises(ValueError,match="stale"):
+        call("preview_edits",**(args|dict(revision=7)))
+    assert call("open",id=key)==before and len(calls)==4
     saved=call("save_edits",**args)
     assert saved==call("open",id=key) and saved["revision"]==9 and len(calls)==4
     a,b,c,d=saved["rows"]
@@ -956,7 +982,9 @@ def test_translation_preview_keeps_receipt_and_respects_boundaries(tmp_path,monk
     quick.write_receipt(receipt,doc)
     before=receipt.read_bytes()
     calls=[]
-    def translate(audio,source,target,locale,previous):
+    def translate(audio,source,target,locale,previous,*,comparison=None):
+        if comparison is not None:
+            comparison["standalone"]="Bank"
         calls.append((audio,source,target,locale,previous))
         return source,"Ufer"
     monkeypatch.setattr(disc,"_prepare_line",translate)
@@ -968,8 +996,22 @@ def test_translation_preview_keeps_receipt_and_respects_boundaries(tmp_path,monk
         with pytest.raises(ValueError):
             preview(**change)
     assert not calls
-    assert preview()["target"]=="Ufer"
+    result=preview()
+    assert result["target"]=="Ufer" and result["standalone"]=="Bank"
     assert calls==[(None,"Bank","","en",("River","Fluss"))]
+    draft=dict(index=0,source="Sea",target="Meer")
+    assert preview(context_draft=draft)["previous"]==("Sea","Meer")
+    rows[1]["path"]="other/1.wav"
+    quick.write_receipt(receipt,doc)
+    with pytest.raises(ValueError,match="invalid_selection"):
+        preview(context_draft=draft)
+    rows[1]["path"]="scene/1.wav"
+    quick.write_receipt(receipt,doc)
+    for bad in (dict(index=1),dict(index=False),dict(source=" "),dict(target="x"*401)):
+        with pytest.raises(ValueError,match="invalid_selection"):
+            preview(context_draft={**draft,**bad})
+    with pytest.raises(ValueError,match="invalid_selection"):
+        preview(context_draft=draft,locale="fr")
     assert preview(locale="fr")["previous"] is None
     assert preview(context=False)["previous"] is None and calls[-1][-1] is None
     assert receipt.read_bytes()==before
@@ -2179,8 +2221,18 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 return float(player.get_attribute("data-position"))
             assert listen(neighbour.get_by_role("button",name="Danach im Stapel · A · Original"),
                           "Guard/b.wav","source")<.2
+            adjacent_row=panel.locator("details").filter(has=page.locator("summary").filter(has_text="Guard/b.wav"))
+            adjacent_row.locator("summary").press("Enter")
+            adjacent_target=adjacent_row.locator("textarea").last
+            saved_text=adjacent_target.input_value()
+            adjacent_target.fill("Noch nicht eingesprochen.")
+            pw.expect(neighbour).to_contain_text(saved_text)
+            pw.expect(neighbour).to_contain_text("Noch nicht eingesprochen.")
             assert .42<=listen(neighbour.get_by_role("button",name="Danach im Stapel · B · DE"),
                                "Guard/b.wav","take")<.7
+            adjacent_target.fill(saved_text)
+            pw.expect(neighbour).not_to_contain_text("Noch nicht eingesprochen.")
+            adjacent_row.locator("summary").press("Enter")
             assert listen(original_button,"Guard/a.wav","source")<.2
             same_position.uncheck()
             another=panel.locator("details").filter(has=page.locator("summary").filter(has_text="Other/c.wav"))
@@ -2234,8 +2286,27 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(projects).to_be_enabled()
             assert len(calls)==6
             pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_enabled()
+            role_only=line.get_by_role("textbox",name="Rolle",exact=True)
+            prior=quick.action(server,dict(action="open",id=projects.input_value()))
+            role_only.fill("Guard Alpha")
+            panel.get_by_role("button",name="Geänderte Zeilen neu rendern").press("Enter")
+            pw.expect(line.locator("summary")).to_be_focused(timeout=15000)
+            renamed=quick.action(server,dict(action="open",id=projects.input_value()))
+            assert len(calls)==6 and renamed["rows"][0]==prior["rows"][0]|{"role":"Guard Alpha"}
+            assert renamed["rows"][1:]==prior["rows"][1:]
             target.fill("Korrektur A")
+            preview_edits=panel.get_by_role("button",name="Vor dem Speichern betroffene Aufnahmen prüfen")
+            preview_edits.press("Enter")
+            impact=panel.locator(".edit-impact")
+            pw.expect(impact).to_contain_text("Neu zu rendernde Aufnahmen · 1")
             other.fill("Korrektur B")
+            pw.expect(impact).to_be_hidden()
+            preview_edits.press("Enter")
+            pw.expect(impact).to_contain_text("Neu zu rendernde Aufnahmen · 2")
+            assert impact.locator("option").all_text_contents()[1:]==["Scene/Guard/a.wav","Scene/Guard/b.wav"]
+            impact.locator("select").select_option("1")
+            pw.expect(second.locator("summary")).to_be_focused()
+            assert len(calls)==6
             pw.expect(second.locator("summary strong")).to_be_visible()
             pw.expect(second.locator("summary strong")).to_contain_text("Ungespeichert")
             assert page.evaluate("!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
@@ -2318,7 +2389,12 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(second.locator("summary")).to_contain_text("Neue Stimme vorgemerkt")
             pw.expect(panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren")).to_be_hidden()
             assert len(calls)==10
-            start.press("Enter")
+            voices=panel.get_by_role("button",name="Nur vorgemerkte Stimmänderungen rendern (1)")
+            voices.press("Enter")
+            pw.expect(second.locator("summary")).to_be_focused()
+            pw.expect(voices).to_be_hidden()
+            assert len(calls)==11
+            panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren").press("Enter")
             pw.expect(output).to_contain_text("Exports")
             refreshed=quick.action(server,dict(action="open",id=projects.input_value()))
             assert len(calls)==11 and refreshed["rows"][2]==checked["rows"][2]
@@ -3193,7 +3269,7 @@ def test_quick_audio_catalogs():
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
             expected = {"quick.selectionCount":["count","total"],"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"],
-                        "quick.repeatTranslation":["count","role"],"quick.takes":["count"],
+                        "quick.repeatTranslation":["count","role"],"quick.takes":["count"],"quick.renderVoices":["count"],
                         "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
@@ -3524,6 +3600,25 @@ def test_saved_translation_choices(tmp_path,monkeypatch):
             repeat.locator("button").press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("Reopen the batch")
             assert call("open",id=key)==newer
+            # Reopen with one queued voice and unrelated unfinished translations.
+            quick.queue_voice(newer["rows"][1],0)
+            quick.write_receipt(tmp_path/"QuickAudio"/key/"project.json",newer)
+            monkeypatch.setattr(quick,"render_preview",lambda *a:(
+                dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+            monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Das Ufer.")
+            page.reload()
+            panel.get_by_text("Open unfinished batch",exact=True).click()
+            queued=panel.get_by_role("button",name="Render queued voice changes only (1)")
+            pw.expect(queued).to_be_visible()
+            requests.clear()
+            queued.press("Enter")
+            pw.expect(panel.locator("summary:focus")).to_contain_text("room/b.wav")
+            pw.expect(queued).to_be_hidden()
+            assert requests==["process"]
+            finished=call("open",id=key)
+            assert finished["rows"][1]["take"]
+            assert finished["rows"][0]==newer["rows"][0]
+            assert finished["rows"][2:]==newer["rows"][2:]
         finally:
             browser.close()
             server.shutdown()
@@ -3641,6 +3736,59 @@ def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):
             assert quick.action(server,dict(action="open",id=key))==original_doc
             line.get_by_text("Discard changes to this line",exact=True).click()
             pw.expect(line.locator("textarea").last).to_have_value("Hallo")
+            assert quick.action(server,dict(action="open",id=key))==original_doc
+            from said.ui import print_workspace
+            def model_translate(texts,**kwargs):
+                text,=texts
+                return {text:{"Hello.":"Hallo.","At the river. ||| Hello.":"Am Fluss. ||| Hallo.",
+                              "The bank.":"Die Bank.","At the river. ||| The bank.":"Am Fluss. ||| Das Ufer.",
+                              "Das Ufer.":"The bank."}[text]}
+            monkeypatch.setattr(server.disc,"_prepare_line",DiscSession._prepare_line.__get__(server.disc))
+            monkeypatch.setattr(print_workspace,"_local_translation",
+                                lambda owner,data,compute:compute(SimpleNamespace(translate=model_translate)))
+            original_doc["rows"][0].update(source="At the river.",target="Am Fluss.",language="en")
+            quick.write_receipt(tmp_path/"QuickAudio"/key/"project.json",original_doc)
+            page.reload()
+            reopen()
+            line.locator("summary").click()
+            source.fill("The bank.")
+            line.get_by_text("Preview translation",exact=True).click()
+            request.click()
+            pw.expect(line.get_by_text("With context",exact=True)).to_be_visible()
+            pw.expect(line.get_by_text("Without context",exact=True)).to_be_visible()
+            pw.expect(use).to_have_count(2)
+            use.last.press("Enter")
+            pw.expect(target).to_have_value("Die Bank.")
+            line.get_by_text("Preview translation",exact=True).click()
+            request.click()
+            use.press("Enter")
+            pw.expect(target).to_have_value("Das Ufer.")
+            source.fill("Hello.")
+            line.get_by_text("Preview translation",exact=True).click()
+            request.click()
+            pw.expect(line.get_by_text("Without context",exact=True)).to_be_visible()
+            pw.expect(line.get_by_text("With context",exact=True)).to_have_count(0)
+            pw.expect(use).to_have_count(1)
+            earlier=panel.locator("details").filter(has=page.locator("summary").filter(has_text="other.wav"))
+            earlier.locator("summary").click()
+            earlier.locator("textarea").last.fill("Beim Fluss.")
+            adjacent=line.locator(".neighbour-audio")
+            pw.expect(adjacent).to_contain_text("Am Fluss.")
+            pw.expect(adjacent).to_contain_text("Beim Fluss.")
+            draft_jump=adjacent.get_by_role("button",name="Unsaved · other.wav")
+            earlier.locator("summary").press("Enter")
+            draft_jump.press("Enter")
+            pw.expect(earlier.locator("summary")).to_be_focused()
+            pw.expect(use).to_have_count(0)
+            draft_option=line.get_by_label("Use previous line draft")
+            draft_option.check()
+            request.click()
+            pw.expect(line.locator(".translation-suggestion")).to_contain_text("At the river. → Beim Fluss.")
+            earlier.locator("textarea").last.fill("Am Fluss.")
+            pw.expect(draft_option).to_be_hidden()
+            pw.expect(draft_jump).to_have_count(0)
+            pw.expect(adjacent).not_to_contain_text("Beim Fluss.")
+            pw.expect(use).to_have_count(0)
             assert quick.action(server,dict(action="open",id=key))==original_doc
         finally:
             browser.close()

@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a62** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a63** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -420,16 +420,23 @@ same folder and language, skipping held clips. An incomplete or unreadable
 line blocks earlier context. The translator can fall back to the single
 line. Uncheck the option to compare a standalone suggestion. **Use as draft**
 puts the suggestion in the German field for editing. Save or render to keep it.
+When context changes the suggestion, compare **With context** and
+**Without context** and choose either draft. **Use previous line draft**
+lets you try an unsaved correction from the preceding line in the same
+folder and language. The adjacent audio still plays the saved take.
 
 Check timing and pronunciation or change the translation, voice, delivery
-and effect. Rendering one row leaves
-the others alone. Use **Render edited lines** to apply several corrections.
+and effect. **Check affected takes before saving** lists existing takes
+that would need another render, including linked voices. Pick a path to
+open the corresponding line. Use **Render edited lines** to apply several
+corrections. Changing only a role label keeps the recording.
 **Save edits without rendering** stores all edited lines together in the
 project, including voice, delivery and effect. Until saved, drafts stay in
 the current tab. A role label alone keeps the active take. Audio changes
 keep the previous take for listening and queue a new render. Changing a
-voice reference transcript also queues linked takes. Use **Start batch**
-to render pending lines later. The panel lists unsupported files from mixed
+voice reference transcript also queues linked takes. **Render queued voice
+changes only** processes those pending voice changes without starting
+unrelated work. Use **Start batch** to process all pending lines later. The panel lists unsupported files from mixed
 folders.
 
 After listening to a sound effect or another clip you do not want dubbed,

@@ -234,7 +234,7 @@ def export_batch(folder, doc, *, partial_count=None, verify_only=False, allow_mi
     return result
 
 
-def previous_cue(rows, index, language):
+def previous_index(rows, index):
     folder = Path(rows[index]["path"]).parent
     for pos in range(index-1,-1,-1):
         before = rows[pos]
@@ -242,14 +242,21 @@ def previous_cue(rows, index, language):
             break
         if before.get("held"):
             continue
-        if (before.get("source") and before.get("target") and not before.get("source_error")
-                and before.get("language") == language):
-            return before["source"], before["target"]
-        break
+        return pos
     return None
 
 
-def translated_line(disc, rows, index, audio, source, locale, data, *, context=True):
+def previous_cue(rows, index, language):
+    pos = previous_index(rows,index)
+    if pos is not None:
+        before = rows[pos]
+        if (before.get("source") and before.get("target") and not before.get("source_error")
+                and before.get("language") == language):
+            return before["source"], before["target"]
+    return None
+
+
+def translated_line(disc, rows, index, audio, source, locale, data, *, context=True, comparison=None):
     if locale == "auto":
         raise ValueError("voice_language")
     if locale != "de" and not source_key(locale):
@@ -257,7 +264,8 @@ def translated_line(disc, rows, index, audio, source, locale, data, *, context=T
     if locale != "de" and data.get("noncommercial") is not True:
         raise ValueError("translation_consent")
     previous = previous_cue(rows,index,locale) if context and locale != "de" else None
-    _,target = disc._prepare_line(audio,source,"",locale,previous)
+    options = {"comparison":comparison} if previous and comparison is not None else {}
+    _,target = disc._prepare_line(audio,source,"",locale,previous,**options)
     if not target or not target.strip():
         raise ValueError("translation")
     if len(target)>400:
@@ -511,6 +519,13 @@ def edit_fields(doc, i, data):
     return locale,selected,voice,effect,direction
 
 
+def same_take_inputs(row, before, i, voice, effect, direction):
+    return (row["source"]==before.get("source","") and row["target"]==before.get("target","")
+                and row.get("source_locale")==before.get("source_locale")
+                and voice==before.get("voice",i) and effect==before.get("effect","none")
+                and direction==before.get("direction","auto"))
+
+
 def save_edits(folder, doc, data):
     """Apply a complete set of tab edits without calling any speech model."""
     rows = doc["rows"]
@@ -531,10 +546,7 @@ def save_edits(folder, doc, data):
         locale,_,voice,effect,direction = edit_fields(doc,i,dict(change,locale=data["locale"],backend=data["backend"]))
         if row["source"]!=before.get("source",""):
             prompts.add(i)
-        if (row["source"]==before.get("source","") and row["target"]==before.get("target","")
-                and row.get("source_locale")==before.get("source_locale")
-                and voice==before.get("voice",i) and effect==before.get("effect","none")
-                and direction==before.get("direction","auto")):
+        if same_take_inputs(row,before,i,voice,effect,direction):
             continue  # Role labels alone do not change the audio.
         if voice!=i:
             samples.add(voice)
@@ -572,7 +584,11 @@ def queue_prompt_changes(rows,prompts):
 def process(server, root, doc, i, data):
     row = doc["rows"][i]
     disc = server.disc
+    before = row.copy() if data.get("edited_only") is True and row.get("take") else None
     locale,selected,voice,effect,direction = edit_fields(doc,i,data)
+    if (before and data.get("action")=="process" and data.get("single_line") is True
+            and same_take_inputs(row,before,i,voice,effect,direction)):
+        return
     # Validate an explicit choice before retiring a take. Batch failures stay per clip.
     prompt = voice_sample(root,doc["rows"],voice) if voice!=i and "voice" in data else None
     backend = selected
@@ -944,7 +960,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"translation_preview":True,"save_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
@@ -1021,8 +1037,13 @@ def action(server, data):
                 return preview
             if not preview["edited"] or data.get("token")!=preview["token"]:
                 raise ValueError("stale")
-        elif op == "save_edits":
+        elif op in ("save_edits","preview_edits"):
+            existing = [i for i,row in enumerate(rows) if row.get("take")] if op=="preview_edits" else None
             save_edits(folder,doc,data)
+            if existing is not None:
+                # The document was read under the project lock. Discard these in-memory edits.
+                return dict(id=key,revision=doc["revision"],
+                            affected=[i for i in existing if not rows[i].get("take")])
         elif op == "language_holds":
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
@@ -1060,10 +1081,23 @@ def action(server, data):
                 context = data.get("context",True)
                 if type(context) is not bool:
                     raise ValueError("invalid_selection")
+                if "context_draft" in data:
+                    draft = data["context_draft"]
+                    pos = previous_index(rows,i)
+                    if (not context or pos is None or not isinstance(draft,dict)
+                            or type(draft.get("index")) is not int or draft["index"]!=pos
+                            or rows[pos].get("source_error") or rows[pos].get("language")!=locale
+                            or any(not isinstance(draft.get(k),str) or not draft[k].strip()
+                                   or len(draft[k])>400 for k in ("source","target"))):
+                        raise ValueError("invalid_selection")
+                    rows = rows.copy()
+                    rows[pos] = dict(rows[pos],source=draft["source"].strip(),target=draft["target"].strip())
+                comparison = {}
                 with server.disc.lock:
                     target,previous = translated_line(server.disc,rows,i,None,source.strip(),locale,data,
-                                                       context=context)
-                return dict(id=key,index=i,revision=doc["revision"],target=target,previous=previous)
+                                                       context=context,comparison=comparison)
+                return dict(id=key,index=i,revision=doc["revision"],target=target,previous=previous,
+                            **comparison)
             old_prompt = (rows[i].get("source_hash"),rows[i].get("source"))
             if op == "set_hold":
                 held = data["held"]

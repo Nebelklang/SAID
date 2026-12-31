@@ -165,9 +165,11 @@ class CpuTranslator:
 
 
 
-def translate_dialogue(model, source, language, previous=None):
+def translate_dialogue(model, source, language, previous=None, *, comparison=None):
     """Use a preceding cue only when it stays separate and the new cue round-trips."""
     standalone = model.translate([source], source_language=language)[source]
+    if comparison is not None:
+        comparison["standalone"] = standalone
     if not previous or not all(previous) or any("|" in text for text in (*previous, source)):
         return standalone
     prior, german = previous
@@ -185,7 +187,8 @@ def translate_dialogue(model, source, language, previous=None):
         back = model.translate([candidate], source_language="deu_Latn", target_language=language,
                                rejected={}).get(candidate)
         return candidate if back == source else standalone
-    except (ValueError, KeyError):
+    except (ValueError, KeyError, RuntimeError, OSError):
+        # Only the optional contextual pass failed. The first translation completed.
         return standalone
 
 

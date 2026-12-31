@@ -210,6 +210,7 @@ export function quickAudio(request,t,setupView,inspectGame){
   }
   const rows=el("div",{className:"stack"});
   function clearRows(){
+    renderVoices.hidden=true;
     for(const player of rows.querySelectorAll("audio[src]")){
       player.pause();
       URL.revokeObjectURL(player.src);
@@ -897,10 +898,20 @@ export function quickAudio(request,t,setupView,inspectGame){
       watching=null;
     }
   }
-  async function renderPending(role){
+  const queuedVoice=row=>!row.held&&!row.take&&row.issue==="voice_pending";
+  const renderVoices=button("",()=>run(async()=>{
+    if(dirty||!doc||doc.rows.length!==doc.count)return;
+    const first=doc.rows.findIndex(queuedVoice);
+    if(first<0)return;
+    stop=false;cancel.hidden=false;
+    try{await renderPending(queuedVoice);}
+    catch(error){show();throw error;}
+    openLine(first);
+  }),{hidden:true});
+  async function renderPending(include){
     for(const [index,row] of doc.rows.entries()){
       if(stop)break;
-      if(role!==undefined&&(row.role!==role||row.issue!=="voice_pending"))continue;
+      if(include&&!include(row))continue;
       if(row.held||(row.take&&!pendingCheck(row)))continue;
       note.textContent=(index+1)+" / "+doc.count+" · "+row.path;
       if(pendingCheck(row))await update("check_take",{index});
@@ -1103,20 +1114,44 @@ export function quickAudio(request,t,setupView,inspectGame){
     const hint=error.body?.missing_text?q("sampleText"):q("sample");
     return Error(path?path+" · "+hint:hint);
   }
+  const draftEdits=()=>Array.from(drafts,([index,edit])=>({...edit,index,voice:Number(edit.voice)}));
+  let canPreviewEdits=false;
+  const impact=el("div",{className:"edit-impact",role:"status",hidden:true});
+  const clearImpact=()=>{impact.hidden=true;impact.replaceChildren();};
+  for(const field of [language,device])field.addEventListener("change",clearImpact);
+  const previewEdits=button(label("previewEdits"),()=>run(async()=>{
+    if(!canPreviewEdits||!dirty)return;
+    clearImpact();
+    const preview=await requestEdits("preview_edits",draftEdits(),language.value,device.value);
+    if(preview.id!==doc.id||preview.revision!==doc.revision)throw Error(q("exportStale"));
+    impact.append(el("strong",{},label("sheetRenders")," · "+preview.affected.length));
+    if(preview.affected.length){
+      const menu=choice([["",label("files")],...preview.affected.map(i=>[String(i),doc.rows[i].path])]);
+      menu.onchange=()=>{
+        if(menu.value!==""&&!busy&&menu.isConnected)openLine(Number(menu.value));
+        menu.value="";
+      };
+      impact.append(field(label("previewEdits"),menu));
+    }
+    impact.hidden=false;
+  }),{hidden:true});
   const saveEdited=button(label("saveEdited"),()=>run(async()=>{
     if(!canSaveEdits||!dirty)return;
-    const edits=Array.from(drafts,([index,edit])=>({...edit,index,voice:Number(edit.voice)}));
+    const edits=draftEdits();
     await saveLines(edits,edits[0].index,language.value,device.value);
   }),{hidden:true});
-  async function saveLines(edits,first,locale,backend){
+  async function requestEdits(action,edits,locale,backend){
     try{
-      doc=await api({action:"save_edits",id:doc.id,revision:doc.revision,
+      return await api({action,id:doc.id,revision:doc.revision,
         locale,backend,edits});
     }catch(error){
       if(error.body?.error==="voice_in_use")throw Error(q("voiceInUse"));
       if(error.body?.error==="voice_review")throw sampleError(error);
       throw Error(error.body?.error==="stale"?q("exportStale"):q("failed"));
     }
+  }
+  async function saveLines(edits,first,locale,backend){
+    doc=await requestEdits("save_edits",edits,locale,backend);
     drafts.clear();
     refreshEdits(first);
     note.prepend(el("span",{},label("editsSaved")," · "+edits.length+" · "));
@@ -1129,22 +1164,25 @@ export function quickAudio(request,t,setupView,inspectGame){
         if(stop)break;
         current=index;
         note.textContent=(index+1)+" / "+doc.count+" · "+doc.rows[index].path;
-        await renderEdit(index,drafts.get(index));
+        await renderEdit(index,drafts.get(index),true);
         if(!doc.rows[index].take)break;
       }
     }finally{
       if(current!==undefined)refreshEdits(current);
     }
   }),{hidden:true});
-  async function renderEdit(index,edit){
-    await process(index,{...edit,voice:Number(edit.voice),single_line:true});
+  async function renderEdit(index,edit,editedOnly=false){
+    await process(index,{...edit,voice:Number(edit.voice),single_line:true,edited_only:editedOnly});
     drafts.delete(index);
   }
   function syncDrafts(){
     dirty=drafts.size>0;
     if(dirty)resetOffer();
+    clearImpact();
+    previewEdits.hidden=!dirty||!canPreviewEdits;
     saveEdited.hidden=!dirty||!canSaveEdits;
     renderEdited.hidden=!dirty;
+    renderVoices.disabled=dirty;
     flagDraft(panel,dirty||!!files.length);
     translate.disabled=transcribe.disabled=start.disabled=projects.disabled=dirty;
     refreshContinuation();
@@ -1173,7 +1211,7 @@ export function quickAudio(request,t,setupView,inspectGame){
   }
   language.addEventListener("change",()=>{
     for(const result of rows.querySelectorAll(".translation-suggestion"))result.replaceChildren();
-    for(const menu of rows.querySelectorAll(".saved-translations"))menu.dispatchEvent(new Event("localechange"));
+    for(const menu of rows.querySelectorAll(".saved-translations,.translation-preview"))menu.dispatchEvent(new Event("localechange"));
   });
   const folderOf=path=>path.slice(0,path.lastIndexOf("/")+1);
   function useTranslation(target,text){
@@ -1310,12 +1348,31 @@ export function quickAudio(request,t,setupView,inspectGame){
     const context=el("input",{type:"checkbox",checked:true});
     const result=el("div",{className:"stack translation-suggestion",role:"status"});
     const locale=()=>override.value==="batch"?language.value:override.value;
+    const pos=neighbours(index).find(i=>i<index);
+    const previous=doc.rows[pos];
+    const draftChoice=el("input",{type:"checkbox"});
+    const draftLabel=el("label",{},draftChoice," ",label("useDraftContext"));
+    function availableDraft(){
+      const edit=drafts.get(pos),row=doc.rows[index];
+      const code=locale()==="auto"?row.detected_language||row.language:locale();
+      if(!edit||!previous||!code||code==="de"||previous.language!==code||
+         edit.source_locale!==(previous.source_locale||"batch")||
+         !edit.source.trim()||!edit.target.trim()||
+         (edit.source===previous.source&&edit.target===previous.target))return null;
+      return {index:pos,source:edit.source,target:edit.target};
+    }
     const requestPreview=button(label("requestPreview"),()=>run(async()=>{
       const snapshot={action:"preview_translation",id:doc.id,index,revision:doc.revision,
         locale:locale(),source:source.value,context:context.checked,noncommercial:true};
+      if(draftChoice.checked){
+        snapshot.context_draft=availableDraft();
+        if(!snapshot.context_draft)return updatePreview();
+        snapshot.context=true;
+      }
       const current=target.value;
       const unchanged=()=>doc?.id===snapshot.id&&doc.revision===snapshot.revision&&
-        source.value===snapshot.source&&locale()===snapshot.locale&&context.checked===snapshot.context&&target.value===current;
+        source.value===snapshot.source&&locale()===snapshot.locale&&(context.checked||draftChoice.checked)===snapshot.context&&
+        !!snapshot.context_draft===draftChoice.checked&&target.value===current;
       result.replaceChildren();
       let reply;
       try{reply=await api(snapshot);}
@@ -1329,28 +1386,55 @@ export function quickAudio(request,t,setupView,inspectGame){
         result.replaceChildren(el("strong",{},label("exportStale")));
         return;
       }
-      if(reply.previous)result.append(el("small",{dir:"auto"},label("savedContext")," · ",reply.previous.join(" → ")));
-      result.append(el("strong",{dir:"auto"},reply.target));
-      if(reply.target!==current)result.append(button(label("usePreview"),()=>{
-        if(busy||!unchanged())return result.replaceChildren(el("strong",{},label("exportStale")));
-        box.hidden=true;
-        useTranslation(target,reply.target);
-      }));
+      if(reply.previous)result.append(el("small",{dir:"auto"},snapshot.context_draft?label("draft"):label("savedContext")," · ",reply.previous.join(" → ")));
+      function suggestion(text,title){
+        const group=el("div",{className:"stack"});
+        if(title){
+          group.setAttribute("role","group");
+          group.setAttribute("aria-label",title());
+          group.append(el("small",{},title));
+        }
+        group.append(el("strong",{dir:"auto"},text));
+        if(text!==current)group.append(button(label("usePreview"),()=>{
+          if(busy||!unchanged())return result.replaceChildren(el("strong",{},label("exportStale")));
+          box.hidden=true;
+          useTranslation(target,text);
+        }));
+        result.append(group);
+      }
+      const single=reply.standalone;
+      if(reply.previous&&typeof single==="string"&&single.trim()){
+        if(single!==reply.target)suggestion(reply.target,label("withContext"));
+        if(single.length<=target.maxLength)suggestion(single,label("withoutContext"));
+        else result.append(el("small",{},label("withoutContext")," · ",label("translationLength")));
+      }else suggestion(reply.target);
     }));
     const box=el("div",{className:"stack",hidden:true},el("small",{},label("terms")),
-      el("label",{},context," ",label("useContext")),requestPreview,result);
+      el("label",{},context," ",label("useContext")),draftLabel,requestPreview,result);
     const toggle=button(label("previewTranslation"),()=>{
       box.hidden=!box.hidden;
       if(!box.hidden)requestPreview.focus();
     });
     function updatePreview(){
+      draftLabel.hidden=!availableDraft();
+      if(draftLabel.hidden)draftChoice.checked=false;
+      context.disabled=draftChoice.checked;
       result.replaceChildren();
       toggle.disabled=!source.value.trim();
       if(toggle.disabled)box.hidden=true;
     }
+    const preview=el("div",{className:"stack translation-preview"},toggle,box);
+    preview.addEventListener("draftchange",event=>{
+      if(event.detail.index===pos)updatePreview();
+    });
+    preview.addEventListener("localechange",updatePreview);
+    draftChoice.oninput=()=>{
+      if(draftChoice.checked)context.checked=false;
+      updatePreview();
+    };
     for(const node of [source,target,override,context])node.addEventListener("input",updatePreview);
     updatePreview();
-    return el("div",{className:"stack translation-preview"},toggle,box);
+    return preview;
   }
   function neighbours(index){
     const origin=folderOf(doc.rows[index].path);
@@ -1410,6 +1494,10 @@ export function quickAudio(request,t,setupView,inspectGame){
       return;
     }
     showExport();
+    const queuedCount=doc.rows.filter(queuedVoice).length;
+    renderVoices.hidden=!queuedCount;
+    renderVoices.disabled=dirty;
+    renderVoices.replaceChildren(el("span",{},()=>q("renderVoices",{count:queuedCount})));
     const blocked=doc.rows[doc.resume_line]||doc.rows.find(row=>!row.held&&needs[row.issue]&&
       (doc.translate_only?(!row.take&&!row.target&&["speech_setup","translation","translation_consent"].includes(row.issue)):
         !doc.transcribe_only||row.issue==="speech_setup"));
@@ -1562,7 +1650,7 @@ export function quickAudio(request,t,setupView,inspectGame){
               if(error.body?.error==="voice_review")throw sampleError(error);
               throw error;
             }
-            try{await renderPending(row.role);}
+            try{await renderPending(other=>queuedVoice(other)&&other.role===row.role);}
             catch(error){show();throw error;}
             rows.children[index].open=true;
             rows.children[index].firstChild.focus();
@@ -1590,7 +1678,7 @@ export function quickAudio(request,t,setupView,inspectGame){
           if(changed)drafts.set(index,edit);else drafts.delete(index);
           if(["source","target","source_locale","role"].some(key=>edit[key]!==previous[key])){
             const detail={index,sources:[previous.source.trim(),edit.source.trim()]};
-            for(const menu of rows.querySelectorAll(".saved-translations"))
+            for(const menu of rows.querySelectorAll(".saved-translations,.translation-preview,.neighbour-audio"))
               menu.dispatchEvent(new CustomEvent("draftchange",{detail}));
           }
           marker.hidden=discard.hidden=!changed;
@@ -1598,10 +1686,25 @@ export function quickAudio(request,t,setupView,inspectGame){
         };
         for(const pos of neighbours(index)){
           const other=doc.rows[pos],side=pos<index?label("beforeInBatch"):label("afterInBatch");
-          item.append(el("div",{className:"row neighbour-audio"},
+          const draftText=el("small",{hidden:true});
+          const jump=button([label("draft")," · ",el("bdi",{},other.path)],()=>{
+            if(!busy&&jump.isConnected)openLine(pos);
+          });
+          function refreshNeighbour(){
+            const edit=drafts.get(pos);
+            draftText.hidden=!edit||(edit.source===other.source&&edit.target===other.target);
+            if(draftText.hidden)return draftText.replaceChildren();
+            draftText.replaceChildren(jump," · ",el("bdi",{},edit.source||"…")," → ",el("bdi",{},edit.target||"…"));
+          }
+          const neighbour=el("div",{className:"row neighbour-audio"},
             el("small",{},el("bdi",{},other.path)," · ",el("bdi",{},other.source)," → ",el("bdi",{},other.target||"…")),
             play(()=>side()+" · A · "+q("original"),"source",undefined,pos),
-            other.take&&play(()=>side()+" · B · DE","take",undefined,pos)));
+            other.take&&play(()=>side()+" · B · DE","take",undefined,pos),draftText);
+          neighbour.addEventListener("draftchange",event=>{
+            if(event.detail.index===pos)refreshNeighbour();
+          });
+          refreshNeighbour();
+          item.append(neighbour);
         }
         if(Number.isFinite(row.duration_ms)&&Number.isFinite(row.window_ms)){
           const delta=row.duration_ms-row.window_ms;
@@ -1735,7 +1838,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption),note,unmatched,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,review,heldLines,saveEdited,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption),note,unmatched,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,review,heldLines,previewEdits,impact,saveEdited,renderEdited,renderVoices,result,skipped,assistance,rows);
   panel.ondragover=e=>{
     e.preventDefault();
     if(busy||dirty)e.dataTransfer.dropEffect="none";
@@ -1784,6 +1887,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     canGroup=result.language_holds===true;
     canPreview=result.translation_preview===true;
     canSaveEdits=result.save_edits===true;
+    canPreviewEdits=result.preview_edits===true;
     canKeepUnknown=result.keep_unknown===true;
     serverBatch=result.server_batch===true;
     transcribe.hidden=!serverBatch||result.transcribe_batch!==true;

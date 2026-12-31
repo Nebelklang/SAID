@@ -1298,7 +1298,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       for(let pos=index+step;doc.rows[pos]&&folderOf(doc.rows[pos].path)===origin;pos+=step){
         const row=doc.rows[pos];
         if(row.held)continue;
-        if(row.source&&!row.source_error)near.push(row);
+        if(row.source&&!row.source_error)near.push(pos);
         break;
       }
     }
@@ -1408,16 +1408,21 @@ export function quickAudio(request,t,setupView,inspectGame){
         }
         const player=el("audio",{controls:true,onplay:()=>pauseOthers(player)});
         const sync=el("input",{type:"checkbox"});
-        const play=(name,kind,seek)=>{
+        const playing=el("small",{className:"listening-path",role:"status",hidden:true});
+        const play=(name,kind,seek,clip=index)=>{
           const control=button(name,async()=>{
             if(busy)return;
             await run(async()=>{
-              const offset=seek??(sync.checked&&!player.ended&&player.dataset.kind!==kind?player.currentTime:0);
+              const same=player.dataset.clip===String(clip);
+              const offset=seek??(same&&sync.checked&&!player.ended&&player.dataset.kind!==kind?player.currentTime:0);
               pauseOthers(null);
-              const {audio}=await api({action:"listen",id:doc.id,index,kind,revision:doc.revision});
+              const {audio}=await api({action:"listen",id:doc.id,index:clip,kind,revision:doc.revision});
               if(!item.open||!item.isConnected||document.querySelector("dialog:modal"))return;
               if(player.src)URL.revokeObjectURL(player.src);
               player.dataset.kind=kind;
+              player.dataset.clip=String(clip);
+              playing.hidden=false;
+              playing.replaceChildren(el("bdi",{},name)," · ",el("bdi",{},doc.rows[clip].path));
               player.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
               for(const peer of item.querySelectorAll("button[aria-pressed]"))
                 peer.setAttribute("aria-pressed",String(peer===control));
@@ -1431,7 +1436,7 @@ export function quickAudio(request,t,setupView,inspectGame){
           return control;
         };
         item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
-          row.previous_file&&play(label("previous"),"previous"),player,
+          row.previous_file&&play(label("previous"),"previous"),player,playing,
           (row.take||row.previous_file)&&el("label",{},sync," ",label("samePosition"))));
         if(row.take&&row.pause_shift_ms){
           const {original,take}=row.pause_shift_ms;
@@ -1459,12 +1464,23 @@ export function quickAudio(request,t,setupView,inspectGame){
         }
         if(reviewable(row)){
           const marked=reviewed(row);
-          const toggle=button(marked?label("undoReview"):label("markReviewed"),()=>run(async()=>{
-            if(dirty||!item.isConnected||doc.rows[index]!==row)return;
-            await update("set_review",{index,reviewed:!marked,take_hash:row.take_hash});
-            refreshEdits(index);
-          }),{className:"mark-reviewed",disabled:dirty});
-          item.append(toggle);
+          const mark=(title,advance=false)=>button(title,async()=>{
+            const saved=await run(async()=>{
+              if(dirty||!item.isConnected||doc.rows[index]!==row)return;
+              await update("set_review",{index,reviewed:!marked,take_hash:row.take_hash});
+              refreshEdits(index);
+              return true;
+            });
+            if(!saved||!advance)return;
+            const next=doc.rows.findIndex((other,i)=>i>index&&needsReview(other));
+            const position=next<0?doc.rows.findIndex(needsReview):next;
+            if(position>=0){
+              rows.children[index].open=false;
+              openLine(position);
+            }
+          },{className:"mark-reviewed",disabled:dirty});
+          item.append(el("div",{className:"row"},marked?mark(label("undoReview")):mark(label("markReviewed")),
+            !marked&&flagged.length>1&&mark(label("reviewNext"),true)));
         }
         if(held)return;
         const source=el("textarea",{value:row.source||"",maxLength:400});
@@ -1520,8 +1536,12 @@ export function quickAudio(request,t,setupView,inspectGame){
           marker.hidden=discard.hidden=!changed;
           syncDrafts();
         };
-        for(const other of neighbours(index)){
-          item.append(el("small",{},other.path+" · "+other.source+" → "+(other.target||"…")));
+        for(const pos of neighbours(index)){
+          const other=doc.rows[pos],side=pos<index?label("beforeInBatch"):label("afterInBatch");
+          item.append(el("div",{className:"row neighbour-audio"},
+            el("small",{},el("bdi",{},other.path)," · ",el("bdi",{},other.source)," → ",el("bdi",{},other.target||"…")),
+            play(()=>side()+" · A · "+q("original"),"source",undefined,pos),
+            other.take&&play(()=>side()+" · B · DE","take",undefined,pos)));
         }
         if(Number.isFinite(row.duration_ms)&&Number.isFinite(row.window_ms)){
           const delta=row.duration_ms-row.window_ms;

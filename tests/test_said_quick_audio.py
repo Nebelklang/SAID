@@ -2010,10 +2010,33 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(player).to_have_attribute("data-position",re.compile(".+"))
             assert .23<=float(player.get_attribute("data-position"))<.5
             assert player.get_attribute("src")!=src
+            neighbour=line.locator(".neighbour-audio")
+            pw.expect(neighbour).to_have_count(1)
+            pw.expect(neighbour).to_contain_text("Guard/b.wav")
+            playing=line.locator(".listening-path")
+            def listen(button,path,kind):
+                player.evaluate("""a=>{a.pause();a.currentTime=.45;
+                    a.addEventListener("playing",()=>{a.dataset.position=String(a.currentTime);a.pause()},{once:true})}""")
+                with page.expect_response(lambda r:r.url.endswith("/api/quick-audio") and
+                                          r.request.post_data_json.get("action")=="listen") as response:
+                    button.press("Enter")
+                assert response.value.ok
+                sent=response.value.request.post_data_json
+                assert sent["index"]==(1 if path.endswith("b.wav") else 0) and sent["kind"]==kind
+                pw.expect(button).to_have_attribute("aria-pressed","true")
+                pw.expect(playing).to_contain_text(path)
+                pw.expect(player).to_have_js_property("paused",True)
+                return float(player.get_attribute("data-position"))
+            assert listen(neighbour.get_by_role("button",name="Danach im Stapel · A · Original"),
+                          "Guard/b.wav","source")<.2
+            assert .42<=listen(neighbour.get_by_role("button",name="Danach im Stapel · B · DE"),
+                               "Guard/b.wav","take")<.7
+            assert listen(original_button,"Guard/a.wav","source")<.2
             same_position.uncheck()
             another=panel.locator("details").filter(has=page.locator("summary").filter(has_text="Other/c.wav"))
             another.locator("summary").press("Enter")
             other_player=another.locator("audio")
+            pw.expect(another.locator(".neighbour-audio")).to_have_count(0)
             original_button.press("Enter")
             pw.expect(original_button).to_be_focused()
             player.evaluate("a=>{a.loop=true;a.play()}")
@@ -2256,9 +2279,19 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             flagged=quick.read_json(receipt)
             for row in flagged["rows"]:
                 row.update(issue="",timing_review=False,contour="line")
+            flagged["rows"][0]["timing_review"]=True
             flagged["rows"][1]["issue"]="pronunciation_review"
             quick.write_receipt(receipt,flagged)
             before_review=list(calls)
+            page.reload()
+            panel.get_by_role("button",name="Zeile zur Prüfung öffnen (2)",exact=True).press("Enter")
+            advance=panel.get_by_role("button",name="Als geprüft markieren und weiter",exact=True)
+            advance.press("Enter")
+            pw.expect(panel.locator("summary").filter(has_text=flagged["rows"][1]["path"]).last).to_be_focused()
+            pw.expect(advance).to_have_count(0)
+            flagged=quick.read_json(receipt)
+            assert flagged["rows"][0]["reviewed_hash"]==flagged["rows"][0]["take_hash"]
+            assert not flagged["rows"][1].get("reviewed_hash")
             page.reload()
             panel.get_by_role("button",name="Zeile zur Prüfung öffnen (1)",exact=True).press("Enter")
             pw.expect(panel.locator("summary").filter(has_text=flagged["rows"][1]["path"]).last).to_be_focused()
@@ -3143,6 +3176,11 @@ def test_saved_translation_choices(tmp_path,monkeypatch):
             pw.expect(source).to_have_value("Bank.")
             matches=line.locator(".saved-translations")
             pw.expect(matches.locator("summary")).to_contain_text("Saved translations · 2")
+            # The previous file is in a different folder and g is held.
+            next_clip=line.locator(".neighbour-audio")
+            pw.expect(next_clip).to_have_count(1)
+            pw.expect(next_clip).to_contain_text("room/h.wav")
+            pw.expect(next_clip.locator("button")).to_have_count(1)
             requests.clear()
             pw.expect(matches.locator("button")).to_have_count(0)
             matches.locator("summary").press("Enter")
@@ -3169,6 +3207,13 @@ def test_saved_translation_choices(tmp_path,monkeypatch):
             sibling.locator(":scope > summary").press("Enter")
             sibling_source=sibling.locator("textarea").first
             sibling_target=sibling.locator("textarea").last
+            pw.expect(sibling.locator(".neighbour-audio")).to_have_count(2)
+            previous=sibling.get_by_role("button",name="Previous in batch · A · Original",exact=True)
+            previous.press("Enter")
+            pw.expect(sibling.locator(".listening-path")).to_contain_text("room/a.wav")
+            pw.expect(previous).to_be_focused()
+            assert requests==["listen"]
+            requests.clear()
             sibling_target.fill("Am Ufer.")
             sibling_language=sibling.get_by_label("Source language for this line")
             sibling_language.select_option("fr")

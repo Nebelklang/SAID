@@ -391,6 +391,69 @@ def pause_shift(original, rendered):
     return None
 
 
+def fit_dialogue_pause(raw, reference, tempo=1.0):
+    """Fit one contained gap in an unmarked quick take, keeping both outer edges."""
+    import io
+    if not 1 <= tempo < 1.12:
+        return raw
+    try:
+        import numpy as np
+        import parselmouth
+        with wave.open(io.BytesIO(raw)) as stream:
+            if stream.getparams()[:3] != (1, 2, 44100):
+                return raw
+            x = np.frombuffer(stream.readframes(stream.getnframes()), "<i2")
+            if len(x) != stream.getnframes() or len(x) < 44100:
+                return raw
+        source = np.frombuffer(base64.b64decode(reference["pcm"], validate=True), "<i2")
+        def gap(samples, rate):
+            gaps = list(_quiet_gaps(samples, rate, prominent=True))
+            return gaps[0] if len(gaps) == 1 else None
+        original, rendered = gap(source, 16000), gap(x, 44100)
+        if not original or not rendered:
+            return raw
+        a, b = original
+        c, d = rendered
+        if a > c or b < d or max(c-a, b-d) <= 15 or min(a, len(x)/441-b) < 30:
+            return raw
+        # Keep 50 ms of room tone beside each phrase. Crossfade at the fixed edges.
+        edge, fade = 4410, 882
+        weight = np.linspace(0, 1, fade)
+        def shorten(y, delta, first):
+            if not delta:
+                return y
+            body = y[edge:] if first else y[:-edge]
+            n = max(len(body)-delta*441, int(np.ceil(len(body)*tempo/1.12)))
+            sound = parselmouth.Sound(body.astype(float)/32768, 44100)
+            wet = sound.lengthen(minimum_pitch=70, maximum_pitch=500, factor=n/len(body)).values[0]
+            if abs(len(wet)-n)>2 or len(wet)*1.12<len(body)*tempo or not np.isfinite(wet).all() or np.max(np.abs(wet))>=1:
+                raise ValueError("unsafe fit")
+            z = np.rint(wet*32768).clip(-32768,32767).astype("<i2")
+            def join(left, right):
+                return np.rint(left*(1-weight)+right*weight).astype("<i2")
+            if first:
+                return np.concatenate([y[:edge], join(body[:fade], z[:fade]), z[fade:]])
+            return np.concatenate([z[:-fade], join(z[-fade:], body[-fade:]), y[-edge:]])
+        left = shorten(x[:(c+5)*441], c-a, True)
+        right = shorten(x[(d-5)*441:], b-d, False)
+        if max(abs(int(left[-1])), abs(int(right[0])))>100:
+            return raw
+        wet = np.concatenate([left, np.zeros(len(x)-len(left)-len(right), dtype="<i2"), right])
+        fitted = gap(wet, 44100)
+        if not fitted:
+            return raw
+        u, v = fitted
+        if abs(u-a)>c-a or abs(v-b)>b-d or max(abs(u-a),abs(v-b))>15 or v-u<=d-c:
+            return raw
+        out = io.BytesIO()
+        with wave.open(out, "wb") as stream:
+            stream.setparams((1,2,44100,0,"NONE","NONE"))
+            stream.writeframes(wet.tobytes())
+        return out.getvalue()
+    except (ImportError, EOFError, wave.Error, RuntimeError, ValueError, OSError):
+        return raw
+
+
 def _fit_quiet(row, reference):
     """Remove only excess stillness. Preserve the dry render for later edits."""
     import io

@@ -124,7 +124,8 @@ def render_preview(server, setup, text, backend, check=None, reference=None, bat
     from ..native.runtime import render_selected
     try:
         effect = "none"
-        if isinstance(reference, dict) and "effect" in reference:
+        quick_take = isinstance(reference, dict) and "effect" in reference
+        if quick_take:
             reference = reference.copy()
             effect = reference.pop("effect")
             if not check or effect not in ("none", "phone", "radio"):
@@ -144,6 +145,10 @@ def render_preview(server, setup, text, backend, check=None, reference=None, bat
         import hashlib
         from ..core.wav_mark import mark_wav
         raw = base64.b64decode(result["audio"],validate=True)
+        if (quick_take and reference.get("scene") and reference.get("pcm")
+                and not result.get("reached_limit")):
+            from ..native.runtime import fit_dialogue_pause
+            raw = fit_dialogue_pause(raw, reference, result.get("tempo", 1.0))
         if effect != "none":
             from .quick_audio import filter_take
             raw = filter_take(raw,effect)

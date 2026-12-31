@@ -264,6 +264,36 @@ def test_pause_review_matches_only_clear_internal_gaps():
     assert pause_shift(source,b"broken") is None
 
 
+def test_single_pause_fit_protects_edges_and_ambiguous_takes():
+    np=pytest.importorskip("numpy")
+    pytest.importorskip("parselmouth")
+    from said.native.runtime import fit_dialogue_pause, pause_shift
+    def tone(rate,gaps):
+        x=(8000*np.sin(np.arange(rate*4)*2*np.pi*180/rate)).astype("<i2")
+        for a,b in gaps:
+            x[a*(rate//100):b*(rate//100)]=0
+        out=io.BytesIO()
+        with wave.open(out,"wb") as w:
+            w.setparams((1,2,rate,0,"NONE","NONE"))
+            w.writeframes(x.tobytes())
+        return out.getvalue(),x.tobytes()
+    original,pcm=tone(16000,[(122,206)])
+    ref=dict(pcm=base64.b64encode(pcm))
+    raw,before=tone(44100,[(134,183)])
+    assert pause_shift(original,raw)
+    assert fit_dialogue_pause(raw,ref,1.12)==raw
+    fitted=fit_dialogue_pause(raw,ref,1.006)
+    assert fitted!=raw and pause_shift(original,fitted) is None
+    with wave.open(io.BytesIO(fitted)) as w:
+        after=w.readframes(w.getnframes())
+    assert len(after)==len(before)
+    assert after[:8820]==before[:8820] and after[-8820:]==before[-8820:]
+    for gaps in ([],[(122,206)],[(110,170)],[(124,198)],[(130,170),(240,280)]):
+        take,_=tone(44100,gaps)
+        assert fit_dialogue_pause(take,ref)==take
+    assert fit_dialogue_pause(b"broken",ref)==b"broken"
+
+
 def test_pause_shift_follows_take_even_when_total_matches(tmp_path,monkeypatch):
     pytest.importorskip("numpy")
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())

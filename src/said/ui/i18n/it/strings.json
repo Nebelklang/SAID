@@ -789,6 +789,8 @@
   "quick.markReviewed": "Segna come verificata",
   "quick.undoReview": "Annulla verifica",
   "quick.reviewed": "Verificata",
+  "quick.completedText": "Attività di testo completate",
+  "quick.morePending": "Altri lotti incompleti",
   "quick.moreReviews": "Altri lotti da controllare",
   "quick.reviewLines": "Apri una battuta da verificare",
   "quick.notRendered": "Nessuna registrazione",

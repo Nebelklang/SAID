@@ -789,6 +789,8 @@
   "quick.markReviewed": "Als geprüft markieren",
   "quick.undoReview": "Prüfung zurücknehmen",
   "quick.reviewed": "Geprüft",
+  "quick.completedText": "Abgeschlossene Textaufträge",
+  "quick.morePending": "Weitere offene Stapel",
   "quick.moreReviews": "Weitere Stapel zur Prüfung",
   "quick.reviewLines": "Zeile zur Prüfung öffnen",
   "quick.notRendered": "Noch keine Aufnahme",

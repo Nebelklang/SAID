@@ -789,6 +789,8 @@
   "quick.markReviewed": "Marquer comme vérifiée",
   "quick.undoReview": "Annuler la vérification",
   "quick.reviewed": "Vérifiée",
+  "quick.completedText": "Tâches de texte terminées",
+  "quick.morePending": "Autres lots inachevés",
   "quick.moreReviews": "Autres lots à vérifier",
   "quick.reviewLines": "Ouvrir une réplique à vérifier",
   "quick.notRendered": "Aucune prise",

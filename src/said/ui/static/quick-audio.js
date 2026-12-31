@@ -1627,23 +1627,33 @@ export function quickAudio(request,t,setupView,inspectGame){
     const pending=(saved.review_batches??[saved.review_batch]).filter(entry=>entry&&ids.has(entry.id));
     if(last&&ids.has(last.id))
       addRecent(saved,last.id,last,pending.find(entry=>entry.id===last.id)?.count);
-    if(saved.unfinished&&saved.unfinished!==last?.id)addRecent(saved,saved.unfinished);
+    const unfinished=saved.unfinished_batches??(saved.unfinished?[{id:saved.unfinished}]:[]);
+    const open=unfinished.filter(entry=>ids.has(entry.id)&&entry.id!==last?.id);
+    if(open.length)addRecent(saved,open[0].id,null,null,open[0].missing);
+    moreBatches(saved,open.slice(1),false);
+    moreBatches(saved,(saved.completed_text||[]).filter(entry=>ids.has(entry.id)),false,label("completedText"));
     if(pending.length&&pending[0].id!==last?.id)
       addRecent(saved,pending[0].id,null,pending[0].count);
     const others=pending.slice(1).filter(entry=>entry.id!==last?.id);
-    if(others.length){
-      const more=el("select",{"aria-label":label("moreReviews")},
-        el("option",{value:""},label("moreReviews")," · "+others.length));
-      for(const {id,count} of others)
-        more.append(el("option",{value:id},savedLabel(saved,id)," ("+count+")"));
-      more.onchange=()=>{
-        const id=more.value;
-        more.value="";
-        if(id)openRecent(saved,id,null,true);
-      };
-      recent.append(more);
-    }
+    moreBatches(saved,others,true);
     hasRecent=recent.childElementCount>0;
+  }
+  function missingCount(count){
+    return count?()=> " · "+q("missingInputs")+" · "+count:null;
+  }
+  function moreBatches(saved,others,jump,title=jump?label("moreReviews"):label("morePending")){
+    if(!others.length)return;
+    const more=el("select",{"aria-label":title},
+      el("option",{value:""},title," · "+others.length));
+    for(const {id,count,missing,held} of others)
+      more.append(el("option",{value:id},savedLabel(saved,id),jump?" ("+count+")":missingCount(missing),
+        held?()=> " · "+q("heldGroup")+" · "+held:null));
+    more.onchange=()=>{
+      const id=more.value;
+      more.value="";
+      if(id)openRecent(saved,id,null,jump);
+    };
+    recent.append(more);
   }
   async function openRecent(saved,id,last,jump){
     if(busy||dirty||files.length||doc||!offer.hidden)return;
@@ -1662,9 +1672,9 @@ export function quickAudio(request,t,setupView,inspectGame){
       if(position>=0)openLine(position);
     }else (start.disabled?chooseFiles:!continueText.hidden?continueText:textButton()||start).focus();
   }
-  function addRecent(saved,id,last,count){
+  function addRecent(saved,id,last,count,missing){
     const open=jump=>openRecent(saved,id,last,jump);
-    const group=el("div",{className:"row"},el("span",{dir:"auto"},savedLabel(saved,id)));
+    const group=el("div",{className:"row"},el("span",{dir:"auto"},savedLabel(saved,id),missingCount(missing)));
     if(last||!count)group.append(button(last?label("openExport"):label("openPending"),()=>open(false)));
     if(count)group.append(button(()=>q("reviewLines")+" ("+count+")",()=>open(true)));
     recent.append(group);

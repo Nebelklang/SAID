@@ -24,6 +24,8 @@ from .workspaces import local_path, plain
 
 
 MAX_CLIPS = 2000
+# Multilingual text, recognition results and take metadata can exceed 4 MiB.
+MAX_LIST_RECEIPT_BYTES = 16 * 1024**2
 RESERVED = {"CON","NUL","PRN","AUX","CONIN$","CONOUT$"} | {
     family+n for family in ("COM","LPT") for n in "0123456789¹²³"
 }
@@ -885,8 +887,9 @@ def action(server, data):
         return batch.control(server,data)
     if op == "list":
         projects = []
-        unfinished = set()
+        unfinished = {}
         text_modes = {}
+        completed_text = {}
         reviews = {}
         for folder in root.glob("*"):
             if not re.fullmatch("[a-f0-9]{32}",folder.name):
@@ -897,7 +900,7 @@ def action(server, data):
                     continue
                 stamp = path.stat()
                 label = folder.name
-                if stamp.st_size <= 4*1024**2:
+                if stamp.st_size <= MAX_LIST_RECEIPT_BYTES:
                     saved = read_json(path)
                     rows = saved["rows"]
                     if rows or saved.get("selection"):
@@ -908,10 +911,15 @@ def action(server, data):
                             text_modes[folder.name] = field
                         done = sum(bool(row.get(field)) for row in rows)
                         label = f"{name} · {done}/{saved['count']} · {folder.name[:6]}"
-                        if len(rows)<saved["count"] or any(
+                        if (field!="take" and len(rows)==saved["count"] and done
+                                and all(row.get("held") or (row.get(field) and not row.get("issue")
+                                        and not row.get("check_pending")) for row in rows)
+                                and any(not row.get("held") and not row.get("take") for row in rows)):
+                            completed_text[folder.name] = sum(bool(row.get("held")) for row in rows)
+                        elif len(rows)<saved["count"] or any(
                                 not row.get("held") and (not row.get("take") or row.get("check_pending")
                                 or row.get("issue")=="speech_setup") for row in rows):
-                            unfinished.add(folder.name)
+                            unfinished[folder.name] = max(0,saved['count']-len(rows))
                         else:
                             # Completed renders can still need human review after restart.
                             count = sum(1 for row in rows if not row.get("held")
@@ -924,6 +932,7 @@ def action(server, data):
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 projects.append((0,folder.name,folder.name))
         projects.sort(reverse=True)
+        incomplete = [dict(id=key,missing=unfinished[key]) for _,key,_ in projects if key in unfinished]
         pending = [dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews]
         from ..dialogue.nemo_asr import LANGUAGES
         status = batch.snapshot() if batch else {}
@@ -932,9 +941,10 @@ def action(server, data):
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
         return {"translation_preview":True,"save_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
+                "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
-                "unfinished":next((key for _,key,_ in projects if key in unfinished),None),
+                "unfinished":incomplete[0]["id"] if incomplete else None,"unfinished_batches":incomplete,
                 "source_languages":list(SOURCE_LANGUAGES),"parakeet_languages":sorted(LANGUAGES)}
     if op == "create":
         if type(data["count"]) is not int or not 1 <= data["count"] <= MAX_CLIPS:

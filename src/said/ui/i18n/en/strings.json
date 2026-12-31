@@ -789,6 +789,8 @@
   "quick.markReviewed": "Mark as reviewed",
   "quick.undoReview": "Undo review",
   "quick.reviewed": "Reviewed",
+  "quick.completedText": "Completed text jobs",
+  "quick.morePending": "More unfinished batches",
   "quick.moreReviews": "More batches to review",
   "quick.reviewLines": "Open a line for review",
   "quick.notRendered": "No take yet",

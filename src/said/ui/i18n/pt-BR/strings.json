@@ -789,6 +789,8 @@
   "quick.markReviewed": "Marcar como revisada",
   "quick.undoReview": "Desfazer revisão",
   "quick.reviewed": "Revisada",
+  "quick.completedText": "Tarefas de texto concluídas",
+  "quick.morePending": "Outros lotes pendentes",
   "quick.moreReviews": "Outros lotes para revisar",
   "quick.reviewLines": "Abrir fala para revisão",
   "quick.notRendered": "Sem gravação",

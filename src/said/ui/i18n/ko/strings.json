@@ -789,6 +789,8 @@
   "quick.markReviewed": "검토 완료로 표시",
   "quick.undoReview": "검토 취소",
   "quick.reviewed": "검토 완료",
+  "quick.completedText": "완료된 텍스트 작업",
+  "quick.morePending": "완료되지 않은 다른 일괄 작업",
   "quick.moreReviews": "검토할 다른 일괄 작업",
   "quick.reviewLines": "검토할 대사 열기",
   "quick.notRendered": "녹음 없음",

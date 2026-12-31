@@ -789,6 +789,8 @@
   "quick.markReviewed": "Marcar como revisada",
   "quick.undoReview": "Deshacer revisión",
   "quick.reviewed": "Revisada",
+  "quick.completedText": "Tareas de texto completadas",
+  "quick.morePending": "Más lotes sin terminar",
   "quick.moreReviews": "Más lotes para revisar",
   "quick.reviewLines": "Abrir una línea para revisar",
   "quick.notRendered": "Sin toma",

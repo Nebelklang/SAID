@@ -1083,6 +1083,33 @@ def test_text_upload_keeps_stage_without_persisting_consent(tmp_path):
         assert " · 0/2 · " in listing["labels"][key]
 
 
+def test_large_multilingual_receipt_remains_discoverable(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    count=call("list")["max_clips"]
+    key=call("create",count=count)["id"]
+    saved=call("add",id=key,revision=0,path="scene/0.wav",audio=clip())
+    # Avoid quadratic file writes when simulating a full imported batch.
+    saved["rows"]=[dict(saved["rows"][0],path=f"scene/{i}.wav",voice=i) for i in range(count)]
+    receipt=tmp_path/"QuickAudio"/key/"project.json"
+    quick.write_receipt(receipt,saved,full_snapshot=True)
+    edits=[dict(index=i,source="前方の橋は通行止めです。"*33,target="Über die Brücke. "*23,
+                role="旅人"*38,voice=i,direction="auto",effect="none",source_locale="ja")
+           for i in range(count)]
+    call("save_edits",id=key,revision=saved["revision"],locale="auto",backend="cpu",edits=edits)
+    assert receipt.stat().st_size>4*1024**2
+    listed=call("list")
+    assert listed["unfinished_batches"]==[dict(id=key,missing=0)]
+    assert listed["labels"][key].startswith("scene/0.wav")
+    with receipt.open("ab") as stream:
+        stream.truncate(quick.MAX_LIST_RECEIPT_BYTES+1)
+    monkeypatch.setattr(quick,"read_json",lambda path:pytest.fail("oversized receipt opened"))
+    oversized=call("list")
+    assert oversized["ids"]==[key] and oversized["labels"][key]==key
+    assert oversized["unfinished_batches"]==[]
+
+
 def test_large_selection_resume_and_limit(tmp_path):
     import hashlib
     server = SimpleNamespace(disc=DiscSession(None,tmp_path))
@@ -1126,6 +1153,33 @@ def test_quick_upload_retries_only_the_receipt_on_windows_reader_conflict(tmp_pa
     assert saved["revision"]==1 and len(saved["rows"])==1
     assert len(list((folder/"Input").iterdir()))==1
     assert quick.action(server,dict(action="open",id=key))==saved
+
+
+@pytest.mark.parametrize("stage,field",[("transcribe","source"),("translate","target")])
+def test_text_stage_completion_in_project_list(tmp_path,stage,field):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),quick_batch=quick.QuickBatch())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=2,text_stage=stage)["id"]
+    doc=call("add",id=key,revision=0,path="one.wav",audio=clip())
+    path=tmp_path/"QuickAudio"/key/"project.json"
+    doc["rows"][0][field]="Hallo"
+    quick.write_receipt(path,doc)
+    assert call("list")["unfinished"]==key
+    doc=call("add",id=key,revision=1,path="two.wav",audio=clip())
+    assert call("list")["unfinished"]==key
+    doc=call("set_hold",id=key,index=1,held=True,revision=2)
+    result=call("list")
+    assert result["unfinished"] is None
+    assert result["completed_text"]==[dict(id=key,held=1)]
+    doc=call("set_hold",id=key,index=1,held=False,revision=3)
+    assert call("list")["unfinished"]==key
+    doc["rows"][1][field]="Welt"
+    quick.write_receipt(path,doc)
+    assert call("list")["completed_text"]==[dict(id=key,held=0)]
+    doc["rows"][0]["issue"]="speech_setup"
+    quick.write_receipt(path,doc)
+    assert call("list")["unfinished"]==key and not call("list")["completed_text"]
 
 
 def test_recent_unfinished_ignores_finished_and_held_batches(tmp_path):
@@ -2656,8 +2710,10 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert grouped["by_status"]=={"transcribed":1,"language_hold":2}
             assert {r["path"]:r["held_for_language"] for r in grouped["clips"]}=={
                 "bad.wav":"en","first.wav":None,"last.wav":"en"}
+            ready_text=panel.get_by_label("Abgeschlossene Textaufträge",exact=True)
             page.reload()
-            recent.press("Enter")
+            pw.expect(ready_text.locator("option").nth(1)).to_contain_text("Zurückgestellte Zeilen · 2")
+            ready_text.select_option(index=1)
             clear_language=panel.get_by_role("button",name="Sprachauswahl aufheben · 2")
             pw.expect(clear_language).to_be_visible()
             assert download_report()==grouped
@@ -2729,7 +2785,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert translations==["Bridge","Bridge"] and calls==before_scan
             pw.expect(resume_text).to_be_hidden()
             page.reload()
-            recent.press("Enter")
+            pw.expect(ready_text.locator("option").nth(1)).to_contain_text("Nur übersetzen · text.wav · 2/2")
+            ready_text.select_option(index=1)
             pw.expect(panel.locator("output")).to_contain_text("Zieltext vorhanden · 2 / 2")
             pw.expect(translate_only).to_be_focused()
             pw.expect(projects.locator("option:checked")).to_contain_text("Nur übersetzen · text.wav · 2/2")
@@ -2748,7 +2805,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(row1.locator(".saved-translations summary")).to_have_text("Gespeicherte Übersetzungen · 1")
             pw.expect(save_text).to_be_hidden()
             page.reload()
-            recent.press("Enter")
+            ready_text.select_option(index=1)
             for detail in (row1,row2):
                 detail.locator("summary").press("Enter")
             pw.expect(row1.get_by_label("Deutsch",exact=True)).to_have_value("Über die Brücke")
@@ -2762,9 +2819,18 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             created=quick.action(server,dict(action="create",selection=plan,count=2))
             quick.action(server,dict(action="add",id=created["id"],revision=0,
                                      path=plan[0]["path"],audio=base64.b64encode(source_bytes).decode()))
+            newer_plan=[dict(entry,path=entry["path"].replace("Actors","Extras")) for entry in plan]
+            newer=quick.action(server,dict(action="create",selection=newer_plan,count=2))
+            listed=quick.action(server,dict(action="list"))
+            assert listed["unfinished"]==newer["id"]
+            assert listed["unfinished_batches"][:2]==[dict(id=newer["id"],missing=2),dict(id=created["id"],missing=1)]
             page.reload()
-            recent.click()
+            older=panel.get_by_label("Weitere offene Stapel",exact=True)
+            pw.expect(older).to_be_visible()
+            pw.expect(older.locator("option").filter(has_text="Actors/A/line.wav")).to_contain_text("Fehlende Dateien · 1")
+            older.select_option(created["id"])
             pw.expect(missing.locator("summary")).to_contain_text("Fehlende Dateien · 1")
+            assert quick.action(server,dict(action="open",id=newer["id"]))==newer
             individual.set_input_files([wav("line.wav",source_bytes)])
             pw.expect(panel.locator("output")).to_contain_text("dieselbe Auswahl")
             pw.expect(start).to_be_disabled()
@@ -2774,7 +2840,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                     return route.continue_()
                 response=route.fetch()
                 data=response.json()
-                for key in ("source_languages","parakeet_languages","unfinished","review_batch","review_batches","transcribe_batch","translate_batch"):
+                for key in ("source_languages","parakeet_languages","unfinished","unfinished_batches","completed_text","review_batch","review_batches","transcribe_batch","translate_batch"):
                     data.pop(key)
                 route.fulfill(response=response,json=data)
             page.route("**/api/quick-audio",previous_list)

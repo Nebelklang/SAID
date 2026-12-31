@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a60** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a61** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -169,6 +169,11 @@ Quick Audio remembers the last review decision in each project. Reopen
 a review from the start page to continue with the next unresolved line.
 Older batches with pending reviews are listed under More batches to review.
 Undoing a review returns you to that line when you reopen the review.
+
+More unfinished batches lets you reopen older imports and see how many
+files are missing. Completed text jobs lists transcription and translation
+results separately, including the number of held lines. The start page
+reads project details up to 16 MiB. Larger receipts appear by ID only.
 
 **Auto** uses the last successful speech device in this server session or
 starts on CPU. If Vulkan is unavailable, Auto retries on CPU. An explicit

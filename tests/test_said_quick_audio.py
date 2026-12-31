@@ -752,6 +752,52 @@ def test_adjacent_translation(pair,back,expected):
     assert translate_dialogue(model,"The bank.","eng_Latn",("At the river.","Am Fluss.")) == expected
 
 
+def test_save_edits_atomic_linked_and_selective(tmp_path,monkeypatch):
+    disc=DiscSession(None,tmp_path)
+    server=SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    assert call("list")["save_edits"]
+    key=call("create",count=4)["id"]
+    for i in range(4):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    calls=[]
+    def render(server,setup,text,backend,current,ref):
+        calls.append((text,ref["direction"]))
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"render_preview",render)
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a: "Hallo")
+    for i in range(4):
+        before=call("process",index=i,id=key,revision=i+4,locale="de",backend="cpu",
+                    voice=0 if i==1 else i,source="Hallo",target="Hallo")
+    assert len(calls)==4
+    def line(i,**fields):
+        return dict(index=i,source="Hallo",target="Hallo",role="",voice=i,
+                    effect="none",direction="auto",source_locale="batch")|fields
+    edits=[line(0,source="Hallo!",direction="whisper"),line(2,role="Guard"),
+           line(3,target="Alles gut",effect="radio",voice=2,source_locale="de")]
+    args=dict(id=key,revision=8,locale="de",backend="cpu",edits=edits)
+    for invalid in (dict(revision=7),dict(edits=[]),dict(edits=edits+[edits[0]]),
+                    dict(edits=edits+[line(1,voice=99)]),dict(edits=edits+[line(1,direction="bad")])):
+        with pytest.raises(ValueError):
+            call("save_edits",**(args|invalid))
+        assert call("open",id=key)==before
+    saved=call("save_edits",**args)
+    assert saved==call("open",id=key) and saved["revision"]==9 and len(calls)==4
+    a,b,c,d=saved["rows"]
+    assert c==before["rows"][2]|{"role":"Guard"}
+    assert a["direction"]=="whisper" and b["issue"]=="voice_pending"
+    assert d["voice"]==2 and d["source_locale"]=="de" and d["effect"]=="radio"
+    for i in (0,1,3):
+        assert not saved["rows"][i]["take"]
+        assert call("listen",id=key,index=i,kind="previous",revision=9)["audio"]==clip()
+    with pytest.raises(ValueError):
+        call("export",id=key,revision=9)
+    again=call("process",id=key,index=0,revision=9,locale="de",backend="cpu")
+    assert calls[4:]==[("Hallo","whisper")]
+    assert again["rows"][1:]==saved["rows"][1:]
+
+
 def test_context_stays_within_folder_and_language():
     first = dict(path="a/1.wav",language="en",source="At the river.",target="Am Fluss.",take=True)
     rows = [first,dict(path="a/2.wav")]
@@ -2167,6 +2213,25 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(translate_only).to_be_focused()
             pw.expect(projects.locator("option:checked")).to_contain_text("Nur übersetzen · text.wav · 2/2")
             assert download_report()==text_report
+            row1=panel.locator("details").filter(has=page.locator("summary").filter(has_text="text.wav · "))
+            row2=panel.locator("details").filter(has=page.locator("summary").filter(has_text="text2.wav · "))
+            for detail in (row1,row2):
+                detail.locator("summary").press("Enter")
+            row1.get_by_label("Deutsch",exact=True).fill("Über die Brücke")
+            row2.locator("select").last.select_option("whisper")
+            save_text=panel.get_by_role("button",name="Änderungen ohne Rendern speichern")
+            pw.expect(save_text).to_be_enabled()
+            save_text.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Geänderte Zeilen gespeichert · 2")
+            pw.expect(row1.locator("summary")).to_be_focused()
+            pw.expect(save_text).to_be_hidden()
+            page.reload()
+            recent.press("Enter")
+            for detail in (row1,row2):
+                detail.locator("summary").press("Enter")
+            pw.expect(row1.get_by_label("Deutsch",exact=True)).to_have_value("Über die Brücke")
+            pw.expect(row2.locator("select").last).to_have_value("whisper")
+            assert translations==["Bridge","Bridge"] and calls==before_scan
             panel.get_by_role("button",name="Auswahl leeren").press("Enter")
             # A bare filename shared across two roles cannot identify the missing path.
             import hashlib

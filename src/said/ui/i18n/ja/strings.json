@@ -814,6 +814,8 @@
   "quick.original": "原文",
   "quick.draft": "未保存",
   "quick.discard": "このセリフの変更を破棄",
+  "quick.saveEdited": "音声を生成せずに変更を保存",
+  "quick.editsSaved": "変更した行を保存しました",
   "quick.renderEdited": "編集したセリフを再生成",
   "quick.render": "このセリフを再生成",
   "quick.heard": "認識結果",

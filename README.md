@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a40** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a41** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -320,8 +320,13 @@ takes. Editing the line starts a new comparison. Listen before deciding.
 Check timing and pronunciation or change the translation, voice, delivery
 and effect. Rendering one row leaves
 the others alone. Use **Render edited lines** to apply several corrections.
-Unrendered drafts stay in the current tab. The panel lists unsupported files
-from mixed folders.
+**Save edits without rendering** stores all edited lines together in the
+project, including voice, delivery and effect. Until saved, drafts stay in
+the current tab. A role label alone keeps the active take. Audio changes
+keep the previous take for listening and queue a new render. Changing a
+voice reference transcript also queues linked takes. Use **Start batch**
+to render pending lines later. The panel lists unsupported files from mixed
+folders.
 
 After listening to a sound effect or another clip you do not want dubbed,
 choose **Skip in batch** on its line. This is available for lines without a

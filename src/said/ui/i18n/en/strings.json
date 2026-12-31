@@ -814,6 +814,8 @@
   "quick.original": "Original",
   "quick.draft": "Unsaved",
   "quick.discard": "Discard changes to this line",
+  "quick.saveEdited": "Save edits without rendering",
+  "quick.editsSaved": "Edited lines saved",
   "quick.renderEdited": "Render edited lines",
   "quick.render": "Render this line",
   "quick.heard": "Recognized",

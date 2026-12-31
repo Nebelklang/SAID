@@ -372,8 +372,7 @@ def import_script(doc, sheet):
         row = rows[i]
         retire_take(row)
         row.update(source=source,target=target,issue="")
-    for i in linked:
-        queue_voice(rows[i],rows[i]["voice"])
+    queue_prompt_changes(rows,prompts)
     return preview
 
 
@@ -417,9 +416,8 @@ def folder_reference(doc, index):
     return index
 
 
-def process(server, root, doc, i, data):
+def edit_fields(doc, i, data):
     row = doc["rows"][i]
-    disc = server.disc
     from ..native.runtime import DIRECTIONS
     voice = data.get("voice",row.get("voice",i))
     if "voice" not in data and "voice" not in row and data.get("role",row.get("role"))==row.get("role"):
@@ -431,9 +429,6 @@ def process(server, root, doc, i, data):
     batch_locale, selected = batch_options(dict(locale=data["locale"],backend=data["backend"]))
     override = data.get("source_locale",row.get("source_locale","batch"))
     locale = batch_locale if override=="batch" else batch_options({"locale":override})[0]
-    backend = selected
-    if selected == "auto":
-        backend = "vulkan" if getattr(server,"last_speech_backend",None) == "vulkan" else "cpu"
     if (type(voice) is not int or not 0 <= voice < len(doc["rows"])
             or doc["rows"][voice].get("held") or direction not in DIRECTIONS):
         raise ValueError("invalid_selection")
@@ -451,6 +446,65 @@ def process(server, root, doc, i, data):
         row.pop("source_locale",None)
     else:
         row["source_locale"] = override
+    return locale,selected,voice,effect,direction
+
+
+def save_edits(doc, data):
+    """Apply a complete set of tab edits without calling any speech model."""
+    rows = doc["rows"]
+    edits = data["edits"]
+    if len(rows)!=doc["count"] or not isinstance(edits,list) or not 1<=len(edits)<=len(rows):
+        raise ValueError("invalid_selection")
+    fields = {"index","source","target","role","voice","direction","effect","source_locale"}
+    seen, prompts = set(), set()
+    for change in edits:
+        if not isinstance(change,dict) or set(change)!=fields:
+            raise ValueError("invalid_selection")
+        i = change["index"]
+        if type(i) is not int or not 0<=i<len(rows) or i in seen or rows[i].get("held"):
+            raise ValueError("invalid_selection")
+        seen.add(i)
+        row = rows[i]
+        before = row.copy()
+        locale,_,voice,effect,direction = edit_fields(doc,i,dict(change,locale=data["locale"],backend=data["backend"]))
+        if row["source"]!=before.get("source",""):
+            prompts.add(i)
+        if (row["source"]==before.get("source","") and row["target"]==before.get("target","")
+                and row.get("source_locale")==before.get("source_locale")
+                and voice==before.get("voice",i) and effect==before.get("effect","none")
+                and direction==before.get("direction","auto")):
+            continue  # Role labels alone do not change the audio.
+        retire_take(row)
+        row.update(voice=voice,effect=effect,direction=direction)
+        if not row.get("source_error"):
+            row["issue"] = ""
+        if not row["source"]:
+            row.pop("detected_language",None)
+            row.pop("language",None)
+        elif locale!="auto":
+            row["language"] = locale
+        elif row.get("detected_language"):
+            row["language"] = row["detected_language"]
+    queue_prompt_changes(rows,prompts)
+
+
+def queue_prompt_changes(rows,prompts):
+    linked = []
+    for pos,other in enumerate(rows):
+        voice = other.get("voice")
+        if other.get("take") and voice in prompts and voice!=pos:
+            queue_voice(other,voice)
+            linked.append(dict(index=pos,row=other))
+    return linked
+
+
+def process(server, root, doc, i, data):
+    row = doc["rows"][i]
+    disc = server.disc
+    locale,selected,voice,effect,direction = edit_fields(doc,i,data)
+    backend = selected
+    if selected == "auto":
+        backend = "vulkan" if getattr(server,"last_speech_backend",None) == "vulkan" else "cpu"
     scan = data.get("action")=="transcribe"
     translate = data.get("action")=="translate"
     doc.pop("translate_only",None)
@@ -798,7 +852,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"save_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
@@ -866,6 +920,8 @@ def action(server, data):
                 return preview
             if not preview["edited"] or data.get("token")!=preview["token"]:
                 raise ValueError("stale")
+        elif op == "save_edits":
+            save_edits(doc,data)
         elif op == "language_holds":
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
@@ -955,10 +1011,7 @@ def action(server, data):
                 raise ValueError("incomplete")
             # Other takes use this clip's original PCM and transcript, never its translation.
             if old_prompt != (rows[i].get("source_hash"),rows[i].get("source")):
-                for pos,other in enumerate(rows):
-                    if pos!=i and other.get("take") and other.get("voice")==i:
-                        queue_voice(other,i)
-                        linked.append(dict(index=pos,row=other))
+                linked = queue_prompt_changes(rows,{i})
         if len(rows)==doc["count"]:
             doc.pop("selection",None)
         doc["revision"] += 1

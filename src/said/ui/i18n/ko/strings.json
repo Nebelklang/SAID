@@ -814,6 +814,8 @@
   "quick.original": "원본",
   "quick.draft": "저장되지 않음",
   "quick.discard": "이 대사의 변경 사항 취소",
+  "quick.saveEdited": "음성 생성 없이 변경 사항 저장",
+  "quick.editsSaved": "수정한 대사 저장됨",
   "quick.renderEdited": "수정한 대사 다시 생성",
   "quick.render": "이 대사 다시 생성",
   "quick.heard": "인식 결과",

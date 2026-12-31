@@ -814,6 +814,8 @@
   "quick.original": "原文",
   "quick.draft": "未保存",
   "quick.discard": "放弃对此句的更改",
+  "quick.saveEdited": "保存更改但不生成音频",
+  "quick.editsSaved": "已保存修改的台词",
   "quick.renderEdited": "重新生成已修改的台词",
   "quick.render": "重新生成此台词",
   "quick.heard": "识别结果",

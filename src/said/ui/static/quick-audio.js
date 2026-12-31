@@ -450,7 +450,7 @@ export function quickAudio(request,t,setupView){
     if(!languageNames.has(key))languageNames.set(key,languageName(code==="zh"?"zh-Hans":code)||code);
     return languageNames.get(key);
   }
-  let canKeepUnknown=false,canGroup=false,canAlternate=false,canSheet=false;
+  let canSaveEdits=false,canKeepUnknown=false,canGroup=false,canAlternate=false,canSheet=false;
   const scriptPreview=el("div",{role:"status"});
   function sheetRequest(action,fields={}){
     return api({action,id:doc.id,revision:doc.revision,...fields}).catch(error=>{
@@ -916,6 +916,20 @@ export function quickAudio(request,t,setupView){
     [...drafts.keys()].sort((a,b)=>a-b).forEach(visit);
     return order;
   }
+  const saveEdited=button(label("saveEdited"),()=>run(async()=>{
+    if(!canSaveEdits||!dirty)return;
+    const edits=Array.from(drafts,([index,edit])=>({...edit,index,voice:Number(edit.voice)}));
+    const first=edits[0].index;
+    try{
+      doc=await api({action:"save_edits",id:doc.id,revision:doc.revision,
+        locale:language.value,backend:device.value,edits});
+    }catch(error){
+      throw Error(error.body?.error==="stale"?q("exportStale"):q("failed"));
+    }
+    drafts.clear();
+    refreshEdits(first);
+    note.prepend(el("span",{},label("editsSaved")," · "+edits.length+" · "));
+  }),{hidden:true});
   const renderEdited=button(label("renderEdited"),()=>run(async()=>{
     stop=false;cancel.hidden=false;
     let current;
@@ -938,6 +952,7 @@ export function quickAudio(request,t,setupView){
   function syncDrafts(){
     dirty=drafts.size>0;
     if(dirty)resetOffer();
+    saveEdited.hidden=!dirty||!canSaveEdits;
     renderEdited.hidden=!dirty;
     flagDraft(panel,dirty||!!files.length);
     translate.disabled=transcribe.disabled=start.disabled=projects.disabled=dirty;
@@ -1258,7 +1273,7 @@ export function quickAudio(request,t,setupView){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption),note,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,review,heldLines,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption),note,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,review,heldLines,saveEdited,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>{
     e.preventDefault();
     if(busy||dirty)e.dataTransfer.dropEffect="none";
@@ -1295,6 +1310,7 @@ export function quickAudio(request,t,setupView){
     canAlternate=result.alternate_take===true;
     canSheet=result.script_sheet===true;
     canGroup=result.language_holds===true;
+    canSaveEdits=result.save_edits===true;
     canKeepUnknown=result.keep_unknown===true;
     serverBatch=result.server_batch===true;
     transcribe.hidden=!serverBatch||result.transcribe_batch!==true;

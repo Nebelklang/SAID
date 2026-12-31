@@ -814,6 +814,8 @@
   "quick.original": "Original",
   "quick.draft": "Ungespeichert",
   "quick.discard": "Änderungen an dieser Zeile verwerfen",
+  "quick.saveEdited": "Änderungen ohne Rendern speichern",
+  "quick.editsSaved": "Geänderte Zeilen gespeichert",
   "quick.renderEdited": "Geänderte Zeilen neu rendern",
   "quick.render": "Diese Zeile neu rendern",
   "quick.heard": "Erkannt",

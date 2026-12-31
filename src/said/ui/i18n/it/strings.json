@@ -814,6 +814,8 @@
   "quick.original": "Originale",
   "quick.draft": "Non salvato",
   "quick.discard": "Annulla le modifiche a questa battuta",
+  "quick.saveEdited": "Salva modifiche senza generare audio",
+  "quick.editsSaved": "Battute modificate salvate",
   "quick.renderEdited": "Rigenera le battute modificate",
   "quick.render": "Rigenera questa battuta",
   "quick.heard": "Testo riconosciuto",

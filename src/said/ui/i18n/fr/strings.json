@@ -814,6 +814,8 @@
   "quick.original": "Original",
   "quick.draft": "Non enregistré",
   "quick.discard": "Annuler les modifications de cette réplique",
+  "quick.saveEdited": "Enregistrer sans lancer le rendu",
+  "quick.editsSaved": "Répliques modifiées enregistrées",
   "quick.renderEdited": "Régénérer les répliques modifiées",
   "quick.render": "Régénérer cette réplique",
   "quick.heard": "Texte reconnu",

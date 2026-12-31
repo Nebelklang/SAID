@@ -852,6 +852,45 @@ def test_save_edits_atomic_linked_and_selective(tmp_path,monkeypatch):
     assert again["rows"][1:]==saved["rows"][1:]
 
 
+def test_translation_preview_keeps_receipt_and_respects_boundaries(tmp_path,monkeypatch):
+    disc=DiscSession(None,tmp_path)
+    server=SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    assert call("list")["translation_preview"]
+    key=call("create",count=3)["id"]
+    for i in range(3):
+        doc=call("add",id=key,revision=i,path=f"scene/{i}.wav",audio=clip())
+    rows=doc["rows"]
+    rows[0].update(source="River",target="Fluss",language="en")
+    rows[1].update(held=True,source="Ignore",target="Ignorieren",language="en")
+    rows[2].update(source="Old",target="Alt",detected_language="en",language="en")
+    receipt=tmp_path/"QuickAudio"/key/"project.json"
+    quick.write_receipt(receipt,doc)
+    before=receipt.read_bytes()
+    calls=[]
+    def translate(audio,source,target,locale,previous):
+        calls.append((audio,source,target,locale,previous))
+        return source,"Ufer"
+    monkeypatch.setattr(disc,"_prepare_line",translate)
+    def preview(**changes):
+        args=dict(id=key,index=2,revision=3,locale="auto",source="Bank",noncommercial=True)
+        return call("preview_translation",**{**args,**changes})
+    for change in (dict(noncommercial="true"),dict(noncommercial=False),dict(source=" "),
+                   dict(source="x"*401),dict(index=1),dict(index=True),dict(revision=2),dict(context="false")):
+        with pytest.raises(ValueError):
+            preview(**change)
+    assert not calls
+    assert preview()["target"]=="Ufer"
+    assert calls==[(None,"Bank","","en",("River","Fluss"))]
+    assert preview(locale="fr")["previous"] is None
+    assert preview(context=False)["previous"] is None and calls[-1][-1] is None
+    assert receipt.read_bytes()==before
+    for barrier in (dict(path="elsewhere/noise.wav",held=True),dict(path="scene/1.wav"),
+                    dict(path="scene/1.wav",language="en",source="Bad",target="X",source_error=True)):
+        assert quick.previous_cue([rows[0],barrier,rows[2]],2,"en") is None
+
+
 def test_context_stays_within_folder_and_language():
     first = dict(path="a/1.wav",language="en",source="At the river.",target="Am Fluss.",take=True)
     rows = [first,dict(path="a/2.wav")]
@@ -2829,6 +2868,40 @@ def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):
             panel.get_by_text("Start batch",exact=True).click()
             pw.expect(accept).to_be_visible(timeout=12000)
             assert calls[-1]=="auto" and calls.count("mt")==2
+            # Suggestions use the edited source without changing the saved take.
+            original_doc=quick.action(server,dict(action="open",id=key))
+            line=panel.locator("details").filter(has=page.locator("summary").filter(has_text="selected.wav"))
+            if not line.evaluate("node=>node.open"):
+                line.locator("summary").click()
+            def suggest(audio,source,target,locale,previous):
+                assert (audio,source,target,locale)==(None,"Good evening","","en")
+                return source,"Guten Abend"
+            monkeypatch.setattr(server.disc,"_prepare_line",suggest)
+            source,target=line.locator("textarea").all()
+            source.fill("Good evening")
+            line.get_by_text("Preview translation",exact=True).click()
+            request=line.get_by_text("Generate noncommercial preview",exact=True)
+            request.click()
+            use=line.get_by_text("Use as draft",exact=True)
+            pw.expect(use).to_be_visible(timeout=12000)
+            pw.expect(target).to_have_value("Hallo")
+            source.fill("Different")
+            pw.expect(use).to_have_count(0)
+            source.fill("Good evening")
+            request.click()
+            pw.expect(use).to_be_visible(timeout=12000)
+            line.get_by_label("Use saved context").uncheck()
+            pw.expect(use).to_have_count(0)
+            with page.expect_response(lambda r:r.url.endswith("/api/quick-audio") and
+                                      r.request.post_data_json["action"]=="preview_translation") as reply:
+                request.click()
+            assert reply.value.request.post_data_json["context"] is False
+            use.click()
+            pw.expect(target).to_have_value("Guten Abend")
+            assert quick.action(server,dict(action="open",id=key))==original_doc
+            line.get_by_text("Discard changes to this line",exact=True).click()
+            pw.expect(line.locator("textarea").last).to_have_value("Hallo")
+            assert quick.action(server,dict(action="open",id=key))==original_doc
         finally:
             browser.close()
             server.shutdown()

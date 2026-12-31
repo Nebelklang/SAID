@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a44** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a45** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -326,6 +326,14 @@ to switch between the two without rendering again. The active take is used
 for export. Its timing, pronunciation flags and review decision travel with it.
 A further alternative replaces the comparison pair with the current and new
 takes. Editing the line starts a new comparison. Listen before deciding.
+
+Choose **Preview translation** to try a corrected original without replacing
+the German text or rendering a take. Confirm noncommercial use for the
+preview. **Use saved context** supplies the preceding saved dialogue in the
+same folder and language, skipping held clips. An incomplete or unreadable
+line blocks earlier context. The translator can fall back to the single
+line. Uncheck the option to compare a standalone suggestion. **Use as draft**
+puts the suggestion in the German field for editing. Save or render to keep it.
 
 Check timing and pronunciation or change the translation, voice, delivery
 and effect. Rendering one row leaves

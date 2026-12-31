@@ -214,13 +214,32 @@ def export_batch(folder, doc, *, partial_count=None):
 
 
 def previous_cue(rows, index, language):
-    if index:
-        before = rows[index - 1]
-        if (before.get("source") and before.get("target") and not before.get("held")
-                and not before.get("source_error") and before.get("language") == language
-                and Path(before["path"]).parent == Path(rows[index]["path"]).parent):
+    folder = Path(rows[index]["path"]).parent
+    for pos in range(index-1,-1,-1):
+        before = rows[pos]
+        if Path(before["path"]).parent != folder:
+            break
+        if before.get("held"):
+            continue
+        if (before.get("source") and before.get("target") and not before.get("source_error")
+                and before.get("language") == language):
             return before["source"], before["target"]
+        break
     return None
+
+
+def translated_line(disc, rows, index, audio, source, locale, data, *, context=True):
+    if locale == "auto":
+        raise ValueError("voice_language")
+    if locale != "de" and not source_key(locale):
+        raise ValueError("unsupported_source")
+    if locale != "de" and data.get("noncommercial") is not True:
+        raise ValueError("translation_consent")
+    previous = previous_cue(rows,index,locale) if context and locale != "de" else None
+    _,target = disc._prepare_line(audio,source,"",locale,previous)
+    if not target or not target.strip() or len(target)>400:
+        raise ValueError("translation")
+    return target,previous
 
 
 # Keep the existing zh project code for simplified Chinese. Whisper hears
@@ -538,16 +557,7 @@ def process(server, root, doc, i, data):
         if scan:
             return
         if not row["target"]:
-            if locale == "auto":
-                raise ValueError("voice_language")
-            if locale != "de" and not source_key(locale):
-                raise ValueError("unsupported_source")
-            if locale != "de" and data.get("noncommercial") is not True:
-                raise ValueError("translation_consent")
-            _,row["target"] = disc._prepare_line(audio,row["source"],"",locale,
-                                                  previous_cue(doc["rows"],i,locale))
-            if not row["target"]:
-                raise ValueError("translation")
+            row["target"],_ = translated_line(disc,doc["rows"],i,audio,row["source"],locale,data)
         if translate:
             return
         speaker = doc["rows"][voice]
@@ -854,7 +864,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"save_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"translation_preview":True,"save_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
@@ -948,6 +958,23 @@ def action(server, data):
                 return {"audio":base64.b64encode(decode(raw) if data["kind"]=="source" else raw).decode()}
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
+            if op == "preview_translation":
+                row = rows[i]
+                source = data["source"]
+                if (row.get("held") or row.get("source_error") or not isinstance(source,str)
+                        or not source.strip() or len(source)>400):
+                    raise ValueError("invalid_selection")
+                locale = batch_options(data)[0]
+                if locale == "auto":
+                    locale = row.get("detected_language",row.get("language","auto"))
+                # A nonempty draft never invokes recognition. Do not edit the receipt.
+                context = data.get("context",True)
+                if type(context) is not bool:
+                    raise ValueError("invalid_selection")
+                with server.disc.lock:
+                    target,previous = translated_line(server.disc,rows,i,None,source.strip(),locale,data,
+                                                       context=context)
+                return dict(id=key,index=i,revision=doc["revision"],target=target,previous=previous)
             old_prompt = (rows[i].get("source_hash"),rows[i].get("source"))
             if op == "set_hold":
                 held = data["held"]
@@ -1045,5 +1072,5 @@ def handle(handler, data):
 
 
 def error_code(exc):
-    return str(exc) if str(exc) in {"duplicate","stale","invalid_sheet","voice_length","digital_silence","invalid_path","incomplete",
+    return str(exc) if str(exc) in {"translation","translation_consent","voice_language","unsupported_source","duplicate","stale","invalid_sheet","voice_length","digital_silence","invalid_path","incomplete",
         "selection_changed","voice_in_use","alternative_failed","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"

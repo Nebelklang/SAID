@@ -721,6 +721,7 @@
   "quick.ending": "Verifica il finale",
   "quick.window": "Durata prevista del parlato",
   "quick.noContour": "Adattamento di tono e volume non disponibile",
+  "quick.pauseShift": "Controlla pausa",
   "quick.timing": "Verifica la sincronizzazione",
   "quick.audio": "Verifica l’audio e FFmpeg",
   "quick.cpu": "Continua con la CPU",

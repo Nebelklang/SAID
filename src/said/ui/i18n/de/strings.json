@@ -721,6 +721,7 @@
   "quick.ending": "Satzende prüfen",
   "quick.window": "Sprechfenster",
   "quick.noContour": "Tonhöhen- und Lautstärkeanpassung nicht verfügbar",
+  "quick.pauseShift": "Pause prüfen",
   "quick.timing": "Timing prüfen",
   "quick.audio": "Audio und FFmpeg prüfen",
   "quick.cpu": "Mit CPU fortsetzen",

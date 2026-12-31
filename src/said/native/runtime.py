@@ -351,6 +351,46 @@ def whisper_penalty(measured, active):
     return min(1., voicing + lost)
 
 
+def _quiet_gaps(samples, rate, *, prominent=False):
+    """Interior gaps in 10 ms frames. Keep the renderer's original peak threshold."""
+    import numpy as np
+    size = rate//100
+    levels = np.max(np.abs(samples[:len(samples)//size*size].reshape(-1,size).astype(float)),axis=1)
+    for a,b in np.flatnonzero(np.diff(np.r_[0,levels<=100,0])).reshape(-1,2):
+        if a==0 or b==len(levels):
+            continue
+        if prominent and (b-a<30 or a<20 or b+20>len(levels)
+                          or levels[a-20:a].max()<1000 or levels[b:b+20].max()<1000):
+            continue
+        yield int(a),int(b)
+
+
+def pause_shift(original, rendered):
+    """Report the largest clear internal pause shift without altering audio."""
+    try:
+        import io
+        import numpy as np
+        def pauses(raw):
+            with wave.open(io.BytesIO(raw)) as stream:
+                rate = stream.getframerate()
+                if stream.getparams()[:2]!=(1,2) or rate<8000:
+                    return []
+                samples = np.frombuffer(stream.readframes(stream.getnframes()),"<i2")
+            return list(_quiet_gaps(samples,rate,prominent=True))
+        before,after = pauses(original),pauses(rendered)
+    except (ImportError,EOFError,wave.Error,ValueError):
+        return None
+    if not before or len(before)!=len(after):
+        return None
+    def distance(pair):
+        (a,b),(c,d) = pair
+        return max(abs(a-c),abs(b-d))
+    pair = max(zip(before,after),key=distance)
+    if distance(pair)>15:
+        return {key:[a*10,b*10] for key,(a,b) in zip(("original","take"),pair)}
+    return None
+
+
 def _fit_quiet(row, reference):
     """Remove only excess stillness. Preserve the dry render for later edits."""
     import io
@@ -370,14 +410,9 @@ def _fit_quiet(row, reference):
     end = max(target,speech_end(raw,rate))
     x = x[:end]
     # Keep pauses as long as those in the original, including breaths.
-    def gaps(samples, hz):
-        size = hz//100
-        levels = np.max(np.abs(samples[:len(samples)//size*size].reshape(-1,size).astype(float)),axis=1)
-        return [(int(a),int(b)) for a,b in np.flatnonzero(np.diff(np.r_[0,levels<=100,0])).reshape(-1,2)
-                if a>0 and b<len(levels)]
     source = np.frombuffer(base64.b64decode(reference["pcm"]),"<i2")
-    keep = max([12]+[b-a for a,b in gaps(source,16000)])
-    for a,b in reversed(gaps(x,rate)):
+    keep = max([12]+[b-a for a,b in _quiet_gaps(source,16000)])
+    for a,b in reversed(list(_quiet_gaps(x,rate))):
         remove = min(len(x)-target,(b-a-keep)*(rate//100))
         if remove<=0:
             continue

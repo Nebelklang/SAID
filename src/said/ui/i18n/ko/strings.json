@@ -721,6 +721,7 @@
   "quick.ending": "문장 끝 확인",
   "quick.window": "목표 발화 시간",
   "quick.noContour": "음높이 및 음량 조정 사용 불가",
+  "quick.pauseShift": "쉼 구간 확인",
   "quick.timing": "타이밍 확인",
   "quick.audio": "오디오 및 FFmpeg 확인",
   "quick.cpu": "CPU로 계속",

@@ -237,6 +237,56 @@ def test_retry_excludes_reviewed_and_existing_pairs():
         assert not quick.retryable(original|skip)
 
 
+def pause_audio(intervals, rate=16000, level=4096):
+    buf=io.BytesIO()
+    frames=bytearray(level.to_bytes(2,"little",signed=True)*(rate*3))
+    for start,end in intervals:
+        frames[start*rate//500:end*rate//500]=bytes((end-start)*rate//500)
+    with wave.open(buf,"wb") as stream:
+        stream.setparams((1,2,rate,0,"NONE","NONE"))
+        stream.writeframes(frames)
+    return buf.getvalue()
+
+
+def test_pause_review_matches_only_clear_internal_gaps():
+    pytest.importorskip("numpy")
+    from said.native.runtime import pause_shift
+    source=pause_audio([(0,300),(900,1500),(2300,3000)])
+    for intervals in ([],[(0,800)],[(900,1500)],[(1050,1650)],[(800,1090)],
+                      [(100,600)],[(1300,1800),(2000,2400)]):
+        assert pause_shift(source,pause_audio(intervals,44100)) is None
+    assert pause_shift(source,pause_audio([(1300,1800)],level=300)) is None
+    assert pause_shift(source,pause_audio([(900,1340)],44100))=={
+        "original":[900,1500],"take":[900,1340]}
+    assert pause_shift(pause_audio([(400,800),(1300,1800)]),
+                       pause_audio([(560,960),(1600,2100)]))=={
+        "original":[1300,1800],"take":[1600,2100]}
+    assert pause_shift(source,b"broken") is None
+
+
+def test_pause_shift_follows_take_even_when_total_matches(tmp_path,monkeypatch):
+    pytest.importorskip("numpy")
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=1)["id"]
+    source=pause_audio([(700,1200)])
+    call("add",id=key,revision=0,path="a.wav",audio=base64.b64encode(source).decode())
+    clips=iter([pause_audio([(700,1450)]),source])
+    monkeypatch.setattr(quick,"render_preview",lambda *a:(dict(audio=base64.b64encode(next(clips)).decode(),
+        reached_limit=False,window_ms=3000,samples=48000,rate=16000),200))
+    answers=iter(["Anders","Hallo"])
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:next(answers))
+    first=call("process",id=key,revision=1,index=0,locale="en",backend="cpu",
+               source="Hello",target="Hallo")["rows"][0]
+    assert first["timing_review"] and first["issue"]=="pronunciation_review"
+    assert first["pause_shift_ms"]=={"original":[700,1200],"take":[700,1450]}
+    second=call("alternate_take",id=key,revision=2,index=0,take_hash=first["take_hash"])["rows"][0]
+    assert "pause_shift_ms" not in second and not second["timing_review"]
+    restored=call("swap_take",id=key,revision=3,index=0,take_hash=second["take_hash"])["rows"][0]
+    assert quick.take_state(restored)==quick.take_state(first)
+
+
 def test_window_and_pronunciation_are_independent(tmp_path,monkeypatch):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
     def call(op,**kw):

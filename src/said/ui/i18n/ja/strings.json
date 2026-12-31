@@ -721,6 +721,7 @@
   "quick.ending": "語尾を確認",
   "quick.window": "発話時間の目安",
   "quick.noContour": "音程と音量の調整は利用できません",
+  "quick.pauseShift": "間を確認",
   "quick.timing": "タイミングを確認",
   "quick.audio": "音声と FFmpeg を確認",
   "quick.cpu": "CPU で続行",

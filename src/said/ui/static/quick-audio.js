@@ -237,7 +237,7 @@ export function quickAudio(request,t,setupView){
         original_hash:row?.original_hash,detected_language:row?.detected_language??null,
         source_language:row?.language??null,take:!!row?.take,take_hash:row?.take?row.take_hash:null,
         transcribed:!!row?.source,needs_review:!!row&&!!needsReview(row),reviewed:!!row&&reviewed(row),source_error:!!row?.source_error,
-        timing_review:!!row?.timing_review,check_pending:!!row&&!!pendingCheck(row),
+        timing_review:!!row?.timing_review,pause_shift_ms:row?.pause_shift_ms??null,check_pending:!!row&&!!pendingCheck(row),
         contour_unavailable:row?.contour==="unavailable"};
     });
     return {schema:"said.quick_audio.batch.v1",revision:doc.revision,total:doc.count,
@@ -1162,11 +1162,11 @@ export function quickAudio(request,t,setupView){
         }
         const player=el("audio",{controls:true,onplay:()=>pauseOthers(player)});
         const sync=el("input",{type:"checkbox"});
-        const play=(name,kind)=>{
+        const play=(name,kind,seek)=>{
           const control=button(name,async()=>{
             if(busy)return;
             await run(async()=>{
-              const offset=sync.checked&&!player.ended&&player.dataset.kind!==kind?player.currentTime:0;
+              const offset=seek??(sync.checked&&!player.ended&&player.dataset.kind!==kind?player.currentTime:0);
               pauseOthers(null);
               const {audio}=await api({action:"listen",id:doc.id,index,kind,revision:doc.revision});
               if(!item.open||!item.isConnected||document.querySelector("dialog:modal"))return;
@@ -1187,6 +1187,14 @@ export function quickAudio(request,t,setupView){
         item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
           row.previous_file&&play(label("previous"),"previous"),player,
           (row.take||row.previous_file)&&el("label",{},sync," ",label("samePosition"))));
+        if(row.take&&row.pause_shift_ms){
+          const {original,take}=row.pause_shift_ms;
+          const from=gap=>Math.max(0,gap[0]-400)/1000;
+          item.append(el("div",{className:"row pause-review"},
+            el("strong",{},label("pauseShift")),
+            play(()=>"A · "+original.join("–")+" ms","source",from(original)),
+            play(()=>"B · "+take.join("–")+" ms","take",from(take))));
+        }
         if(canAlternate&&row.take&&row.source&&row.target&&!held){
           const change=(title,action)=>button(title,()=>run(async()=>{
             if(dirty||!item.isConnected||doc.rows[index]!==row)return;

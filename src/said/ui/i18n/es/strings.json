@@ -721,6 +721,7 @@
   "quick.ending": "Revisar el final",
   "quick.window": "Intervalo de voz",
   "quick.noContour": "Ajuste de tono y volumen no disponible",
+  "quick.pauseShift": "Revisar pausa",
   "quick.timing": "Revisar la sincronización",
   "quick.audio": "Revisar el audio y FFmpeg",
   "quick.cpu": "Continuar con CPU",

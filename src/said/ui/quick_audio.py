@@ -263,7 +263,7 @@ def reviewable(row):
 
 
 TAKE_FIELDS = ("take_file","take_hash","heard","check_pending","window_ms","duration_ms",
-               "slot_ms","timing_review","contour","reviewed_hash","take_variant")
+               "slot_ms","timing_review","pause_shift_ms","contour","reviewed_hash","take_variant")
 
 
 def take_state(row):
@@ -597,6 +597,10 @@ def process(server, root, doc, i, data):
                    duration_ms=round(samples_ms/take["rate"]),
                    timing_review=abs(samples_ms-window*take["rate"]) > 80*take["rate"],
                    contour=take.get("contour",""))
+        from ..native.runtime import pause_shift
+        shift = pause_shift(audio,raw)
+        if shift:
+            row.update(pause_shift_ms=shift,timing_review=True)
         if take["reached_limit"]:
             row["issue"] = "ending"
         else:

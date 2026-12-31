@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a45** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a46** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -298,6 +298,11 @@ trailing silence, the speech window can be shorter than the original.
 Manual delivery choices such as emphasis or whisper use the same timing
 measurement as automatic delivery. A
 difference over 80 ms is flagged separately from the pronunciation check.
+With NumPy installed, SAID also compares clear internal pauses of at least
+300 ms when both clips have the same number. If either boundary differs by
+more than 150 ms, **Check pause** shows the largest shift. Use A and B to
+listen from 400 ms before each pause. This is a timing hint, not a word
+alignment. Background noise or very quiet voices can obscure pauses.
 Missing optional pitch analysis leaves the rendered voice intact. Check
 flagged takes by ear before using the export.
 

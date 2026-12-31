@@ -721,6 +721,7 @@
   "quick.ending": "检查句尾",
   "quick.window": "目标语音时长",
   "quick.noContour": "无法匹配音高和音量",
+  "quick.pauseShift": "检查停顿",
   "quick.timing": "检查时间同步",
   "quick.audio": "检查音频和 FFmpeg",
   "quick.cpu": "改用 CPU 继续",

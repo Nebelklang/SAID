@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a49** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a50** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -215,7 +215,11 @@ upload. It separates duplicate paths, empty files, oversized files, unreadable
 entries and other formats from the selected clips. When you drop a folder,
 SAID skips non-audio files by name. If the browser cannot open an audio
 entry, check its path before choosing to continue with the readable clips.
-A folder that cannot be listed stops the addition. Only counts are saved for exclusions.
+The same choice applies if a file becomes unreadable during the first
+check. Once the batch has been saved, reselect the missing originals to
+continue. SAID keeps the uploaded clips and verifies the remaining paths
+and hashes. A folder that cannot be listed stops the addition. Only counts
+are saved for exclusions.
 Cancelled additions and repeat selections during recovery do not count again.
 Older projects without these counts show an unknown original total.
 

@@ -1660,11 +1660,27 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                     route.continue_()
             page.route("**/api/quick-audio",interrupt_upload)
             start = panel.get_by_text("Stapel starten",exact=True)
+            # Lose access after the chooser succeeds, before reading any file bytes.
+            lost=tmp_path/"lost.wav"
+            lost.write_bytes(base64.b64decode(clip()))
+            panel.locator('input[type="file"]').first.set_input_files(lost)
+            pw.expect(panel.locator("output")).to_contain_text("4 · ")
+            lost.rename(tmp_path/"moved.wav")
+            start.press("Enter")
+            pw.expect(panel.get_by_text("lost.wav · Datei nicht lesbar",exact=True)).to_be_visible()
+            pw.expect(start).to_be_disabled()
+            assert not list((tmp_path/"QuickAudio").glob("*/Input/*"))
+            panel.get_by_role("button",name="Hinzufügen abbrechen").press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("4 · ")
+            start.press("Enter")
+            proceed.press("Enter")
+            pw.expect(start).to_be_focused()
+            pw.expect(panel.locator("output")).to_contain_text("3 · Scene/Guard/a.wav")
             start.press("Enter")
             pw.expect(start).to_be_enabled(timeout=12000)
             page.unroute("**/api/quick-audio",interrupt_upload)
             pw.expect(panel.locator(".batch-report")).to_be_visible()
-            pw.expect(panel.locator(".intake")).to_contain_text("3 von 6 Dateien")
+            pw.expect(panel.locator(".intake")).to_contain_text("3 von 7 Dateien")
             assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==1
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
@@ -1692,16 +1708,24 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             initial_report = download_report()
             pw.expect(report.locator(".reference-check")).to_have_count(0)
             assert initial_report["uploaded"]==1 and initial_report["total"]==3
-            assert initial_report["intake"]==dict(presented=6,selected=3,
-                excluded=dict(empty=1,oversized=1,duplicate=0,unsupported=1))
-            for name in ("Notes.txt","empty.wav","large.ogg"):
+            assert initial_report["intake"]==dict(presented=7,selected=3,
+                excluded=dict(empty=1,oversized=1,duplicate=0,unsupported=1,unreadable=1))
+            for name in ("Notes.txt","empty.wav","large.ogg","lost.wav"):
                 assert name not in json.dumps(initial_report)
-            pw.expect(report.locator(".intake")).to_contain_text("3 von 6 Dateien")
-            pw.expect(report.locator(".intake li")).to_have_count(3)
+            pw.expect(report.locator(".intake")).to_contain_text("3 von 7 Dateien")
+            pw.expect(report.locator(".intake li")).to_have_count(4)
             report.locator("summary").press("Enter")
             last = folder/"Other/c.wav"
-            last.write_bytes(b"changed")
             picker = panel.locator(':scope > .row > input[webkitdirectory]')
+            picker.set_input_files(folder)
+            pw.expect(panel.locator("output")).to_contain_text("Scene/Other/c.wav")
+            moved=last.rename(tmp_path/"moved-again.wav")
+            start.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Datei nicht lesbar: Scene/Other/c.wav")
+            pw.expect(proceed).to_have_count(0)
+            assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==1
+            moved.rename(last)
+            last.write_bytes(b"changed")
             picker.set_input_files(folder)
             start.press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("Original geändert: Scene/Other/c.wav")
@@ -1715,6 +1739,22 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert len(list((tmp_path/"QuickAudio").glob("*/Input/*")))==1
             last.write_bytes(base64.b64decode(clip()))
             individual.set_input_files([last,folder/"Guard/b.wav"])
+            pw.expect(missing).to_be_hidden()
+            # A file can disappear after hashing but before FileReader uploads it.
+            second=folder/"Guard/b.wav"
+            moved=tmp_path/"moved-before-upload.wav"
+            def lose_access(route):
+                if route.request.post_data_json.get("action")=="open":
+                    second.rename(moved)
+                route.continue_()
+            page.route("**/api/quick-audio",lose_access)
+            start.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Datei nicht lesbar: Scene/Guard/b.wav")
+            page.unroute("**/api/quick-audio",lose_access)
+            pw.expect(missing).to_be_visible()
+            assert download_report()["uploaded"]==1 and not calls
+            moved.rename(second)
+            individual.set_input_files([last,second])
             pw.expect(missing).to_be_hidden()
             def lose_receipt(route):
                 body = route.request.post_data_json

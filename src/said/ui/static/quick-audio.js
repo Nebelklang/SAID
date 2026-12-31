@@ -2,8 +2,8 @@ import {el,button,flagDraft,speechDevice,languageName,downloadBlob,downloadJSON}
 
 const audioPath=/\.(wav|flac|mp3|ogg|m4a|opus)$/i;
 const maxBytes=5*1024*1024;
-async function audioHash(file){
-  const digest=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+async function audioHash(bytes){
+  const digest=await crypto.subtle.digest("SHA-256",bytes);
   return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
 }
 
@@ -310,7 +310,7 @@ export function quickAudio(request,t,setupView,inspectGame){
               label(file.size?"tooLarge":"emptyFile")));
             return;
           }
-          const hash=await audioHash(file);
+          const hash=await audioHash(await file.arrayBuffer());
           if(current!==generation)return;
           group(hash).refs.push(file.webkitRelativePath||file.name);
           progress.value++;
@@ -639,6 +639,12 @@ export function quickAudio(request,t,setupView,inspectGame){
     Object.assign(doc,{revision:change.revision,locale:change.locale,backend:change.backend});
   }
   const uploadHint=()=>doc.selection?q("selectMissing"):q("again");
+  function reselectOriginal(reason,path){
+    // A saved upload has a fixed selection. Never shrink it on a failed read.
+    files=[];flagDraft(panel,false);
+    show();
+    throw Error(reason+": "+path+" · "+uploadHint());
+  }
   async function refreshUpload(selection,optional=false){
     // A dropped response can leave the server exactly one upload ahead.
     let saved;
@@ -686,19 +692,33 @@ export function quickAudio(request,t,setupView,inspectGame){
       const offset=doc?doc.count-files.length:0;
       if(offset<0||offset>(doc?.rows.length||0))throw Error(q("reselect"));
       const selection=(doc?.selection||doc?.rows||[]).slice(0,offset).map(({path,source_hash})=>({path,source_hash}));
-      for(const [index,{file,path}] of files.entries()){
+      const readable=[],rejected=[];
+      for(const [index,entry] of files.entries()){
+        const {file,path}=entry;
         if(stop)return;
         note.textContent=(index+1)+" / "+files.length+" · "+path;
-        const source_hash=await audioHash(file);
+        let bytes;
+        try{bytes=await file.arrayBuffer();}
+        catch(error){
+          if(stop)return;
+          if(!(error instanceof DOMException))throw error;
+          if(doc)reselectOriginal(q("unreadable"),path);
+          rejected.push(rejection(path,"unreadable"));
+          continue;
+        }
+        readable.push(entry);
+        const source_hash=await audioHash(bytes);
         const expected=doc?.selection?.[offset+index]||doc?.rows[offset+index];
         if(expected&&(expected.path!==path||expected.source_hash!==source_hash)){
-          files=[];flagDraft(panel,false);
-          show();
-          throw Error(q("changed")+": "+path+" · "+uploadHint());
+          reselectOriginal(q("changed"),path);
         }
         selection.push({path,source_hash});
       }
       if(stop)return;
+      if(rejected.length){
+        reviewSelection(readable,[],rejected,true,scan?transcribe:textOnly?translate:start);
+        return;
+      }
       if(doc){
         await refreshUpload(selection);
       }else{
@@ -713,8 +733,10 @@ export function quickAudio(request,t,setupView,inspectGame){
           return;
         }
         note.textContent=path;
+        let audio;
+        try{audio=await encodedAudio(file);}
+        catch{reselectOriginal(q("unreadable"),path);}
         try{
-          const audio=await encodedAudio(file);
           await update("add",{path,audio});
         }catch(error){
           report.hidden=true;
@@ -831,6 +853,9 @@ export function quickAudio(request,t,setupView,inspectGame){
     updateSkipped();
     skipped.lastChild.replaceChildren();
   }
+  function rejection(path,reason){
+    return {reason,item:el("li",{},path+" · ",exclusionLabels[reason])};
+  }
   function add(next){
     if(dirty||!next.length)return;
     resetOffer();
@@ -849,7 +874,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     for(const entry of audio){
       const reason=counts.get(entry.path.toLowerCase())>1?"duplicate":
         entry.unreadable?"unreadable":!entry.file.size?"empty":entry.file.size>maxBytes?"oversized":null;
-      if(reason)rejected.push({reason,item:el("li",{},entry.path+" · ",exclusionLabels[reason])});
+      if(reason)rejected.push(rejection(entry.path,reason));
       else accepted.push(entry);
     }
     if(files.length+accepted.length>maxClips)throw Error(q("maxClips",{count:maxClips}));
@@ -865,13 +890,16 @@ export function quickAudio(request,t,setupView,inspectGame){
         unmatched.append(button(label("inspectGame"),inspectGame));
       return;
     }
+    reviewSelection(accepted,unsupported,rejected);
+  }
+  function reviewSelection(accepted,unsupported,rejected,replace=false,action=start){
     const resuming=doc&&doc.rows.length<doc.count;
     if(rejected.length&&!resuming){
       offer.hidden=false;
       flagDraft(panel,true);
       const use=accepted.length&&button(()=>q("acceptValid",{count:accepted.length}),async()=>{
-        await run(()=>select(accepted,unsupported,rejected));
-        if(!start.disabled)start.focus();
+        await run(()=>select(accepted,unsupported,rejected,replace));
+        if(!action.disabled)action.focus();
       });
       if(use)offer.append(use);
       offer.append(button(label("cancelAdd"),async()=>{
@@ -880,15 +908,15 @@ export function quickAudio(request,t,setupView,inspectGame){
           if(files.length)showSelection();
           else show();
         });
-        (start.disabled?chooseFiles:start).focus();
+        (action.disabled?chooseFiles:action).focus();
       }),el("ul",{},rejected.map(row=>row.item)));
       note.replaceChildren(el("span",{},label("rejected")));
       return;
     }
-    select(accepted,unsupported,rejected);
+    select(accepted,unsupported,rejected,replace);
   }
-  function select(accepted,unsupported,rejected){
-    const all=[...files,...accepted];
+  function select(accepted,unsupported,rejected,replace){
+    const all=replace?accepted:[...files,...accepted];
     const sorted=all.sort((a,b)=>a.path.localeCompare(b.path,undefined,{numeric:true}));
     if(doc&&doc.rows.length<doc.count){
       // Preserve the saved order even if the browser now sorts names differently.

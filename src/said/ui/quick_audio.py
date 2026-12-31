@@ -237,8 +237,10 @@ def translated_line(disc, rows, index, audio, source, locale, data, *, context=T
         raise ValueError("translation_consent")
     previous = previous_cue(rows,index,locale) if context and locale != "de" else None
     _,target = disc._prepare_line(audio,source,"",locale,previous)
-    if not target or not target.strip() or len(target)>400:
+    if not target or not target.strip():
         raise ValueError("translation")
+    if len(target)>400:
+        raise ValueError("translation_length")
     return target,previous
 
 
@@ -607,7 +609,7 @@ def process(server, root, doc, i, data):
             check_pronunciation(disc,row,raw)
     except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
         row["issue"] = str(error) if str(error) in {
-            "voice_review","voice_length","voice_language","no_speech","no_activity","digital_silence","speech_setup","translation","translation_consent",
+            "voice_review","voice_length","voice_language","no_speech","no_activity","digital_silence","speech_setup","translation","translation_consent","translation_length","translation_input",
             "unsupported_source",
             "model_not_ready","vulkan_unavailable","invalid_reference","invalid_spoken_text",
             "native_render_timeout","preview_unavailable","stale"} else "audio_error"
@@ -1076,5 +1078,5 @@ def handle(handler, data):
 
 
 def error_code(exc):
-    return str(exc) if str(exc) in {"translation","translation_consent","voice_language","unsupported_source","duplicate","stale","invalid_sheet","voice_length","digital_silence","invalid_path","incomplete",
+    return str(exc) if str(exc) in {"translation","translation_consent","voice_language","translation_length","translation_input","unsupported_source","duplicate","stale","invalid_sheet","voice_length","digital_silence","invalid_path","incomplete",
         "selection_changed","voice_in_use","alternative_failed","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"

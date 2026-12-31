@@ -787,6 +787,8 @@
   "quick.reviewed": "Reviewed",
   "quick.reviewLines": "Open a line for review",
   "quick.notRendered": "No take yet",
+  "quick.translationInput": "Shorten or correct the source text, or enter the translation yourself",
+  "quick.translationLength": "Translation too long · Enter a version of up to 400 characters",
   "quick.transcriptReview": "Uncertain transcript · Listen to the original and check the text",
   "quick.noActivity": "No voice activity detected · Listen to the original",
   "quick.digitalSilence": "Decoded signal is silent",

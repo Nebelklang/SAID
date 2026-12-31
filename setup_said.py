@@ -178,7 +178,7 @@ def main(argv=None):
         if features!="text":
             modules="import faster_whisper, ctranslate2, numpy"
             if features=="studio":
-                modules+=", PIL, cv2, onnxruntime, scipy, soundfile, tinycss2, psd_tools, yt_dlp"
+                modules+=", PIL, cv2, onnxruntime, scipy, soundfile, parselmouth, tinycss2, psd_tools, yt_dlp"
             if subprocess.run([str(python),"-I","-c",modules],env=env).returncode:
                 raise SystemExit("A required library could not load. Check the Microsoft C++ runtime, then run --repair.")
         ready.touch()

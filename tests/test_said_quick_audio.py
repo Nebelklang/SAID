@@ -3247,3 +3247,113 @@ def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
             finally:
                 server.shutdown()
                 worker.join()
+
+
+def test_long_translation_keeps_source_and_continues_batch(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
+                           quick_batch=quick.QuickBatch(),model_setup=object())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    key=call("create",count=2)["id"]
+    for i in range(2):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    texts=iter(["First","Second"])
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:(next(texts),"en"))
+    monkeypatch.setattr(server.disc,"_prepare_line",
+                        lambda audio,s,*a:(s,"x"*(401 if s=="First" else 400)))
+    call("translate_batch",id=key,revision=2,noncommercial=True)
+    server.quick_batch.worker.join(10)
+    assert server.quick_batch.snapshot()["state"]=="translated"
+    first,second=call("open",id=key)["rows"]
+    assert first["source"]=="First" and not first.get("target")
+    assert first["issue"]=="translation_length"
+    assert second["target"]=="x"*400
+
+
+def test_long_translation_keyboard_recovery(tmp_path,monkeypatch):
+    from said.ui.server import make_server
+    import os
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for k in ("ProgramFiles","ProgramFiles(x86)") if k in os.environ):
+        pytest.skip("Edge unavailable")
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    texts=iter(["First","Second"])
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:(next(texts),"en"))
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            context=browser.new_context(locale="de-DE",viewport={"width":390,"height":844})
+            page=context.new_page()
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            with page.expect_file_chooser() as picker:
+                panel.get_by_role("button",name="Dateien",exact=True).click()
+            picker.value.set_files([
+                dict(name=name,mimeType="audio/wav",buffer=base64.b64decode(clip()))
+                for name in ("a.wav","b.wav")])
+            pw.expect(panel.locator("output")).to_contain_text("b.wav")
+            monkeypatch.setattr(server.disc,"_prepare_line",
+                                lambda audio,s,*a:(s,"x"*401 if s=="First" else "Zweite"))
+            translate=panel.get_by_role("button",name="Nur übersetzen",exact=True)
+            if not translate.is_visible():
+                panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            translate.press("Enter",timeout=5000)
+            panel.get_by_role("button",name="Nichtkommerziell übersetzen und fortsetzen").press("Enter",timeout=10000)
+            notice=panel.locator("summary").filter(has_text="Übersetzung zu lang")
+            pw.expect(notice).to_contain_text("400",timeout=10000)
+            notice.press("Enter")
+            target=panel.get_by_label("Deutsch",exact=True).filter(visible=True).first
+            target.fill("Erste",timeout=5000)
+            panel.get_by_role("button",name="Änderungen ohne Rendern speichern").press("Enter",timeout=5000)
+            pw.expect(panel.locator("output")).to_contain_text("Geänderte Zeilen gespeichert · 1")
+            pw.expect(notice).to_have_count(0)
+            pw.expect(panel.locator("summary").filter(has_text="a.wav · ").first).to_be_focused()
+            key=quick.action(server,dict(action="list"))["ids"][0]
+            rows=quick.action(server,dict(action="open",id=key))["rows"]
+            assert [r["target"] for r in rows]==["Erste","Zweite"]
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(10)
+
+
+@pytest.mark.parametrize("tokens", [["word"]*191, ["eng_Latn"]])
+def test_rejected_passage_only_stops_one_line(tmp_path,monkeypatch,tokens):
+    from said.text import print_translation as mt
+    from said.ui import print_workspace
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
+                           quick_batch=quick.QuickBatch(),model_setup=object())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    key=call("create",count=2)["id"]
+    for i in range(2):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    texts=iter(["Problem","Second"])
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:(next(texts),"en"))
+    monkeypatch.setattr(print_workspace,"_translation_path",lambda:tmp_path)
+    monkeypatch.setattr(mt,"WEIGHTS",{})
+    model=mt.CpuTranslator.__new__(mt.CpuTranslator)
+    model.tokenizer=SimpleNamespace(
+        encode=lambda text,**kw:SimpleNamespace(tokens=tokens if text=="Problem" else ["word"]*190),
+        token_to_id=lambda token:1,decode=lambda ids,**kw:"Zweite")
+    model.model=SimpleNamespace(translate_batch=lambda *a,**kw:[
+        SimpleNamespace(hypotheses=[["deu_Latn","word"]])])
+    monkeypatch.setattr(mt,"CpuTranslator",lambda path:model)
+    def run(revision):
+        call("translate_batch",id=key,revision=revision,noncommercial=True)
+        server.quick_batch.worker.join(10)
+        return server.quick_batch.snapshot()["state"]
+    assert run(2)=="translated"
+    doc=call("open",id=key)
+    first,second=doc["rows"]
+    assert first["source"]=="Problem" and first["issue"]=="translation_input"
+    assert not first.get("target") and second["target"]=="Zweite"
+    assert server.disc._prepare_line(None,"Problem","","en",keep_rejected=True)==("Problem","")
+    monkeypatch.setattr(print_workspace,"_translation_path",lambda:None)
+    assert run(doc["revision"])=="paused"
+    assert call("open",id=key)["rows"][0]["issue"]=="translation"

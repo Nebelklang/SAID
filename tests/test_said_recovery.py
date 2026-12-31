@@ -1068,3 +1068,33 @@ def test_async_update_publish_failure_is_logged(tmp_path,monkeypatch):
     row=next(row for row in diagnostics.overview()["jobs"] if row["kind"]=="software_update")
     assert row["event"]=="error"
     assert "private.wav" not in str(diagnostics.detail(row["job_id"]))
+
+
+@pytest.mark.parametrize("features", ["text", "speech", "studio"])
+def test_setup_checks_pause_dependency_only_in_studio(tmp_path, monkeypatch, features):
+    import runpy
+    import subprocess
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    root = Path(__file__).resolve().parents[1]
+    launcher = runpy.run_path(str(root / "setup_said.py"))
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(sys, "version_info", (3, 12, 0))
+    def probe(cmd, **kwargs):
+        if "-c" in cmd:
+            return SimpleNamespace(returncode=int("parselmouth" in cmd[-1]))
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(subprocess, "run", probe)
+    monkeypatch.setattr(launcher["main"].__globals__["venv"], "create", lambda folder, **k: folder.mkdir(parents=True))
+    monkeypatch.setenv("SAID_SETUP_APPROVED", "1")
+    args = ["--check", "--features", features]
+    if features == "studio":
+        with pytest.raises(SystemExit, match="repair"):
+            launcher["main"](args)
+        assert not list(tmp_path.rglob("ready"))
+    else:
+        launcher["main"](args)
+        assert list(tmp_path.rglob("ready"))

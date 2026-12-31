@@ -787,6 +787,8 @@
   "quick.reviewed": "Revisada",
   "quick.reviewLines": "Abrir una línea para revisar",
   "quick.notRendered": "Sin toma",
+  "quick.translationInput": "Acorta o corrige el texto original o introduce la traducción",
+  "quick.translationLength": "Traducción demasiado larga · Escribe una versión de hasta 400 caracteres",
   "quick.transcriptReview": "Transcripción dudosa · Escucha el original y revisa el texto",
   "quick.noActivity": "No se detectó actividad de voz · Escucha el original",
   "quick.digitalSilence": "Señal decodificada en silencio",

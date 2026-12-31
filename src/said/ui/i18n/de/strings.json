@@ -787,6 +787,8 @@
   "quick.reviewed": "Geprüft",
   "quick.reviewLines": "Zeile zur Prüfung öffnen",
   "quick.notRendered": "Noch keine Aufnahme",
+  "quick.translationInput": "Ausgangstext prüfen und bei Bedarf kürzen. Alternativ die Übersetzung selbst eingeben.",
+  "quick.translationLength": "Übersetzung zu lang · Bitte eine Fassung mit höchstens 400 Zeichen eingeben",
   "quick.transcriptReview": "Transkription unsicher · Original anhören und Text prüfen",
   "quick.noActivity": "Keine Sprachaktivität erkannt · Original anhören",
   "quick.digitalSilence": "Dekodiertes Signal ist still",

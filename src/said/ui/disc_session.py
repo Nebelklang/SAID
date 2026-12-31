@@ -339,9 +339,9 @@ class DiscSession:
                 raise ValueError("steam_library")
         return Disc(path, self.output, GameCatalog._signatures)
 
-    def _prepare_line(self, raw, source, target, locale, previous=None):
+    def _prepare_line(self, raw, source, target, locale, previous=None, *, keep_rejected=False):
         from ..dialogue.cascade import recognize_recording
-        from ..text.print_translation import SOURCES, source_key, translate_dialogue
+        from ..text.print_translation import RejectedPassage, SOURCES, source_key, translate_dialogue
         from .print_workspace import _local_translation, TranslationUnavailable
         if not source:
             source = recognize_recording(self, raw, locale)
@@ -354,7 +354,11 @@ class DiscSession:
                 if locale=="en":
                     from ..native.meaning_anchors import spoken_german
                     target = spoken_german(source,target)
-            except (TranslationUnavailable, RuntimeError, ValueError, KeyError, ImportError, OSError):
+            except TranslationUnavailable as exc:
+                if not keep_rejected and isinstance(exc.__cause__, RejectedPassage):
+                    raise ValueError("translation_input") from exc
+                target = ""
+            except (RuntimeError, ValueError, KeyError, ImportError, OSError):
                 # Preserve the recognized source even when the translator is offline.
                 target = ""
         return source, target
@@ -440,7 +444,7 @@ class DiscSession:
             source, target = clean(data["source"]), clean(data["target"])
             raw = read(audio[i],4000000)
             if data["prepare"]:
-                source, target = self._prepare_line(voice_wav(raw,audio[i][0]), source, target, data["prepare"])
+                source, target = self._prepare_line(voice_wav(raw,audio[i][0]), source, target, data["prepare"], keep_rejected=True)
                 if read(audio[i],4000000) != raw:
                     raise ValueError("disc_changed")
             source, target = clean(source), clean(target)

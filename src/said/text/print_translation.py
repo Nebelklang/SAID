@@ -68,6 +68,10 @@ class ModelFileError(ValueError):
     """Only expose the public catalogue filename to clients."""
 
 
+class RejectedPassage(ValueError):
+    """The source cannot be translated as a single passage."""
+
+
 class CpuTranslator:
     """Expose the SDK translator contract for a pinned, CPU-only CTranslate2 model."""
 
@@ -121,7 +125,7 @@ class CpuTranslator:
         accepted = []
         for text in unique:
             if len(text) > MAX_PARAGRAPH:
-                raise ValueError("Short passages only")
+                raise RejectedPassage("Short passages only")
             tokens = self.tokenizer.encode(text, add_special_tokens=False).tokens
             if len(tokens) > 190 or any(
                 t in _RESERVED_TOKENS for t in tokens
@@ -129,7 +133,7 @@ class CpuTranslator:
                 if rejected is not None:
                     rejected[text] = "too_long" if len(tokens) > 190 else "reserved_tokens"
                     continue
-                raise ValueError("Invalid source tokens")
+                raise RejectedPassage("Invalid source tokens")
             accepted.append(text)
             encoded.append([source_language, *tokens, "</s>"])
         if not encoded:

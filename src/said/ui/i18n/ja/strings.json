@@ -787,6 +787,8 @@
   "quick.reviewed": "確認済み",
   "quick.reviewLines": "確認するセリフを開く",
   "quick.notRendered": "音声未生成",
+  "quick.translationInput": "原文を短くするか修正するか、翻訳を直接入力してください",
+  "quick.translationLength": "翻訳が長すぎます。400文字以内で入力してください",
   "quick.transcriptReview": "文字起こしが不確かです。原音を聴いてテキストを確認してください",
   "quick.noActivity": "音声区間が検出されませんでした。原音を聴いてください",
   "quick.digitalSilence": "デコード後の信号は無音です",

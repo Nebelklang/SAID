@@ -82,6 +82,8 @@ export function quickAudio(request,t,setupView,inspectGame){
     vulkan_unavailable:label("vulkan"),
     speech_setup:label("asr"),
     translation:label("translation"),
+    translation_length:label("translationLength"),
+    translation_input:label("translationInput"),
     model_not_ready:label("drama"),
     voice_language:label("language"),unsupported_source:label("unsupportedSource"),
     voice_length:label("length"),

@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a52** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a53** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -174,6 +174,9 @@ It retries missing text and asks for any required setup or consent.
 **Translate only** fills missing German text without rendering or exporting
 audio. It transcribes missing lines first and pauses for translation consent
 when required. Existing German text, takes and held clips stay untouched.
+If a line exceeds the translator's input limit or the German result exceeds
+400 characters, the batch continues. Open the flagged line, check the
+source and enter a shorter translation. Save edits before resuming.
 Check the results in the dialogue sheet before starting the dub.
 
 If a text pass is interrupted during upload, reopen the pending batch and

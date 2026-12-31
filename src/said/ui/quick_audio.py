@@ -511,6 +511,18 @@ def edit_fields(doc, i, data):
         if not isinstance(text,str) or len(text)>400:
             raise ValueError("invalid_spoken_text")
         row[key] = text.strip()
+    if batch_locale == "auto" and doc["locale"] != "auto":
+        # The first processed line persists the new batch setting, even on a setup pause.
+        # Save pending siblings' detection state before the old setting is lost.
+        for sibling in doc["rows"]:
+            if (sibling is not row and sibling.get("source") and not sibling.get("take")
+                    and not sibling.get("source_locale") and not sibling.get("held")
+                    and sibling.get("issue") != "voice_pending"):
+                sibling["language"] = sibling.get("detected_language", "auto")
+    previous_locale = row.get("source_locale", doc["locale"])
+    if (locale == "auto" and previous_locale != "auto" and row.get("source")
+            and ("source_locale" in data or row.get("issue") != "voice_pending")):
+        row["language"] = row.get("detected_language", "auto")
     doc.update(locale=batch_locale,backend=selected)
     if override=="batch":
         row.pop("source_locale",None)
@@ -623,6 +635,10 @@ def process(server, root, doc, i, data):
                 row["source"] = recognize_recording(disc,audio,locale)
         elif locale == "auto":
             locale = row.get("detected_language",row.get("language","auto"))
+            if locale == "auto" and row.get("language") == "auto":
+                # Returning from a manual choice. Keep the edited transcript even on retry.
+                _, locale = recognize_recording(disc,audio,"auto")
+                row["detected_language"] = locale
         row["language"] = locale
         if scan:
             return
@@ -1132,7 +1148,7 @@ def action(server, data):
                     raise ValueError("invalid_selection")
                 locale = batch_options(data)[0]
                 if locale == "auto":
-                    locale = row.get("detected_language",row.get("language","auto"))
+                    locale = row.get("detected_language", "auto")
                 # A nonempty draft never invokes recognition. Do not edit the receipt.
                 context = data.get("context",True)
                 if type(context) is not bool:

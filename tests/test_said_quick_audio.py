@@ -863,6 +863,95 @@ def test_per_line_language_and_take_verification(tmp_path,monkeypatch):
     assert cleared["rows"][0]["target"]=="Hallo"
 
 
+def test_batch_switch_to_auto_survives_pause(tmp_path,monkeypatch):
+    disc = DiscSession(None,tmp_path)
+    server = SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    server.quick_batch=quick.QuickBatch()
+    key = call("create",count=3,locale="fr")["id"]
+    for i in range(3):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    edits=[dict(index=i,source=f"edited {i}",target="Hallo",role="",voice=i,
+                effect="none",direction="auto",source_locale="ja" if i==2 else "batch")
+           for i in range(3)]
+    call("save_edits",id=key,revision=3,locale="fr",backend="cpu",edits=edits)
+    detected=iter([None,"sv","en"])
+    def recognize(disc,audio,language):
+        if language=="de":
+            return "Hallo"
+        assert language=="auto"
+        code=next(detected)
+        if not code:
+            raise ValueError("speech_setup")
+        return "raw",code
+    rendered=[]
+    def render(*args):
+        rendered.append(args[-1]["source_locale"])
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(quick,"render_preview",render)
+    for expected in ["paused","finished"]:
+        doc=call("open",id=key)
+        call("run_batch",id=key,revision=doc["revision"],locale="auto",backend="cpu")
+        server.quick_batch.worker.join(10)
+        assert server.quick_batch.snapshot()["state"]==expected
+    rows=call("open",id=key)["rows"]
+    assert rendered==["sv","en","ja"]
+    assert [r["source"] for r in rows]==[e["source"] for e in edits]
+    assert [r.get("detected_language") for r in rows]==["sv","en",None]
+
+
+def test_saved_auto_retries_detection_after_reopen(tmp_path,monkeypatch):
+    disc = DiscSession(None,tmp_path)
+    server = SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key = call("create",count=1)["id"]
+    call("add",id=key,revision=0,path="one.wav",audio=clip())
+    options=dict(id=key,locale="en",backend="cpu")
+    edit=dict(index=0,source="edited",target="Hallo",role="",voice=0,
+              effect="none",direction="auto",source_locale="fr")
+    call("save_edits",**options,revision=1,edits=[edit])
+    call("save_edits",**options,revision=2,edits=[dict(edit,source_locale="auto")])
+    calls=[]
+    def recognize(disc,audio,language):
+        calls.append(language)
+        if len(calls)==1:
+            raise ValueError("speech_setup")
+        return "raw", "sv"
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(quick,"render_preview",lambda *a: (dict(error="model_not_ready"),409))
+    call("process",**options,revision=3,index=0)
+    row=call("open",id=key)["rows"][0]
+    assert row["issue"]=="speech_setup" and row["language"]=="auto"
+    row=call("process",**options,revision=4,index=0)["rows"][0]
+    assert (row["language"],row["source"],row["target"])==("sv","edited","Hallo")
+    assert calls==["auto","auto"]
+
+
+def test_auto_after_manual_language_keeps_edits(tmp_path,monkeypatch):
+    disc = DiscSession(None,tmp_path)
+    server = SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key = call("create",count=1)["id"]
+    call("add",id=key,revision=0,path="one.wav",audio=clip())
+    options=dict(id=key,index=0,locale="en",backend="cpu")
+    calls=[]
+    def recognize(disc,audio,language):
+        calls.append(language)
+        return "raw", "ja"
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(quick,"render_preview",lambda *a: (dict(error="model_not_ready"),409))
+    call("process",**options,revision=1,source="edited",target="Hallo")
+    for rev,override,expected in [(2,"auto","ja"),(3,"fr","fr"),(4,"auto","ja")]:
+        row=call("process",**options,revision=rev,source_locale=override)["rows"][0]
+        assert (row["language"],row["source"],row["target"])==(expected,"edited","Hallo")
+        assert row["detected_language"]=="ja"
+    assert calls==["auto"]
+
+
 def test_translation_consent_preserves_transcript(tmp_path,monkeypatch):
     disc = DiscSession(None,tmp_path)
     server = SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
@@ -3609,6 +3698,23 @@ def test_saved_translation_choices(tmp_path,monkeypatch,queued_count,scope):
             pw.expect(source).to_have_value("Bank.")
             matches=line.locator(".saved-translations")
             pw.expect(matches.locator("summary")).to_contain_text("Saved translations · 2")
+            language=line.get_by_label("Source language for this line")
+            preview=line.get_by_role("button",name="Preview translation",exact=True)
+            choose=line.get_by_role("button",name="Choose source language",exact=True)
+            language.select_option("auto")
+            pw.expect(matches).to_be_hidden()
+            pw.expect(preview).to_be_disabled()
+            choose.press("Enter")
+            pw.expect(language).to_be_focused()
+            language.select_option("fr")
+            pw.expect(preview).to_be_enabled()
+            pw.expect(choose).to_be_hidden()
+            matches.locator("summary").press("Enter")
+            pw.expect(matches.locator("button")).to_have_count(1)
+            pw.expect(matches).to_contain_text("Andere Sprache")
+            language.select_option("en")
+            pw.expect(matches.locator("summary")).to_contain_text("Saved translations · 2")
+            assert "preview_translation" not in requests
             # The previous file is in a different folder and g is held.
             next_clip=line.locator(".neighbour-audio")
             pw.expect(next_clip).to_have_count(1)

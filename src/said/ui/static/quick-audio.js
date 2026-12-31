@@ -1390,7 +1390,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       matches.clear();
       const text=source.value.trim();
       const selected=override.value==="batch"?language.value:override.value;
-      const locale=selected==="auto"?row.detected_language||row.language:selected;
+      const locale=selected==="auto"?row.detected_language:selected;
       if(!text||!locale||locale==="auto"||locale==="de")return;
       let unsaved=false;
       for(const i of examplesFor(text)){
@@ -1399,7 +1399,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         const translation=edit?edit.target.trim():other.target;
         const speaker=edit?edit.role.trim():other.role;
         const code=edit?.source_locale==="batch"?language.value:edit?.source_locale;
-        const lang=!code||code==="auto"?other.detected_language||other.language:code;
+        const lang=code==="auto"?other.detected_language:code||other.language;
         if((edit?lang:other.language)!==locale||(edit?edit.source.trim():other.source)!==text||
            !translation||translation===target.value||translation.length>target.maxLength)continue;
         if(edit&&translation===other.target&&(other.source!==text||other.language!==locale))continue;
@@ -1435,7 +1435,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     const draftLabel=el("label",{},draftChoice," ",label("useDraftContext"));
     function availableDraft(){
       const edit=drafts.get(pos),row=doc.rows[index];
-      const code=locale()==="auto"?row.detected_language||row.language:locale();
+      const code=locale()==="auto"?row.detected_language:locale();
       if(!edit||!previous||!code||code==="de"||previous.language!==code||
          edit.source_locale!==(previous.source_locale||"batch")||
          !edit.source.trim()||!edit.target.trim()||
@@ -1496,15 +1496,18 @@ export function quickAudio(request,t,setupView,inspectGame){
       box.hidden=!box.hidden;
       if(!box.hidden)requestPreview.focus();
     });
+    const chooseLanguage=button(label("language"),()=>override.focus());
     function updatePreview(){
       draftLabel.hidden=!availableDraft();
       if(draftLabel.hidden)draftChoice.checked=false;
       context.disabled=draftChoice.checked;
       result.replaceChildren();
-      toggle.disabled=!source.value.trim();
+      const unknown=locale()==="auto"&&!doc.rows[index].detected_language;
+      chooseLanguage.hidden=!unknown||!source.value.trim();
+      toggle.disabled=!source.value.trim()||unknown;
       if(toggle.disabled)box.hidden=true;
     }
-    const preview=el("div",{className:"stack translation-preview"},toggle,box);
+    const preview=el("div",{className:"stack translation-preview"},toggle,chooseLanguage,box);
     preview.addEventListener("draftchange",event=>{
       if(event.detail.index===pos)updatePreview();
     });

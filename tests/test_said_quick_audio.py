@@ -2944,7 +2944,8 @@ def test_quick_audio_catalogs():
         assert {k for k in labels if k.startswith("quick.")} == keys, tag
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
-            expected = {"quick.selectionCount":["count","total"],"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"], "quick.takes":["count"],
+            expected = {"quick.selectionCount":["count","total"],"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"],
+                        "quick.repeatTranslation":["count","role"],"quick.takes":["count"],
                         "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
@@ -3110,13 +3111,18 @@ def test_saved_translation_choices(tmp_path,monkeypatch):
         samples=[("room/a.wav","en","Die Bank."),("room/b.wav","en","Das Ufer."),
                  ("room/c.wav","en","Die Bank."),("room/d.wav","fr","Andere Sprache"),
                  ("outside/e.wav","en","Anderer Ordner"),("room/f.wav","en",""),
-                 ("room/g.wav","en","Zurückgestellt")]
+                 ("room/g.wav","en","Zurückgestellt"),("room/h.wav","en",""),
+                 ("room/i.wav","en",""),("room/j.wav","fr",""),("room/k.wav","en",""),
+                 ("outside/l.wav","en",""),("room/m.wav","en","")]
         key=call("create",count=len(samples))["id"]
         edits=[]
+        roles=["Teller","Sailor","Guide","Guide","Guide","Sailor","Sailor",
+               "Sailor","Sailor","Sailor","Guide","Sailor","Sailor"]
         for i,(path,locale,target) in enumerate(samples):
             call("add",id=key,revision=i,path=path,audio=clip())
-            edits.append(dict(index=i,source="Bank.",target=target,source_locale=locale,
-                              voice=i,effect="none",direction="auto",role=""))
+            edits.append(dict(index=i,source="Bank." if i!=12 else "Bank!",target=target,source_locale=locale,
+                              voice=i,effect="radio" if i==7 else "none",
+                              direction="whisper" if i==7 else "auto",role=roles[i]))
         doc=call("save_edits",id=key,revision=len(samples),edits=edits,locale="auto",backend="cpu")
         before=call("set_hold",id=key,revision=doc["revision"],index=6,held=True)
         browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
@@ -3143,6 +3149,56 @@ def test_saved_translation_choices(tmp_path,monkeypatch):
             pw.expect(matches.locator("button")).to_have_count(2)
             pw.expect(matches).to_contain_text("room/a.wav")
             pw.expect(matches).to_contain_text("room/b.wav")
+            pw.expect(matches.locator("button").first).to_contain_text("Das Ufer.")
+            pw.expect(matches.locator("small").first).to_contain_text("Sailor")
+            role=line.get_by_role("textbox",name="Role",exact=True)
+            role.fill("Guide")
+            matches.locator("summary").press("Enter")
+            pw.expect(matches.locator("button").first).to_contain_text("Die Bank.")
+            pw.expect(matches.locator("small").first).to_contain_text("Guide")
+            pw.expect(matches.locator("small").first).to_contain_text("room/c.wav")
+            pw.expect(matches.locator("button")).to_have_count(2)
+            pw.expect(target).to_have_value("")
+            role.fill("")
+            matches.locator("summary").press("Enter")
+            pw.expect(matches.locator("small").first).to_contain_text("room/a.wav")
+            pw.expect(matches.locator("small").first).to_contain_text("Teller")
+            pw.expect(matches.locator("button")).to_have_count(2)
+            role.fill("Sailor")
+            sibling=panel.locator("details").filter(has=page.locator("summary").filter(has_text="room/b.wav"))
+            sibling.locator(":scope > summary").press("Enter")
+            sibling_source=sibling.locator("textarea").first
+            sibling_target=sibling.locator("textarea").last
+            sibling_target.fill("Am Ufer.")
+            sibling_language=sibling.get_by_label("Source language for this line")
+            sibling_language.select_option("fr")
+            matches.locator("summary").press("Enter")
+            pw.expect(matches.locator("button")).to_have_count(1)
+            pw.expect(matches).not_to_contain_text("Am Ufer.")
+            sibling_language.select_option("en")
+            pw.expect(matches.locator("summary")).to_contain_text("Use as draft · 2")
+            matches.locator("summary").press("Enter")
+            pw.expect(matches.locator("button").first).to_contain_text("Am Ufer.")
+            pw.expect(matches.locator("small").first).to_contain_text("Unsaved")
+            pw.expect(matches).not_to_contain_text("Das Ufer.")
+            matches.locator("button").first.press("Enter")
+            pw.expect(target).to_have_value("Am Ufer.")
+            target.fill("")
+            sibling_target.fill("Das Ufer.")
+            sibling_source.fill("Left.")
+            source.fill("Left.")
+            pw.expect(matches).to_be_hidden()
+            sibling_target.fill("Links.")
+            pw.expect(matches).to_be_visible()
+            matches.locator("summary").press("Enter")
+            pw.expect(matches.locator("button")).to_have_count(1)
+            pw.expect(matches.locator("button")).to_contain_text("Links.")
+            sibling_target.fill("")
+            pw.expect(matches).to_be_hidden()
+            sibling.get_by_role("button",name="Discard changes to this line",exact=True).click()
+            pw.expect(sibling_source).to_have_value("Bank.")
+            pw.expect(sibling_target).to_have_value("Das Ufer.")
+            assert not requests and call("open",id=key)==before
             source.fill("bank.")
             pw.expect(matches).to_be_hidden()
             source.fill("Bank.")
@@ -3166,8 +3222,37 @@ def test_saved_translation_choices(tmp_path,monkeypatch):
             pw.expect(panel.get_by_role("button",name="Save edits without rendering")).to_be_hidden()
             saved=call("open",id=key)
             assert saved["rows"][5]["target"]=="Das Ufer."
-            assert saved["rows"][:5]==before["rows"][:5] and saved["rows"][6]==before["rows"][6]
+            assert saved["rows"][:5]==before["rows"][:5] and saved["rows"][6:]==before["rows"][6:]
             assert requests==["save_edits"]
+            repeat=line.locator(".repeat-translation")
+            pw.expect(repeat.locator("summary")).to_contain_text("Sailor (2)")
+            repeat.locator("summary").press("Enter")
+            pw.expect(repeat.locator("input")).to_have_count(2)
+            repeat.get_by_label("room/i.wav").uncheck()
+            repeat.get_by_label("room/h.wav").uncheck()
+            pw.expect(repeat.locator("button")).to_be_disabled()
+            repeat.get_by_label("room/h.wav").check()
+            pw.expect(repeat.locator("button")).to_contain_text(" · 1")
+            page.locator("#language").select_option("de")
+            pw.expect(repeat.locator("button")).to_contain_text("Änderungen ohne Rendern speichern · 1")
+            pw.expect(repeat.get_by_label("room/i.wav")).not_to_be_checked()
+            page.locator("#language").select_option("en")
+            assert requests==["save_edits"]
+            repeat.locator("button").press("Enter")
+            pw.expect(repeat.locator("summary")).to_contain_text("Sailor (1)")
+            updated=call("open",id=key)
+            assert requests==["save_edits","save_edits"]
+            assert updated["revision"]==saved["revision"]+1
+            for i,row in enumerate(updated["rows"]):
+                if i==7:
+                    assert row["target"]=="Das Ufer." and row["effect"]=="radio" and row["direction"]=="whisper"
+                else:
+                    assert row==saved["rows"][i]
+            repeat.locator("summary").press("Enter")
+            newer=call("set_hold",id=key,revision=updated["revision"],index=8,held=True)
+            repeat.locator("button").press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("Reopen the batch")
+            assert call("open",id=key)==newer
         finally:
             browser.close()
             server.shutdown()

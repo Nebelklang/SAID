@@ -821,6 +821,7 @@
   "quick.previewTranslation": "Vista previa de la traducción",
   "quick.requestPreview": "Generar vista previa para uso no comercial",
   "quick.useContext": "Usar el contexto guardado",
+  "quick.repeatTranslation": "Revisar líneas idénticas sin traducir de {role} ({count})",
   "quick.savedTranslations": "Traducciones guardadas",
   "quick.savedContext": "Contexto guardado",
   "quick.usePreview": "Usar como borrador",

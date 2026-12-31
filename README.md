@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a57** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a58** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -153,6 +153,12 @@ The first render can take longer while the C++ runtime builds.
 After a restart you can start the batch while SAID verifies the saved
 model. The batch waits for verification. You can stop it during the check.
 If you change paths during setup, save again to confirm your new selection.
+
+Quick Audio suggests translations from the same folder and source language,
+showing matches for the current role first. Unsaved suggestions are marked.
+To reuse a saved translation, open its line and review untranslated matches
+with the same text and role. Uncheck any exceptions, then save without
+rendering. Existing translations and takes are left intact.
 
 **Auto** uses the last successful speech device in this server session or
 starts on CPU. If Vulkan is unavailable, Auto retries on CPU. An explicit

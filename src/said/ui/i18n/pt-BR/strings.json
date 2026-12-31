@@ -821,6 +821,7 @@
   "quick.previewTranslation": "Prévia da tradução",
   "quick.requestPreview": "Gerar prévia para uso não comercial",
   "quick.useContext": "Usar contexto salvo",
+  "quick.repeatTranslation": "Revisar falas idênticas sem tradução de {role} ({count})",
   "quick.savedTranslations": "Traduções salvas",
   "quick.savedContext": "Contexto salvo",
   "quick.usePreview": "Usar como rascunho",

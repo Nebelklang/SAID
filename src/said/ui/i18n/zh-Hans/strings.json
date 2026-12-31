@@ -821,6 +821,7 @@
   "quick.previewTranslation": "预览翻译",
   "quick.requestPreview": "生成非商业用途预览",
   "quick.useContext": "使用已保存的上下文",
+  "quick.repeatTranslation": "检查 {role} 的相同未翻译台词（{count} 条）",
   "quick.savedTranslations": "已保存的翻译",
   "quick.savedContext": "已保存的上下文",
   "quick.usePreview": "用作草稿",

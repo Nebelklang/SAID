@@ -821,6 +821,7 @@
   "quick.previewTranslation": "Übersetzung vorschlagen",
   "quick.requestPreview": "Nichtkommerzielle Vorschau erstellen",
   "quick.useContext": "Gespeicherten Kontext verwenden",
+  "quick.repeatTranslation": "Übersetzung für identische leere Zeilen von {role} prüfen ({count})",
   "quick.savedTranslations": "Gespeicherte Übersetzungen",
   "quick.savedContext": "Gespeicherter Kontext",
   "quick.usePreview": "Als Entwurf übernehmen",

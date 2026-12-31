@@ -821,6 +821,7 @@
   "quick.previewTranslation": "Preview translation",
   "quick.requestPreview": "Generate noncommercial preview",
   "quick.useContext": "Use saved context",
+  "quick.repeatTranslation": "Review matching untranslated lines for {role} ({count})",
   "quick.savedTranslations": "Saved translations",
   "quick.savedContext": "Saved context",
   "quick.usePreview": "Use as draft",

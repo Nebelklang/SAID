@@ -821,6 +821,7 @@
   "quick.previewTranslation": "翻訳をプレビュー",
   "quick.requestPreview": "非商用のプレビューを生成",
   "quick.useContext": "保存済みの文脈を使用",
+  "quick.repeatTranslation": "{role} の同じ未翻訳のセリフを確認（{count} 件）",
   "quick.savedTranslations": "保存済みの翻訳",
   "quick.savedContext": "保存済みの文脈",
   "quick.usePreview": "下書きに反映",

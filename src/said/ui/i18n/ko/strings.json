@@ -821,6 +821,7 @@
   "quick.previewTranslation": "번역 미리보기",
   "quick.requestPreview": "비상업적 용도로 미리보기 생성",
   "quick.useContext": "저장된 문맥 사용",
+  "quick.repeatTranslation": "{role}의 동일한 미번역 대사 검토({count}개)",
   "quick.savedTranslations": "저장된 번역",
   "quick.savedContext": "저장된 문맥",
   "quick.usePreview": "초안에 적용",

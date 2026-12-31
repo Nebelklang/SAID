@@ -821,6 +821,7 @@
   "quick.previewTranslation": "Aperçu de la traduction",
   "quick.requestPreview": "Générer un aperçu non commercial",
   "quick.useContext": "Utiliser le contexte enregistré",
+  "quick.repeatTranslation": "Vérifier les répliques identiques non traduites de {role} ({count})",
   "quick.savedTranslations": "Traductions enregistrées",
   "quick.savedContext": "Contexte enregistré",
   "quick.usePreview": "Utiliser comme brouillon",

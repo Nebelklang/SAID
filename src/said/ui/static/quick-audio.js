@@ -137,10 +137,19 @@ export function quickAudio(request,t,setupView,inspectGame){
       return run(async()=>{
         pendingSetup=null;
         const permitted=accepted||acceptedLine();
-        if(pendingCheck(row))await update("check_take",{index,single_line:true});
-        else await process(index,{single_line:true,noncommercial:permitted||noncommercial});
+        const scope=doc.resume_voices;
+        const more=remainingVoices(scope,index).length>0;
+        stop=false;
+        cancel.hidden=!more;
+        const retry={index,single_line:true,voice_scope:scope};
+        if(pendingCheck(row))await update("check_take",retry);
+        else await process(index,{...retry,noncommercial:permitted||noncommercial});
         lineConsent=permitted&&doc.rows[index].issue==="translation"?{doc,index,revision:doc.revision}:null;
-        refreshEdits(index);
+        if(more&&!needs[doc.rows[index].issue]){
+          try{await renderPending(scope,index);}
+          catch(error){show();throw error;}
+          openLine(doc.resume_line??index);
+        }else refreshEdits(index);
       });
     }
     if(accepted)noncommercial=true;
@@ -197,7 +206,9 @@ export function quickAudio(request,t,setupView,inspectGame){
     const which={speech_setup:"Faster Whisper",model_not_ready:"Drama 3",translation:"NLLB · CC BY-NC 4.0"}[row.issue];
     if(!consent&&!which)return false;
     assistance.hidden=false;
-    const resume=button(consent?label("accept"):Number.isInteger(doc.resume_line)?label("resumeLine"):label("resume"),()=>{
+    const remaining=remainingVoices(doc.resume_voices,doc.resume_line).length;
+    const resume=button(consent?label("accept"):remaining?()=>q("resumeVoices",{count:remaining+1}):
+      Number.isInteger(doc.resume_line)?label("resumeLine"):label("resume"),()=>{
         if(dirty||busy)return;
         setup.hidden=true;
         resumeOperation(row.issue,consent);
@@ -216,6 +227,26 @@ export function quickAudio(request,t,setupView,inspectGame){
       URL.revokeObjectURL(player.src);
     }
     rows.replaceChildren();
+  }
+  function seekBeforePlayback(player,offset){
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>finish(false),15000);
+      function finish(ok){
+        clearTimeout(timer);
+        player.onloadedmetadata=player.onseeked=player.onerror=null;
+        if(ok)resolve();
+        else reject(Error(q("audio")));
+      }
+      function position(){
+        if(offset>=player.duration)return finish(true);
+        player.onseeked=()=>finish(true);
+        player.currentTime=offset;
+        if(!player.seeking)finish(true);
+      }
+      player.onerror=()=>finish(false);
+      // The new blob was assigned in this same task. Wait for its own metadata.
+      player.onloadedmetadata=position;
+    });
   }
   function pauseOthers(current){
     for(const player of rows.querySelectorAll("audio[src]"))if(player!==current)player.pause();
@@ -526,6 +557,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     else if(row.issue)warnings.push(problems[row.issue]?.()||q("failed"));
     if(row.timing_review&&row.issue!=="timing")warnings.push(q("timing"));
     if(row.contour==="unavailable")warnings.push(q("noContour"));
+    if(row.contour==="lexical_pitch")warnings.push(q("lexicalPitch"));
     const style=delivery[row.delivery]?.()||({possible_whisper:label("possibleWhisper"),
       unmeasured:label("unmeasured")})[row.delivery]?.();
     return warnings.join(" · ")||(row.take?style||q("german"):row.target?q("translated"):row.source?q("transcribed"):q("notRendered"));
@@ -693,9 +725,46 @@ export function quickAudio(request,t,setupView,inspectGame){
       reader.readAsDataURL(file);
     });
   }
+  const uncertainRenders=new WeakMap();
+  function recoverRender(request){
+    return api({action:"recover_render",id:request.id,index:request.index,
+      revision:request.revision+1,render_request:request.render_request});
+  }
+  async function requestRender(request){
+    const pending=uncertainRenders.get(doc);
+    if(pending&&pending.revision===request.revision){
+      const saved=await api({action:"revision",id:request.id});
+      if(saved.id!==request.id)throw Error(q("exportStale"));
+      if(saved.revision!==request.revision){
+        if(saved.revision!==request.revision+1)throw Error(q("exportStale"));
+        const change=await recoverRender(pending);
+        const {render_request,...previous}=pending;
+        if(JSON.stringify(previous)!==JSON.stringify(request)){
+          // Keep the new draft. The recovered take belongs to the earlier edit.
+          applyChange(previous,change);
+          uncertainRenders.delete(doc);
+          throw Error(q("exportStale"));
+        }
+        return change;
+      }
+    }
+    request.render_request=crypto.randomUUID().replaceAll("-","");
+    try{return await api(request);}
+    catch(error){
+      if(error.status||error.name==="AbortError")throw error;
+      uncertainRenders.set(doc,request);
+      try{return await recoverRender(request);}
+      catch{throw error;}
+    }
+  }
   async function update(action,fields){
-    const index=action==="add"?doc.rows.length:fields.index;
-    const change=await api({...fields,action,id:doc.id,revision:doc.revision,compact:true});
+    const request={...fields,action,id:doc.id,revision:doc.revision,compact:true};
+    const change=action==="process"?await requestRender(request):await api(request);
+    applyChange(request,change);
+    uncertainRenders.delete(doc);
+  }
+  function applyChange(fields,change){
+    const action=fields.action,index=action==="add"?doc.rows.length:fields.index;
     if(change.id!==doc.id||change.revision!==doc.revision+1||change.index!==index||
        change.row?.path!==(action==="add"?fields.path:doc.rows[index].path))throw Error(q("exportStale"));
     const linked=change.linked||[];
@@ -706,6 +775,8 @@ export function quickAudio(request,t,setupView,inspectGame){
     report.hidden=true;
     doc.rows[index]=change.row;
     doc.resume_line=change.resume_line;
+    doc.resume_voices=change.resume_voices;
+    doc.pending_voice_role=change.pending_voice_role;
     doc.review_anchor=change.review_anchor;
     for(const entry of linked)doc.rows[entry.index]=entry.row;
     if(action==="process"){
@@ -899,27 +970,37 @@ export function quickAudio(request,t,setupView,inspectGame){
     }
   }
   const queuedVoice=row=>!row.held&&!row.take&&row.issue==="voice_pending";
+  const matchesVoice=(row,scope,role)=>queuedVoice(row)&&(scope==="queued"||row.role===role);
+  function remainingVoices(scope,index){
+    if(!scope)return [];
+    return doc.rows.filter((row,pos)=>pos>index&&matchesVoice(row,scope,doc.rows[index].role));
+  }
   const renderVoices=button("",()=>run(async()=>{
     if(dirty||!doc||doc.rows.length!==doc.count)return;
-    const first=doc.rows.findIndex(queuedVoice);
+    const role=doc.pending_voice_role;
+    const scope=role?"role":"queued";
+    const first=doc.rows.findIndex(row=>matchesVoice(row,scope,role));
     if(first<0)return;
     stop=false;cancel.hidden=false;
-    try{await renderPending(queuedVoice);}
+    try{await renderPending(scope,-1,role);}
     catch(error){show();throw error;}
     openLine(first);
   }),{hidden:true});
-  async function renderPending(include){
+  async function renderPending(filter,after=-1,role=doc.rows[after]?.role){
     for(const [index,row] of doc.rows.entries()){
       if(stop)break;
-      if(include&&!include(row))continue;
+      if(index<=after||filter&&!matchesVoice(row,filter,role))continue;
       if(row.held||(row.take&&!pendingCheck(row)))continue;
       note.textContent=(index+1)+" / "+doc.count+" · "+row.path;
-      if(pendingCheck(row))await update("check_take",{index});
-      else await process(index,{});
+      // A setup pause in a filtered run must never resume the entire batch.
+      const scope=filter?{single_line:true,voice_scope:filter}:{};
+      if(pendingCheck(row))await update("check_take",{index,...scope});
+      else await process(index,scope);
       const processed=doc.rows[index];
       if(needs[processed.issue])break;
     }
     show();
+    if(stop)note.prepend(el("span",{},label("stopped")," · "));
   }
   const unmatched=el("div",{hidden:true});
   function skippedList(paths){
@@ -1494,10 +1575,12 @@ export function quickAudio(request,t,setupView,inspectGame){
       return;
     }
     showExport();
-    const queuedCount=doc.rows.filter(queuedVoice).length;
-    renderVoices.hidden=!queuedCount;
+    const role=doc.pending_voice_role;
+    const queuedCount=doc.rows.filter(row=>matchesVoice(row,role?"role":"queued",role)).length;
+    renderVoices.hidden=!queuedCount||!!doc.resume_voices;
     renderVoices.disabled=dirty;
-    renderVoices.replaceChildren(el("span",{},()=>q("renderVoices",{count:queuedCount})));
+    renderVoices.replaceChildren(el("span",{},()=>role?q("resumeVoices",{count:queuedCount}):q("renderVoices",{count:queuedCount})));
+    if(role)renderVoices.append(" · ",el("bdi",{},role));
     const blocked=doc.rows[doc.resume_line]||doc.rows.find(row=>!row.held&&needs[row.issue]&&
       (doc.translate_only?(!row.take&&!row.target&&["speech_setup","translation","translation_consent"].includes(row.issue)):
         !doc.transcribe_only||row.issue==="speech_setup"));
@@ -1555,7 +1638,7 @@ export function quickAudio(request,t,setupView,inspectGame){
             button(label("repair"),()=>replacement.click(),{className:"repair-source",disabled:dirty}),
             el("small",{},label("repairHint"))));
         }
-        const player=el("audio",{controls:true,onplay:()=>pauseOthers(player)});
+        const player=el("audio",{controls:true,preload:"auto",onplay:()=>pauseOthers(player)});
         const sync=el("input",{type:"checkbox"});
         const playing=el("small",{className:"listening-path",role:"status",hidden:true});
         const play=(name,kind,seek,clip=index)=>{
@@ -1575,10 +1658,8 @@ export function quickAudio(request,t,setupView,inspectGame){
               player.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
               for(const peer of item.querySelectorAll("button[aria-pressed]"))
                 peer.setAttribute("aria-pressed",String(peer===control));
-              player.onloadedmetadata=()=>{
-                if(offset>0&&offset<player.duration)player.currentTime=offset;
-              };
-              await player.play();
+              if(offset>0)await seekBeforePlayback(player,offset);
+              if(item.open&&control.isConnected&&!document.querySelector("dialog:modal"))await player.play();
             });
             if(item.open&&control.isConnected)control.focus({preventScroll:true});
           },{"aria-pressed":"false"});
@@ -1650,7 +1731,7 @@ export function quickAudio(request,t,setupView,inspectGame){
               if(error.body?.error==="voice_review")throw sampleError(error);
               throw error;
             }
-            try{await renderPending(other=>queuedVoice(other)&&other.role===row.role);}
+            try{await renderPending("role",-1,row.role);}
             catch(error){show();throw error;}
             rows.children[index].open=true;
             rows.children[index].firstChild.focus();
@@ -1770,7 +1851,11 @@ export function quickAudio(request,t,setupView,inspectGame){
       mode==="source"?q("transcribe")+" · "+name:name;
   }
   function savedLabel(saved,id){
-    return projectLabel(saved.labels?.[id]||id,saved.text_modes?.[id]);
+    const title=projectLabel(saved.labels?.[id]||id,saved.text_modes?.[id]);
+    const voices=saved.voice_changes?.[id];
+    if(!voices)return title;
+    return ()=>q("resumeVoices",{count:voices.count})+(voices.role?" · "+voices.role:"")+" · "+
+      (typeof title==="function"?title():title);
   }
   function showRecent(saved){
     recent.replaceChildren();
@@ -1821,7 +1906,10 @@ export function quickAudio(request,t,setupView,inspectGame){
     if(jump&&!review.hidden){
       const position=nextReview();
       if(position>=0)openLine(position);
-    }else (start.disabled?chooseFiles:!continueText.hidden?continueText:textButton()||start).focus();
+    }else if(!renderVoices.hidden)renderVoices.focus();
+    else if(doc.resume_voices&&!assistance.hidden&&doc.rows[doc.resume_line]?.issue!=="translation_consent")
+      assistance.querySelector("button")?.focus();
+    else (start.disabled?chooseFiles:!continueText.hidden?continueText:textButton()||start).focus();
   }
   function addRecent(saved,id,last,count,missing){
     const open=jump=>openRecent(saved,id,last,jump);

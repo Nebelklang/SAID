@@ -637,7 +637,7 @@ def process(server, root, doc, i, data):
         if direction == "auto" and data.get("noncommercial") is True:
             ref = guided_reference(disc,audio,row["source"],row["target"],locale)
         else:
-            ref = reference(audio,row["source"])
+            ref = reference(audio,row["source"],locale)
         if voice != i:
             ref["voice_prompt"] = reference(prompt or voice_sample(root,doc["rows"],voice),speaker["source"])
         ref["window_ms"] = round((len(audio)-44)/32)
@@ -900,6 +900,42 @@ class QuickBatch:
                 owner.leave()
 
 
+def voice_selection(doc):
+    rows = doc["rows"]
+    paused = doc.get("resume_line") if doc.get("resume_voices") else None
+    if type(paused) is not int or not 0<=paused<len(rows):
+        paused = None
+    role = doc.get("pending_voice_role")
+    if paused is not None and doc.get("resume_voices")=="role":
+        role = rows[paused].get("role")
+    indices = [pos for pos,row in enumerate(rows)
+               if not row.get("held") and (not role or row.get("role")==role)
+               and (pos==paused or (not row.get("take") and row.get("issue")=="voice_pending"
+                                    and (paused is None or pos>paused)))]
+    return role,indices
+
+
+def retry_inputs(doc):
+    rows = doc["rows"]
+    role,indices = voice_selection(doc)
+    if not doc.get("resume_voices") and not doc.get("pending_voice_role"):
+        indices = [doc["resume_line"]]
+    # A changed reference transcript can change a take without touching its row.
+    refs = {rows[i].get("voice",i) for i in indices}
+    return (doc.get("locale"),doc.get("backend"),role,
+            [(i,rows[i].copy()) for i in indices],
+            {i:(rows[i].get("source_hash"),rows[i].get("source")) for i in refs})
+
+
+def compact_change(doc, position, linked):
+    key,rows = doc["id"],doc["rows"]
+    return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
+                locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked,
+                resume_line=doc.get("resume_line"),resume_voices=doc.get("resume_voices"),
+                pending_voice_role=doc.get("pending_voice_role"),
+                review_anchor=doc.get("review_anchor"))
+
+
 def action(server, data):
     root = plain(Path(server.disc.output)/"QuickAudio")
     op = data["action"]
@@ -911,6 +947,7 @@ def action(server, data):
         unfinished = {}
         text_modes = {}
         completed_text = {}
+        voice_changes = {}
         reviews = {}
         for folder in root.glob("*"):
             if not re.fullmatch("[a-f0-9]{32}",folder.name):
@@ -941,6 +978,10 @@ def action(server, data):
                                 not row.get("held") and (not row.get("take") or row.get("check_pending")
                                 or row.get("issue")=="speech_setup") for row in rows):
                             unfinished[folder.name] = max(0,saved['count']-len(rows))
+                            if len(rows)==saved["count"]:
+                                role,indices = voice_selection(saved)
+                                if indices:
+                                    voice_changes[folder.name] = dict(count=len(indices),role=role)
                         else:
                             # Completed renders can still need human review after restart.
                             count = sum(1 for row in rows if not row.get("held")
@@ -965,6 +1006,7 @@ def action(server, data):
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
+                "voice_changes":voice_changes,
                 "unfinished":incomplete[0]["id"] if incomplete else None,"unfinished_batches":incomplete,
                 "source_languages":list(SOURCE_LANGUAGES),"parakeet_languages":sorted(LANGUAGES)}
     if op == "create":
@@ -1012,6 +1054,16 @@ def action(server, data):
         linked = []
         if data.get("revision") != doc["revision"]:
             raise ValueError("stale")
+        request_id = data.get("render_request")
+        if request_id is not None and (op not in ("process","recover_render")
+                or not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id)):
+            raise ValueError("invalid_selection")
+        if op=="recover_render":
+            saved = doc.get("last_render")
+            if (not saved or saved["request"]!=request_id or saved["index"]!=data.get("index")
+                    or saved["revision"]!=doc["revision"]):
+                raise ValueError("stale")
+            return compact_change(doc,saved["index"],[dict(index=j,row=rows[j]) for j in saved["linked"]])
         if op == "verify_export":
             count = data.get("count")
             if type(count) is not int:
@@ -1024,6 +1076,10 @@ def action(server, data):
             return export_batch(folder,doc,partial_count=data["count"])
         if op == "export":
             return export_batch(folder,doc)
+        retry = None
+        if (op in ("set_review","set_hold","save_edits","apply_script","repair")
+                and ("resume_line" in doc or doc.get("pending_voice_role"))):
+            retry = retry_inputs(doc)
         if op in ("script_sheet","preview_script","apply_script"):
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
@@ -1098,6 +1154,13 @@ def action(server, data):
                                                        context=context,comparison=comparison)
                 return dict(id=key,index=i,revision=doc["revision"],target=target,previous=previous,
                             **comparison)
+            voice_scope = data.get("voice_scope")
+            if voice_scope is not None and (
+                    voice_scope not in ("queued","role") or op not in ("process","check_take")
+                    or data.get("single_line") is not True
+                    or not (rows[i].get("issue")=="voice_pending" or
+                            (doc.get("resume_line")==i and doc.get("resume_voices")==voice_scope))):
+                raise ValueError("invalid_selection")
             old_prompt = (rows[i].get("source_hash"),rows[i].get("source"))
             if op == "set_hold":
                 held = data["held"]
@@ -1165,23 +1228,34 @@ def action(server, data):
             # Other takes use this clip's original PCM and transcript, never its translation.
             if old_prompt != (rows[i].get("source_hash"),rows[i].get("source")):
                 linked = queue_prompt_changes(rows,{i})
-        # Remember only the requested scope, never consent. A new operation
-        # supersedes this retry, including an explicit start of the whole batch.
-        doc.pop("resume_line",None)
+        # Preserve a paused selection across independent edits, never consent.
+        if retry is None or retry!=retry_inputs(doc):
+            doc.pop("resume_line",None)
+            doc.pop("resume_voices",None)
+            doc.pop("pending_voice_role",None)
+        if op=="role_voice" or (op in ("process","check_take") and voice_scope=="role"):
+            role = rows[i].get("role")
+            if role and any(row.get("role")==role and row.get("issue")=="voice_pending"
+                            and not row.get("held") and not row.get("take") for row in rows):
+                doc["pending_voice_role"] = role
         if (op in ("process","check_take") and data.get("single_line") is True
                 and rows[i].get("issue") in SETUP_ISSUES):
             doc["resume_line"] = i
+            if voice_scope:
+                doc["resume_voices"] = voice_scope
         if len(rows)==doc["count"]:
             doc.pop("selection",None)
         doc["revision"] += 1
+        doc.pop("last_render",None)
+        if op=="process" and request_id:
+            doc["last_render"] = dict(request=request_id,index=i,revision=doc["revision"],
+                                      linked=[entry["index"] for entry in linked])
         # A concurrent batch listing may briefly hold the receipt on Windows.
         # Retry the atomic replacement only, never the upload or render.
         write_receipt(path,doc,full_snapshot=True,replace_wait=0.25)
         if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold","set_review","alternate_take","swap_take"):
             position = len(rows)-1 if op=="add" else i
-            return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
-                        locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked,
-                        resume_line=doc.get("resume_line"),review_anchor=doc.get("review_anchor"))
+            return compact_change(doc,position,linked)
         return doc
 
 

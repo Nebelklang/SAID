@@ -10,7 +10,7 @@ import threading
 import wave
 
 
-def reference(wav, words):
+def reference(wav, words, locale=None):
     with wave.open(io.BytesIO(wav)) as stream:
         if not 1 <= stream.getnframes() / stream.getframerate() <= 15:
             raise ValueError("invalid_reference")
@@ -25,7 +25,10 @@ def reference(wav, words):
                              input=wav, capture_output=True, check=True, timeout=30).stdout
     if not 32000 <= len(raw) <= 480000:
         raise ValueError("invalid_reference")
-    return dict(pcm=base64.b64encode(raw).decode("ascii"), words=words, scene=True, target_locale="de")
+    ref = dict(pcm=base64.b64encode(raw).decode("ascii"), words=words, scene=True, target_locale="de")
+    if locale and locale != "auto":
+        ref["source_locale"] = locale.replace("_", "-")
+    return ref
 
 
 def guided_reference(disc, audio, source, target, locale):
@@ -33,7 +36,7 @@ def guided_reference(disc, audio, source, target, locale):
     from ..native.meaning_anchors import verified_ending
     from ..text.print_translation import SOURCES, source_key
     from .print_workspace import _local_translation, TranslationUnavailable
-    ref = reference(audio,source)
+    ref = reference(audio,source,locale)
     language = SOURCES.get(source_key(locale))
     if language:
         _, plan = scene_direction(ref,target)

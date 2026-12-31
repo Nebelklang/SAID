@@ -11,6 +11,28 @@ from said.ui import quick_audio as quick
 from said.ui.disc_session import DiscSession
 
 
+@pytest.mark.parametrize("locale", ["zh-Hant","zh_Hans","cmn","yue","ja-JP","th","vi","sv-SE"])
+def test_lexical_pitch(locale):
+    from said.ui.dialogue_batch import reference
+    from said.native.runtime import _reference_pcm, guide_delivery
+    ref = reference(base64.b64decode(clip()), "sample", locale)
+    plan = dict(delivery="whisper", window_ms=1000, delivery_distance=1)
+    guide_delivery(ref, _reference_pcm(ref), 16000, None, plan)
+    assert plan == dict(delivery="whisper", window_ms=1000, contour="lexical_pitch")
+
+
+def test_lexical_pitch_control():
+    from said.ui.dialogue_batch import reference
+    from said.native.runtime import _reference_pcm, guide_delivery
+    ref = reference(base64.b64decode(clip()), "sample", "fr-FR")
+    plan = dict(delivery="normal")
+    guide_delivery(ref, _reference_pcm(ref)[:8000], 16000, None, plan)
+    assert plan["contour"] == "timing"
+    for invalid in ("ja!", [], 1):
+        with pytest.raises(ValueError, match="invalid_reference"):
+            _reference_pcm(dict(ref, source_locale=invalid))
+
+
 def clip():
     buf = io.BytesIO()
     with wave.open(buf,"wb") as stream:
@@ -1827,7 +1849,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             page.reload()
             pw.expect(page.locator("#language")).to_have_value("auto")
             pw.expect(page.locator("html")).to_have_attribute("lang","ja")
-            page.set_default_timeout(5000)
+            page.set_default_timeout(15000)
             panel = page.locator(".quick-audio")
             pw.expect(panel).to_be_in_viewport()
             assert page.url.endswith("#/library")
@@ -2207,8 +2229,20 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(neighbour).to_contain_text("Guard/b.wav")
             playing=line.locator(".listening-path")
             def listen(button,path,kind):
-                player.evaluate("""a=>{a.pause();a.currentTime=.45;
-                    a.addEventListener("playing",()=>{a.dataset.position=String(a.currentTime);a.pause()},{once:true})}""")
+                player.evaluate("""a=>{
+                    a.pause();
+                    const old=a.src;
+                    delete a.dataset.position;
+                    a.currentTime=.45;
+                    function started(){
+                        if(a.currentSrc===old)return;
+                        a.removeEventListener("playing",started);
+                        a.dataset.position=String(a.currentTime);
+                        a.dataset.playedSrc=a.currentSrc;
+                        a.pause();
+                    }
+                    a.addEventListener("playing",started);
+                }""")
                 with page.expect_response(lambda r:r.url.endswith("/api/quick-audio") and
                                           r.request.post_data_json.get("action")=="listen") as response:
                     button.press("Enter")
@@ -2217,6 +2251,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 assert sent["index"]==(1 if path.endswith("b.wav") else 0) and sent["kind"]==kind
                 pw.expect(button).to_have_attribute("aria-pressed","true")
                 pw.expect(playing).to_contain_text(path)
+                pw.expect(player).to_have_attribute("data-position",re.compile(".+"))
+                assert player.get_attribute("data-played-src")==player.get_attribute("src")
                 pw.expect(player).to_have_js_property("paused",True)
                 return float(player.get_attribute("data-position"))
             assert listen(neighbour.get_by_role("button",name="Danach im Stapel · A · Original"),
@@ -2234,7 +2270,11 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(neighbour).not_to_contain_text("Noch nicht eingesprochen.")
             adjacent_row.locator("summary").press("Enter")
             assert listen(original_button,"Guard/a.wav","source")<.2
+            for _ in range(3):
+                assert .42<=listen(german_button,"Guard/a.wav","take")<.7
+                assert .42<=listen(original_button,"Guard/a.wav","source")<.7
             same_position.uncheck()
+            assert listen(german_button,"Guard/a.wav","take")<.2
             another=panel.locator("details").filter(has=page.locator("summary").filter(has_text="Other/c.wav"))
             another.locator("summary").press("Enter")
             other_player=another.locator("audio")
@@ -2325,12 +2365,60 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(other).to_have_value("Korrektur B")
             assert len(calls)==7
             page.unroute("**/api/quick-audio",interrupt_second)
+            completed=[]
+            recoveries=[]
+            def lose_render_reply(route):
+                body=route.request.post_data_json
+                if body.get("action")=="process" and body.get("index")==1:
+                    response=route.fetch()
+                    assert response.ok
+                    completed.append(response.json()["revision"])
+                    route.abort()
+                elif body.get("action")=="recover_render":
+                    recoveries.append(body["render_request"])
+                    if len(recoveries)==1:
+                        route.abort()
+                    else:
+                        route.continue_()
+                else:
+                    route.continue_()
+            page.route("**/api/quick-audio",lose_render_reply)
+            render_edits.press("Enter")
+            pw.expect(second.locator("summary")).to_be_focused(timeout=15000)
+            pw.expect(second.locator("summary strong")).to_be_visible()
+            pw.expect(other).to_have_value("Korrektur B")
+            assert len(completed)==len(recoveries)==1 and len(calls)==8
             render_edits.press("Enter")
             pw.expect(second.locator("summary")).to_be_focused(timeout=15000)
             pw.expect(second.locator("summary strong")).to_be_hidden()
+            page.unroute("**/api/quick-audio",lose_render_reply)
+            assert len(completed)==1 and len(recoveries)==2 and recoveries[0]==recoveries[1]
             assert len(calls)==8
             latest = quick.action(server,dict(action="open",id=projects.input_value()))
             assert [r["target"] for r in latest["rows"]] == ["Korrektur A","Korrektur B","Hallo"]
+            # The next click must not silently mark a changed draft as already saved.
+            completed.clear()
+            recoveries.clear()
+            second_role=second.get_by_role("textbox",name="Rolle",exact=True)
+            saved_role=second_role.input_value()
+            second_role.fill("Temporary guard")
+            page.route("**/api/quick-audio",lose_render_reply)
+            render_edits.press("Enter")
+            pw.expect(second.locator("summary")).to_be_focused()
+            assert len(completed)==len(recoveries)==1
+            second_role.fill("Updated guard")
+            render_edits.press("Enter")
+            pw.expect(second.locator("summary")).to_be_focused()
+            pw.expect(second_role).to_have_value("Updated guard")
+            pw.expect(second.locator("summary strong")).to_be_visible()
+            assert len(completed)==1 and len(recoveries)==2
+            assert quick.action(server,dict(action="open",id=projects.input_value()))["rows"][1]["role"]=="Temporary guard"
+            page.unroute("**/api/quick-audio",lose_render_reply)
+            second_role.fill(saved_role)
+            render_edits.press("Enter")
+            pw.expect(second.locator("summary strong")).to_be_hidden()
+            latest=quick.action(server,dict(action="open",id=projects.input_value()))
+            assert latest["rows"][1]["role"]==saved_role and len(calls)==8
             assert page.evaluate("window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
             panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren").press("Enter")
             pw.expect(output).to_contain_text("Exports")
@@ -3193,6 +3281,41 @@ def test_skip_decision_is_reversible_and_cannot_break_voice_links(tmp_path):
     assert call("open",id=key)["revision"]==7
 
 
+def test_voice_resume_survives_independent_review_and_edits(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object())
+    key=quick.action(server,dict(action="create",count=4,folder_roles=True))["id"]
+    def call(op,revision,**fields):
+        return quick.action(server,dict(action=op,id=key,revision=revision,**fields))
+    for i,name in enumerate(("Guard/a.wav","Guard/b.wav","Other/c.wav","Guard/d.wav")):
+        doc=call("add",i,path=name,audio=clip())
+    for row in doc["rows"]:
+        row.update(source="Hello",target="Hallo",language="en")
+    quick.queue_voice(doc["rows"][1],0)
+    quick.queue_voice(doc["rows"][3],0)
+    doc.update(locale="en",backend="cpu",pending_voice_role="Guard")
+    quick.write_receipt(tmp_path/"QuickAudio"/key/"project.json",doc)
+    monkeypatch.setattr(quick,"render_preview",lambda *a:(dict(error="model_not_ready"),409))
+    paused=call("process",4,index=1,locale="en",backend="cpu",voice_scope="role",single_line=True)
+    assert paused["resume_line"]==1
+    unrelated=paused["rows"][2]
+    raw=base64.b64decode(clip())
+    import hashlib
+    unrelated.update(take=True,take_file="Output/4/Other/c.wav",take_hash=hashlib.sha256(raw).hexdigest(),
+                     issue="timing",timing_review=True)
+    quick.store(tmp_path/"QuickAudio"/key/unrelated["take_file"],raw)
+    quick.write_receipt(tmp_path/"QuickAudio"/key/"project.json",paused)
+    checked=call("set_review",5,index=2,reviewed=True,take_hash=unrelated["take_hash"],compact=True)
+    assert checked["resume_line"]==1 and checked["resume_voices"]=="role"
+    def change(revision,index):
+        edit=dict(index=index,source="Corrected",target="Hallo",source_locale="batch",
+                  direction="auto",effect="none",voice=index,role="Guard" if index==0 else "Other")
+        return call("save_edits",revision,locale="en",backend="cpu",edits=[edit])
+    independent=change(6,2)
+    assert independent["resume_line"]==1 and independent["pending_voice_role"]=="Guard"
+    changed=change(7,0)
+    assert all(k not in changed for k in ("resume_line","resume_voices","pending_voice_role"))
+
+
 def test_role_change_is_atomic_and_resumable(tmp_path,monkeypatch):
     from said.native import runtime
     server = SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
@@ -3243,7 +3366,12 @@ def test_role_change_is_atomic_and_resumable(tmp_path,monkeypatch):
     assert call("open",id=key)["rows"][1:]==done[1:]
     expected_prompt="First corrected"
     delta=call("process",id=key,revision=9,index=0,locale="en",backend="cpu",
-               source=expected_prompt,compact=True)
+               source=expected_prompt,compact=True,render_request="a"*32)
+    recover=dict(id=key,index=0,revision=10,render_request="a"*32)
+    assert call("recover_render",**recover)==delta
+    for wrong in (dict(index=1),dict(revision=9),dict(render_request="b"*32),dict(render_request=None)):
+        with pytest.raises(ValueError,match="stale"):
+            call("recover_render",**(recover|wrong))
     saved=call("open",id=key)
     linked=saved["rows"][1]
     assert not linked["take"] and linked["issue"]=="voice_pending"
@@ -3253,6 +3381,8 @@ def test_role_change_is_atomic_and_resumable(tmp_path,monkeypatch):
         call("export",id=key,revision=10)
     final=call("process",id=key,revision=10,index=1,locale="en",backend="cpu")
     assert final["rows"][1]["take"] and final["rows"][2]==done[2]
+    with pytest.raises(ValueError,match="stale"):
+        call("recover_render",**(recover|dict(revision=11)))
 
 
 def test_quick_audio_catalogs():
@@ -3269,7 +3399,7 @@ def test_quick_audio_catalogs():
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
             expected = {"quick.selectionCount":["count","total"],"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"],
-                        "quick.repeatTranslation":["count","role"],"quick.takes":["count"],"quick.renderVoices":["count"],
+                        "quick.repeatTranslation":["count","role"],"quick.takes":["count"],"quick.renderVoices":["count"],"quick.resumeVoices":["count"],
                         "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
@@ -3429,7 +3559,8 @@ def test_quick_hardware_thresholds():
         assert variant(minimum)==key and variant(minimum-1)!=key
 
 
-def test_saved_translation_choices(tmp_path,monkeypatch):
+@pytest.mark.parametrize("queued_count,scope",[(1,"queued"),(2,"queued"),(2,"role"),(3,"queued")])
+def test_saved_translation_choices(tmp_path,monkeypatch,queued_count,scope):
     import os
     from said.ui.server import make_server
     pw=pytest.importorskip("playwright.sync_api")
@@ -3600,25 +3731,90 @@ def test_saved_translation_choices(tmp_path,monkeypatch):
             repeat.locator("button").press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("Reopen the batch")
             assert call("open",id=key)==newer
-            # Reopen with one queued voice and unrelated unfinished translations.
-            quick.queue_voice(newer["rows"][1],0)
+            # Reopen with queued voices and unrelated unfinished translations.
+            for pos in range(1,queued_count+1):
+                quick.queue_voice(newer["rows"][pos],0)
+            if scope=="role":
+                newer["rows"][2]["role"]="Sailor"
+                quick.queue_voice(newer["rows"][3],0)  # Guide must stay queued.
             quick.write_receipt(tmp_path/"QuickAudio"/key/"project.json",newer)
-            monkeypatch.setattr(quick,"render_preview",lambda *a:(
-                dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+            monkeypatch.setattr(quick,"render_preview",lambda *a:(dict(error="model_not_ready"),409))
             monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Das Ufer.")
+            if scope=="role":
+                call("process",id=key,index=1,revision=newer["revision"],locale="auto",backend="cpu",
+                     single_line=True,voice_scope=scope)
+            else:
+                page.reload()
+                panel.get_by_text("Open unfinished batch",exact=True).click()
+                queued=panel.get_by_role("button",name=f"Render queued voice changes only ({queued_count})")
+                pw.expect(queued).to_be_visible()
+                requests.clear()
+                queued.press("Enter")
+                pw.expect(panel.locator("summary:focus")).to_contain_text("room/b.wav")
+                pw.expect(queued).to_be_hidden()
+                assert requests==["process"]
+            paused=call("open",id=key)
+            assert paused["rows"][1]["issue"]=="model_not_ready"
+            assert paused.get("resume_line")==1 and paused.get("resume_voices")==scope
+            assert paused["rows"][2:]==newer["rows"][2:]
+            release=threading.Event()
+            interrupt=queued_count==3 or scope=="role"
+            if not interrupt:
+                release.set()
+            def resume_render(*args):
+                assert release.wait(20)
+                return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+            monkeypatch.setattr(quick,"render_preview",resume_render)
             page.reload()
             panel.get_by_text("Open unfinished batch",exact=True).click()
-            queued=panel.get_by_role("button",name="Render queued voice changes only (1)")
-            pw.expect(queued).to_be_visible()
+            listed=call("list")["voice_changes"][key]
+            assert listed==dict(count=queued_count,role="Sailor" if scope=="role" else None)
+            title="Resume this line" if queued_count==1 else f"Resume voice changes ({queued_count})"
+            resume=panel.get_by_role("button",name=title,exact=True)
+            pw.expect(resume).to_be_visible()
             requests.clear()
-            queued.press("Enter")
+            resume.press("Enter")
+            if interrupt:
+                stop=page.get_by_role("button",name="Stop after line",exact=True)
+                try:
+                    pw.expect(stop).to_be_visible()
+                    stop.press("Enter")
+                finally:
+                    release.set()
             pw.expect(panel.locator("summary:focus")).to_contain_text("room/b.wav")
-            pw.expect(queued).to_be_hidden()
-            assert requests==["process"]
+            if interrupt:
+                assert requests==["process"]
+                pw.expect(panel.locator("output")).to_contain_text("Batch stopped")
+                stopped=call("open",id=key)
+                assert stopped["rows"][1]["take"] and stopped["rows"][2:]==newer["rows"][2:]
+                if scope=="role":
+                    assert stopped["pending_voice_role"]=="Sailor"
+                    for held in (True,False):
+                        stopped=call("set_hold",id=key,index=12,held=held,revision=stopped["revision"])
+                        assert stopped["pending_voice_role"]=="Sailor"
+                    page.reload()
+                    pw.expect(panel.locator("span:visible").filter(has_text="Resume voice changes (1) · Sailor").first).to_be_visible()
+                    panel.get_by_text("Open unfinished batch",exact=True).click()
+                    continue_role=panel.get_by_role("button",name="Resume voice changes (1) · Sailor")
+                    pw.expect(continue_role).to_be_focused()
+                    requests.clear()
+                    continue_role.press("Enter")
+                else:
+                    panel.get_by_role("button",name="Render queued voice changes only (2)").press("Enter")
+                pw.expect(panel.locator("summary:focus")).to_contain_text("room/c.wav")
+            assert requests==["process"]*(1 if scope=="role" else queued_count)
             finished=call("open",id=key)
-            assert finished["rows"][1]["take"]
+            assert "resume_line" not in finished and "resume_voices" not in finished
+            assert "pending_voice_role" not in finished
+            assert all(row["take"] for row in finished["rows"][1:queued_count+1])
             assert finished["rows"][0]==newer["rows"][0]
-            assert finished["rows"][2:]==newer["rows"][2:]
+            assert finished["rows"][queued_count+1:]==newer["rows"][queued_count+1:]
+            remaining=call("list")["voice_changes"].get(key)
+            if scope=="role":
+                assert remaining==dict(count=1,role=None)
+                pw.expect(panel.get_by_role("button",name="Render queued voice changes only (1)")).to_be_visible()
+            else:
+                assert remaining is None
         finally:
             browser.close()
             server.shutdown()

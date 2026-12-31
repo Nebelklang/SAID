@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a63** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a64** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -432,12 +432,21 @@ open the corresponding line. Use **Render edited lines** to apply several
 corrections. Changing only a role label keeps the recording.
 **Save edits without rendering** stores all edited lines together in the
 project, including voice, delivery and effect. Until saved, drafts stay in
-the current tab. A role label alone keeps the active take. Audio changes
+the current tab. Audio changes
 keep the previous take for listening and queue a new render. Changing a
 voice reference transcript also queues linked takes. **Render queued voice
 changes only** processes those pending voice changes without starting
-unrelated work. Use **Start batch** to process all pending lines later. The panel lists unsupported files from mixed
-folders.
+unrelated work. Use **Start batch** to process all pending lines later.
+The panel lists unsupported files from mixed folders.
+
+If you stop after a line or need to set up a model, reopen the unfinished
+batch. The start page shows the number of pending voice changes and the
+role for a role-specific run. **Resume voice changes** continues that
+selection. Other queued roles remain available afterwards.
+
+If a render reply is lost, keep the tab open. SAID checks the saved
+operation before retrying. If you have changed the draft meanwhile, check
+the recovered take and the draft before rendering again.
 
 After listening to a sound effect or another clip you do not want dubbed,
 choose **Skip in batch** on its line. This is available for lines without a
@@ -461,6 +470,12 @@ a separate folder under `Exports`. A path such as `Guard/line.mp3` becomes
 After a correction, choose **Export current takes** to collect the revised
 batch. Earlier exports stay intact. If two names would produce the same path,
 rename one source in a working copy and import the batch again.
+
+German dialogue uses each recording's timing rather than a fixed language speed.
+For Chinese (zh, cmn, yue), Thai, Vietnamese, Japanese and Swedish sources,
+the final pitch and energy adjustment is skipped because pitch may carry lexical
+meaning. Voice conditioning and direction still apply. Check regional accents
+and pronunciation by listening to both takes.
 
 ## Which workflow should I try first?
 

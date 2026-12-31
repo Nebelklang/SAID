@@ -192,8 +192,17 @@ def scene_direction(reference, spoken):
     return spoken, plan
 
 
+# Lexical tone or pitch accent can encode word identity in the source.
+_LEXICAL_PITCH_SOURCES = {"zh", "cmn", "yue", "th", "vi", "ja", "sv"}
+
+
 def guide_delivery(reference, pcm, rate, output, plan):
     """Keep the original candidate unless pitch and energy agree at least as well."""
+    if (plan and reference.get("target_locale") == "de"
+            and reference.get("source_locale", "").lower().split("-")[0] in _LEXICAL_PITCH_SOURCES):
+        plan["contour"] = "lexical_pitch"
+        plan.pop("delivery_distance", None)
+        return
     if not plan or plan["delivery"] == "unmeasured":
         return
     plan["contour"] = "unchanged"
@@ -239,9 +248,13 @@ def guide_delivery(reference, pcm, rate, output, plan):
 
 
 def _reference_pcm(reference):
-    if not isinstance(reference, dict) or set(reference)-{"scene","anchor","window_ms","target_locale","direction"} != {"pcm", "words"} or type(reference.get("scene",False)) is not bool:
+    if not isinstance(reference, dict) or set(reference)-{"scene","anchor","window_ms","target_locale","direction","source_locale"} != {"pcm", "words"} or type(reference.get("scene",False)) is not bool:
         raise ValueError("invalid_reference")
     if reference.get("direction","auto") not in DIRECTIONS:
+        raise ValueError("invalid_reference")
+    if "source_locale" in reference and (
+            not reference.get("scene") or not isinstance(reference["source_locale"], str)
+            or not re.fullmatch(r"[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,3}", reference["source_locale"])):
         raise ValueError("invalid_reference")
     if "target_locale" in reference and reference["target_locale"]!="de":
         raise ValueError("invalid_reference")

@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a54** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a55** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -138,6 +138,12 @@ When you edit the original transcript of a voice reference, SAID shows how
 many other takes use it. Saving the correction queues those takes for the
 next batch run and keeps the previous versions for comparison. Changing
 only the German translation or direction leaves the other takes intact.
+
+Before assigning a voice to a role, SAID checks the sample audio and
+transcript. If a sample is silent or unreadable, choose another recording.
+If its transcript is missing, enter it and save both edits together.
+To clear a transcript used by other lines, reassign their voices in the
+same edit or save the new voice assignments first.
 
 **Auto** uses the last successful speech device in this server session or
 starts on CPU. If Vulkan is unavailable, Auto retries on CPU. An explicit

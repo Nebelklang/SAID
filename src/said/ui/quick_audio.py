@@ -411,11 +411,31 @@ def import_script(doc, sheet):
     return preview
 
 
-def assign_role_voice(rows, index, role):
+class VoiceSampleError(ValueError):
+    def __init__(self,index,*,missing_text=False):
+        super().__init__("voice_review")
+        self.index = index
+        self.missing_text = missing_text
+
+
+def voice_sample(folder, rows, index):
+    speaker = rows[index]
+    if speaker.get("source_error"):
+        raise VoiceSampleError(index)
+    if not speaker.get("source"):
+        raise VoiceSampleError(index,missing_text=True)
+    try:
+        return decode_source(read(folder,speaker,"source"))
+    except (ValueError,OSError,subprocess.SubprocessError) as exc:
+        raise VoiceSampleError(index) from exc
+
+
+def assign_role_voice(folder, rows, index, role):
     speaker = rows[index]
     if (not isinstance(role,str) or not role.strip() or role != speaker.get("role")
             or not speaker.get("source")):
         raise ValueError("invalid_selection")
+    voice_sample(folder,rows,index)
     for pos, row in enumerate(rows):
         if not row.get("held") and row.get("role") == role and row.get("voice",pos) != index:
             queue_voice(row,index)
@@ -484,14 +504,14 @@ def edit_fields(doc, i, data):
     return locale,selected,voice,effect,direction
 
 
-def save_edits(doc, data):
+def save_edits(folder, doc, data):
     """Apply a complete set of tab edits without calling any speech model."""
     rows = doc["rows"]
     edits = data["edits"]
     if len(rows)!=doc["count"] or not isinstance(edits,list) or not 1<=len(edits)<=len(rows):
         raise ValueError("invalid_selection")
     fields = {"index","source","target","role","voice","direction","effect","source_locale"}
-    seen, prompts = set(), set()
+    seen, prompts, samples = set(), set(), set()
     for change in edits:
         if not isinstance(change,dict) or set(change)!=fields:
             raise ValueError("invalid_selection")
@@ -509,6 +529,8 @@ def save_edits(doc, data):
                 and voice==before.get("voice",i) and effect==before.get("effect","none")
                 and direction==before.get("direction","auto")):
             continue  # Role labels alone do not change the audio.
+        if voice!=i:
+            samples.add(voice)
         retire_take(row)
         row.update(voice=voice,effect=effect,direction=direction)
         if not row.get("source_error"):
@@ -520,6 +542,13 @@ def save_edits(doc, data):
             row["language"] = locale
         elif row.get("detected_language"):
             row["language"] = row["detected_language"]
+    # Resolve links after every edit so detaching a voice and clearing its text is atomic.
+    cleared = {i for i in prompts if not rows[i].get("source")}
+    if cleared and any(row.get("voice",i)!=i and row.get("voice") in cleared
+                       for i,row in enumerate(rows)):
+        raise ValueError("voice_in_use")
+    for index in sorted(samples):
+        voice_sample(folder,rows,index)
     queue_prompt_changes(rows,prompts)
 
 
@@ -537,6 +566,8 @@ def process(server, root, doc, i, data):
     row = doc["rows"][i]
     disc = server.disc
     locale,selected,voice,effect,direction = edit_fields(doc,i,data)
+    # Validate an explicit choice before retiring a take. Batch failures stay per clip.
+    prompt = voice_sample(root,doc["rows"],voice) if voice!=i and "voice" in data else None
     backend = selected
     if selected == "auto":
         backend = "vulkan" if getattr(server,"last_speech_backend",None) == "vulkan" else "cpu"
@@ -585,7 +616,7 @@ def process(server, root, doc, i, data):
         else:
             ref = reference(audio,row["source"])
         if voice != i:
-            ref["voice_prompt"] = reference(decode(read(root,speaker,"source")),speaker["source"])
+            ref["voice_prompt"] = reference(prompt or voice_sample(root,doc["rows"],voice),speaker["source"])
         ref["window_ms"] = round((len(audio)-44)/32)
         ref["direction"] = direction
         ref["effect"] = effect
@@ -953,7 +984,7 @@ def action(server, data):
             if not preview["edited"] or data.get("token")!=preview["token"]:
                 raise ValueError("stale")
         elif op == "save_edits":
-            save_edits(doc,data)
+            save_edits(folder,doc,data)
         elif op == "language_holds":
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
@@ -1029,7 +1060,7 @@ def action(server, data):
                 else:
                     row.pop("reviewed_hash")
             elif op == "role_voice":
-                assign_role_voice(rows,i,data["role"])
+                assign_role_voice(folder,rows,i,data["role"])
             elif op == "repair":
                 row = rows[i]
                 if not row.get("source_error") or row.get("take"):
@@ -1084,6 +1115,8 @@ def action(server, data):
 def handle(handler, data):
     try:
         result = action(handler.server,data)
+    except VoiceSampleError as exc:
+        return handler.json(dict(error="voice_review",sample_index=exc.index,missing_text=exc.missing_text),409)
     except SelectionConflict as exc:
         return handler.json(dict(error=str(exc),invalid=exc.invalid,duplicates=exc.duplicates),409)
     except SheetError as exc:
@@ -1094,5 +1127,5 @@ def handle(handler, data):
 
 
 def error_code(exc):
-    return str(exc) if str(exc) in {"translation","translation_consent","voice_language","translation_length","translation_input","unsupported_source","duplicate","stale","invalid_sheet","voice_length","digital_silence","invalid_path","incomplete",
+    return str(exc) if str(exc) in {"voice_review","translation","translation_consent","voice_language","translation_length","translation_input","unsupported_source","duplicate","stale","invalid_sheet","voice_length","digital_silence","invalid_path","incomplete",
         "selection_changed","voice_in_use","alternative_failed","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"

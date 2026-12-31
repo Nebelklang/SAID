@@ -709,6 +709,7 @@
   "quick.consent": "Confirm translation or enter German manually",
   "quick.linked": "Voice reference edited. Additional takes to render again ({count})",
   "quick.pending": "Voice change queued",
+  "quick.sampleText": "Enter the voice sample’s transcript or choose another voice",
   "quick.sample": "Review voice sample",
   "quick.vulkan": "Vulkan unavailable",
   "quick.asr": "Set up transcription",

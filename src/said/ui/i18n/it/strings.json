@@ -709,6 +709,7 @@
   "quick.consent": "Conferma la traduzione o inserisci il testo tedesco",
   "quick.linked": "Riferimento vocale modificato. Altre registrazioni da rigenerare ({count})",
   "quick.pending": "Cambio di voce in attesa",
+  "quick.sampleText": "Inserisci la trascrizione del campione vocale o scegli un’altra voce",
   "quick.sample": "Verifica il campione vocale",
   "quick.vulkan": "Vulkan non disponibile",
   "quick.asr": "Configura la trascrizione",

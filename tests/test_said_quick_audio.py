@@ -916,6 +916,11 @@ def test_save_edits_atomic_linked_and_selective(tmp_path,monkeypatch):
         with pytest.raises(ValueError):
             call("save_edits",**(args|invalid))
         assert call("open",id=key)==before
+    for changes in ([line(0,source="   ")],[line(2,voice=3),line(3,source="")],
+                    [line(3,source=""),line(2,voice=3)]):
+        with pytest.raises(ValueError,match="voice_in_use"):
+            call("save_edits",**(args|dict(edits=changes)))
+        assert call("open",id=key)==before
     saved=call("save_edits",**args)
     assert saved==call("open",id=key) and saved["revision"]==9 and len(calls)==4
     a,b,c,d=saved["rows"]
@@ -930,6 +935,8 @@ def test_save_edits_atomic_linked_and_selective(tmp_path,monkeypatch):
     again=call("process",id=key,index=0,revision=9,locale="de",backend="cpu")
     assert calls[4:]==[("Hallo","whisper")]
     assert again["rows"][1:]==saved["rows"][1:]
+    detached=call("save_edits",**(args|dict(revision=10,edits=[line(0,source=""),line(1)])))
+    assert not detached["rows"][0]["source"] and detached["rows"][1]["voice"]==1
 
 
 def test_translation_preview_keeps_receipt_and_respects_boundaries(tmp_path,monkeypatch):
@@ -2093,6 +2100,13 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert sum(partial["by_status"].values())==3
             assert [r["path"] for r in partial["clips"]]==["a.wav","bad.wav","c.wav"]
             assert partial["clips"][1]["source_error"] and partial["clips"][1]["needs_review"]
+            first_clip=panel.locator("details").filter(has=page.locator("summary").filter(has_text="a.wav ")).last
+            if not first_clip.evaluate("d=>d.open"):
+                first_clip.locator(":scope > summary").press("Enter")
+            first_voice=first_clip.locator("select").filter(has=page.locator("option",has_text="c.wav"))
+            pw.expect(first_voice).to_be_visible()
+            pw.expect(first_voice.locator("option[value='1']")).to_have_count(0)
+            pw.expect(first_voice.locator("option[value='2']")).to_have_count(1)
             assert not any(key in r for r in partial["clips"] for key in ("source","target","take_file","source_file"))
             pw.expect(report).to_contain_text("1 · Audio und FFmpeg prüfen")
             page.reload()
@@ -3424,3 +3438,50 @@ def test_path_conflicts_report_all_indices_before_creation(tmp_path):
     doc=quick.action(server,dict(action="create",count=1,selection=selection[3:4],excluded=counts))
     assert doc["intake"]["presented"]==5
     assert all(name not in str(doc) for name in names if name!="valid.wav")
+
+
+@pytest.mark.parametrize("sample",["silent","diagnosed","missing_text"])
+def test_bad_role_sample_preserves_finished_take(tmp_path,monkeypatch,sample):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    key=call("create",count=2,folder_roles=True)["id"]
+    silent=base64.b64encode(base64.b64decode(clip())[:44]+bytes(32000)).decode()
+    for i,audio in enumerate((clip() if sample=="missing_text" else silent,clip())):
+        call("add",id=key,revision=i,path=f"Guard/{i}.wav",audio=audio)
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Hallo")
+    monkeypatch.setattr(quick,"render_preview",lambda *a,**kw:(
+        dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+    options=dict(locale="en",backend="cpu",source="Hello",target="Hallo")
+    before=call("process",index=1,id=key,revision=2,**options)
+    handler=SimpleNamespace(server=server,json=lambda body,status:(body,status))
+    request=dict(action="process",index=1,id=key,revision=3,voice=0,single_line=True,**options)
+    assert quick.handle(handler,request)==(dict(error="voice_review",sample_index=0,missing_text=True),409)
+    with pytest.raises(ValueError,match="voice_review"):
+        call("process",index=1,id=key,revision=3,voice=0,single_line=True,**options)
+    assert call("open",id=key)==before
+    edit=dict(source="Hello",target="Hallo",role="Guard",voice=0,direction="auto",effect="none",source_locale="batch")
+    if sample=="missing_text":
+        saved=call("save_edits",id=key,revision=3,locale="en",backend="cpu",
+                   edits=[dict(index=1,**edit),dict(index=0,**edit)])
+        assert saved["rows"][0]["source"]=="Hello" and saved["rows"][1]["voice"]==0
+        return
+    if sample=="diagnosed":
+        call("process",index=0,id=key,revision=3,**options)
+    else:
+        call("save_edits",id=key,revision=3,locale="en",backend="cpu",
+             edits=[dict(index=0,**edit)])
+    before=call("open",id=key)
+    assert before["rows"][1]["take"] and before["rows"][0]["source"]=="Hello"
+    assert quick.handle(handler,dict(request,revision=4))==(
+        dict(error="voice_review",sample_index=0,missing_text=False),409)
+    with pytest.raises(ValueError,match="voice_review"):
+        call("role_voice",id=key,index=0,revision=4,role="Guard")
+    assert call("open",id=key)==before
+    with pytest.raises(ValueError,match="voice_review"):
+        call("save_edits",id=key,revision=4,locale="en",backend="cpu",
+             edits=[dict(index=0,**dict(edit,role="New")),dict(index=1,**edit)])
+    assert call("open",id=key)==before
+    with pytest.raises(ValueError,match="voice_review"):
+        call("process",index=1,id=key,revision=4,voice=0,**options)
+    assert call("open",id=key)==before

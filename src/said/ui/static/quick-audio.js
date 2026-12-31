@@ -1029,6 +1029,12 @@ export function quickAudio(request,t,setupView,inspectGame){
     [...drafts.keys()].sort((a,b)=>a-b).forEach(visit);
     return order;
   }
+  function sampleError(error){
+    const index=error.body?.sample_index;
+    const path=Number.isInteger(index)&&doc?.rows[index]?.path;
+    const hint=error.body?.missing_text?q("sampleText"):q("sample");
+    return Error(path?path+" · "+hint:hint);
+  }
   const saveEdited=button(label("saveEdited"),()=>run(async()=>{
     if(!canSaveEdits||!dirty)return;
     const edits=Array.from(drafts,([index,edit])=>({...edit,index,voice:Number(edit.voice)}));
@@ -1037,6 +1043,8 @@ export function quickAudio(request,t,setupView,inspectGame){
       doc=await api({action:"save_edits",id:doc.id,revision:doc.revision,
         locale:language.value,backend:device.value,edits});
     }catch(error){
+      if(error.body?.error==="voice_in_use")throw Error(q("voiceInUse"));
+      if(error.body?.error==="voice_review")throw sampleError(error);
       throw Error(error.body?.error==="stale"?q("exportStale"):q("failed"));
     }
     drafts.clear();
@@ -1086,7 +1094,11 @@ export function quickAudio(request,t,setupView,inspectGame){
     rows.children[index].firstChild.focus();
   }
   async function process(index,edit){
-    await update("process",{index,backend:device.value,locale:language.value,noncommercial,...edit});
+    try{await update("process",{index,backend:device.value,locale:language.value,noncommercial,...edit});}
+    catch(error){
+      if(error.body?.error==="voice_review")throw sampleError(error);
+      throw error;
+    }
   }
   language.addEventListener("change",()=>{
     for(const result of rows.querySelectorAll(".translation-suggestion"))result.replaceChildren();
@@ -1361,18 +1373,22 @@ export function quickAudio(request,t,setupView,inspectGame){
         const source=el("textarea",{value:row.source||"",maxLength:400});
         const target=el("textarea",{value:row.target||"",maxLength:400});
         const role=el("input",{value:row.role||"",maxLength:80,placeholder:label("unknown")});
-        const voice=choice(doc.rows.flatMap((v,i)=>v.held?[]:[[String(i),v.role?v.role+" · "+v.path:v.path]]));
+        const voice=choice(doc.rows.flatMap((v,i)=>v.held||(v.source_error&&i!==index&&i!==row.voice)?[]:[[String(i),v.role?v.role+" · "+v.path:v.path]]));
         voice.value=String(row.voice??index);
         const effect=choice([["none",label("none")],["phone",label("phone")],["radio",label("radio")]]);
         effect.value=row.effect||"none";
         const direction=choice(Object.entries(delivery));
         direction.value=row.direction||"auto";
-        const affected=row.role&&row.source?doc.rows.filter((other,pos)=>
+        const affected=row.role&&row.source&&!row.source_error?doc.rows.filter((other,pos)=>
           !other.held&&other.role===row.role&&(other.voice??pos)!==index).length:0;
         const applyRole=button(()=>q("applyRole",{role:row.role,count:affected}),()=>run(async()=>{
             if(dirty||!affected)return;
             stop=false;cancel.hidden=false;
-            doc=await api({action:"role_voice",id:doc.id,index,role:row.role,revision:doc.revision});
+            try{doc=await api({action:"role_voice",id:doc.id,index,role:row.role,revision:doc.revision});}
+            catch(error){
+              if(error.body?.error==="voice_review")throw sampleError(error);
+              throw error;
+            }
             try{await renderPending(row.role);}
             catch(error){show();throw error;}
             rows.children[index].open=true;

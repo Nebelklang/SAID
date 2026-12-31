@@ -709,6 +709,7 @@
   "quick.consent": "Übersetzung bestätigen oder Deutsch selbst eintragen",
   "quick.linked": "Stimmvorlage geändert. Weitere Aufnahmen zum Neuberechnen ({count})",
   "quick.pending": "Neue Stimme vorgemerkt",
+  "quick.sampleText": "Originaltext der Stimmvorlage ergänzen oder andere Stimme wählen",
   "quick.sample": "Stimmvorlage prüfen",
   "quick.vulkan": "Vulkan nicht verfügbar",
   "quick.asr": "Spracherkennung einrichten",

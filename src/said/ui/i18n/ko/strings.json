@@ -709,6 +709,7 @@
   "quick.consent": "번역을 확인하거나 독일어를 직접 입력하세요",
   "quick.linked": "참조 음성이 변경되었습니다. 추가로 다시 생성할 녹음({count}개)",
   "quick.pending": "목소리 변경 대기 중",
+  "quick.sampleText": "음성 샘플의 원문을 입력하거나 다른 목소리를 선택하세요",
   "quick.sample": "목소리 샘플 확인",
   "quick.vulkan": "Vulkan을 사용할 수 없음",
   "quick.asr": "음성 인식 설정",

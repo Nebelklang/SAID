@@ -709,6 +709,7 @@
   "quick.consent": "请确认翻译或手动输入德语",
   "quick.linked": "参考语音已修改。还需重新生成的录音（{count} 条）",
   "quick.pending": "等待更换声音",
+  "quick.sampleText": "请填写声音样本的原文或选择其他声音",
   "quick.sample": "检查声音样本",
   "quick.vulkan": "Vulkan 不可用",
   "quick.asr": "设置语音识别",

@@ -709,6 +709,7 @@
   "quick.consent": "翻訳を確認するか、ドイツ語を直接入力してください",
   "quick.linked": "音声参照を変更しました。追加で再生成が必要な録音（{count} 件）",
   "quick.pending": "音声の変更待ち",
+  "quick.sampleText": "音声サンプルの文字起こしを入力するか、別の声を選択してください",
   "quick.sample": "声のサンプルを確認",
   "quick.vulkan": "Vulkan を利用できません",
   "quick.asr": "文字起こしを設定",

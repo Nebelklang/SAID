@@ -1363,6 +1363,70 @@ def test_quick_worker_lifecycle_consent_and_revision(tmp_path,monkeypatch):
     assert not (tmp_path/"QuickAudio"/key/"Exports").exists()
 
 
+@pytest.mark.parametrize("changed",[False,True])
+def test_restart_waits_for_verified_model_and_can_stop(tmp_path,monkeypatch,changed):
+    from said.core import model_setup
+    from said.native import runtime
+    config=tmp_path/"model-setup.json"
+    model=tmp_path/"voice.gguf"
+    model.write_bytes(b"GGUF0000")
+    setup=model_setup.ModelSetup(config)
+    monkeypatch.setattr(model_setup.ModelSetup,"describe",lambda self:{})
+    setup.update(dict(revision=0,inspect="drama3",variant="local",existing=str(model),parent=None,verify=True))
+    if setup.installing:
+        setup.installing.join(5)
+    models={k:dict(v) for k,v in setup.settings.items()}
+    models["drama3"]["existing"]=str(model)
+    setup.update(dict(revision=setup.revision,install=None,models=models))
+    assert setup.saved_digest
+    setup=model_setup.ModelSetup(config)
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=setup,
+                           retiring=threading.Event(),quick_batch=quick.QuickBatch())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=1)["id"]
+    doc=call("add",id=key,revision=0,path="one.wav",audio=clip())
+    pending=threading.Event()
+    release=threading.Event()
+    fingerprint=model_setup.PinnedDownload.fingerprint_gguf
+    def delayed(path):
+        pending.set()
+        assert release.wait(15)
+        return fingerprint(path)
+    monkeypatch.setattr(model_setup.PinnedDownload,"fingerprint_gguf",staticmethod(delayed))
+    monkeypatch.setattr(quick,"recognize_recording",lambda d,a,l: ("Hallo","de") if l=="auto" else "Hallo")
+    calls=[]
+    def render(*args,**kwargs):
+        calls.append(args[0])
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000,backend="cpu",
+                    engine="test",variant="local",model_sha256=kwargs["expected_sha256"],frame_budget=100)
+    monkeypatch.setattr(runtime,"render",render)
+    setup.start()
+    try:
+        assert pending.wait(5)
+        first=call("run_batch",id=key,revision=doc["revision"],backend="cpu")
+        assert first.get("checking_model")
+        call("stop_batch",id=key,run=first["run"])
+        server.quick_batch.worker.join(3)
+        assert server.quick_batch.snapshot()["state"]=="stopped"
+        assert not calls and call("open",id=key)["revision"]==doc["revision"]
+        again=call("run_batch",id=key,revision=doc["revision"],backend="cpu")
+        assert again.get("checking_model")
+        if changed:
+            model.write_bytes(b"GGUF1111")
+    finally:
+        release.set()
+        setup.restore_check.join(5)
+        server.quick_batch.worker.join(5)
+    if changed:
+        assert setup.drama_install["state"]=="check_mismatch"
+        assert server.quick_batch.snapshot()["state"]=="paused" and not calls
+        assert call("open",id=key)["rows"][0]["issue"]=="model_not_ready"
+    else:
+        assert server.quick_batch.snapshot()["state"]=="finished"
+        assert calls==[model]
+
+
 def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
     from said.ui.server import make_server
     import os
@@ -1399,7 +1463,16 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
                 dict(name=name,mimeType="audio/wav",buffer=base64.b64decode(clip()))
                 for name in ("a.wav","b.wav")])
             pw.expect(panel.locator("output")).to_contain_text("b.wav")
-            panel.get_by_role("button",name="Stapel starten").click()
+            ready=threading.Event()
+            setup.restore_check=threading.Thread(target=ready.wait,args=(30,),daemon=True)
+            setup.restore_check.start()
+            try:
+                panel.get_by_role("button",name="Stapel starten").click()
+                pw.expect(panel.locator("output")).to_contain_text("Modell wird überprüft")
+                assert not calls
+            finally:
+                ready.set()
+                setup.restore_check.join(5)
             pw.expect(panel.locator("output")).to_contain_text("SAID arbeitet lokal",timeout=15000)
             assert started[0].wait(10)
             current=server.quick_batch.active()
@@ -3319,6 +3392,35 @@ def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
             pw.expect(drama).to_contain_text("Check incomplete")
             assert not setup.saved_digest and not setup.settings["drama3"]["existing"]
             model.write_bytes(b"GGUF0000")
+            # A folder button updates its field without a DOM input event.
+            release=threading.Event()
+            fingerprint=model_setup.PinnedDownload.fingerprint_gguf
+            def delayed(path):
+                assert release.wait(10)
+                return fingerprint(path)
+            monkeypatch.setattr(model_setup.PinnedDownload,"fingerprint_gguf",staticmethod(delayed))
+            before=setup.revision
+            for change in ("folder","file","reopen"):
+                release.clear()
+                try:
+                    save.click()
+                    pw.expect(save).to_be_disabled()
+                    if change=="folder":
+                        drama.locator(".default-folder").click()
+                    elif change=="file":
+                        field.fill(str(tmp_path/"other.gguf"))
+                    else:
+                        panel.get_by_role("button",name="Set up models",exact=True).click()
+                        pw.expect(drama).to_be_hidden()
+                        panel.get_by_text("Set up and resume after saving",exact=True).click()
+                finally:
+                    release.set()
+                pw.expect(save).to_be_enabled()
+                pw.expect(drama).to_contain_text("Checked for this session")
+                assert setup.revision==before and not setup.saved_digest
+                if change=="file":
+                    pw.expect(field).to_have_value(str(tmp_path/"other.gguf"))
+                    field.fill(str(model))
             save.click()
             pw.expect(panel.locator("code")).to_contain_text("Exports",timeout=12000)
             assert calls==["auto","auto","de"]

@@ -196,6 +196,12 @@ def configured_texture_model(key):
     return Path(_local_path(existing)) if existing else None
 
 
+def wait_for_model_check(check, stopping):
+    """Wait outside the project lock and leave the shared verifier running on stop."""
+    while check and check.is_alive() and not stopping():
+        check.join(.25)
+
+
 class ModelSetup:
     def __init__(self, path, *, base_provider=None, read_only=False):
         self.path = Path(path)
@@ -310,7 +316,10 @@ class ModelSetup:
                     self.restore_check.start()
                 return
             if self.provider is not None:
-                Thread(target=self.provider.prepare_standard, name="said-model-check", daemon=True).start()
+                check = Thread(target=self.provider.prepare_standard, name="said-model-check", daemon=True)
+                if self.saved_digest and self.drama_install["state"] == "idle":
+                    self.restore_check = check
+                check.start()
 
     def model_presets(self):
         with self.lock:

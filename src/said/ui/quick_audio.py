@@ -791,7 +791,13 @@ class QuickBatch:
                                translate_only=translate,
                                retry_pronunciation=not (scan or translate) and data.get("retry_pronunciation") is True)
             try:
-                self.worker = threading.Thread(target=self._run,args=(server,doc,options,owner),
+                check = None
+                if not (scan or translate) and any(not row.get("held") and (
+                        not row.get("take") or (self.status["retry_pronunciation"] and retryable(row)))
+                        for row in doc["rows"]):
+                    check = getattr(server.model_setup,"restore_check",None)
+                self.status["checking_model"] = bool(check and check.is_alive())
+                self.worker = threading.Thread(target=self._run,args=(server,doc,options,owner,check),
                                                name="SAID quick audio",daemon=False)
                 self.worker.start()
             except BaseException:
@@ -802,11 +808,19 @@ class QuickBatch:
                 raise
             return dict(self.status)
 
-    def _run(self,server,doc,options,owner):
+    def _run(self,server,doc,options,owner,model_check=None):
         def stopping():
             return self.stop.is_set() or server.retiring.is_set() or (owner and owner.closing)
         result = {"state":"failed"}
         try:
+            if model_check:
+                from ..core.model_setup import wait_for_model_check
+                wait_for_model_check(model_check,stopping)
+                with self.lock:
+                    self.status["checking_model"] = False
+                if stopping():
+                    result = {"state":"stopped"}
+                    return
             scan = self.status["transcribe_only"]
             translate = self.status["translate_only"]
             retry = self.status["retry_pronunciation"]

@@ -830,6 +830,13 @@ export function modelSetupView({t, request, session, demo, onSaved, dramaRequest
   }
   fields.append(el("small",{},l(saidGermanCopy["model-setup.saving_affects_all_projects_downloads_leave_active_m"],
     "Saving affects all projects. Downloads leave active models unchanged.")),save);
+  function modelPaths() {
+    const models=Object.fromEntries(modelIds.map(id=>[id,{
+      existing:inputs[id].existing.value.trim()||null,install_dir:inputs[id].installDir.value.trim()||null
+    }]));
+    if(!primary.hidden) models.parakeet={existing:parakeet.value.trim()||null,install_dir:parakeetDir};
+    return models;
+  }
   let pendingSave=null;
   form.addEventListener("input",()=>{pendingSave=null;});
   form.onsubmit=event=>{
@@ -837,7 +844,7 @@ export function modelSetupView({t, request, session, demo, onSaved, dramaRequest
     const waiting=dramaRequest?.(), existing=inputs.drama3.existing.value.trim();
     if(waiting && /\.gguf$/i.test(existing) && !running && !fields.disabled) {
       submit(null,{inspect:"drama3",existing,parent:null,verify:true,variant:"local"},
-        inputs.drama3.outcome,{waiting,existing,revision});
+        inputs.drama3.outcome,{waiting,paths:JSON.stringify(modelPaths()),revision});
     } else submit(null);
   };
   function finishCheck(data) {
@@ -845,7 +852,7 @@ export function modelSetupView({t, request, session, demo, onSaved, dramaRequest
     if(!pending || data.drama_install.state==="installing")return;
     pendingSave=null;
     if(data.drama_install.state==="identified" && pending.revision===data.revision &&
-       pending.waiting===dramaRequest() && pending.existing===inputs.drama3.existing.value.trim() &&
+       pending.waiting===dramaRequest() && pending.paths===JSON.stringify(modelPaths()) &&
        !running && root.isConnected)submit(null);
   }
   function controls() {
@@ -1224,10 +1231,7 @@ export function modelSetupView({t, request, session, demo, onSaved, dramaRequest
     controls();
     clearTimeout(timer);
     status.textContent=t("modelSetup.saving");
-    const models=Object.fromEntries(modelIds.map(id=>[id,{
-      existing:inputs[id].existing.value.trim()||null,install_dir:inputs[id].installDir.value.trim()||null
-    }]));
-    if(!primary.hidden) models.parakeet={existing:parakeet.value.trim()||null,install_dir:parakeetDir};
+    const models=modelPaths();
     try {
       const data=await request(endpoint,payload?{revision,...payload}:{models,install:which,revision,...(which==="drama3"?{variant:variant.value}:{})});
       if(!root.isConnected) return;

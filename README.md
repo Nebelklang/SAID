@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a56** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a57** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -149,6 +149,10 @@ If Quick Audio pauses for Drama 3, open setup, enter the path to your
 local GGUF file and save. Keep setup open while SAID checks the file.
 After the check succeeds, SAID saves the selection and resumes the batch.
 The first render can take longer while the C++ runtime builds.
+
+After a restart you can start the batch while SAID verifies the saved
+model. The batch waits for verification. You can stop it during the check.
+If you change paths during setup, save again to confirm your new selection.
 
 **Auto** uses the last successful speech device in this server session or
 starts on CPU. If Vulkan is unavailable, Auto retries on CPU. An explicit

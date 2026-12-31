@@ -149,7 +149,8 @@ export function quickAudio(request,t,setupView,inspectGame){
   function configure(issue,row){
     if(!setup.childElementCount)setup.append(setupView(savedModel,()=>
       !setup.hidden&&pendingSetup?.issue==="model_not_ready"&&pendingSetup.doc===doc&&
-      pendingSetup.revision===doc.revision&&!busy&&!dirty?pendingSetup:null));
+      pendingSetup.revision===doc.revision&&pendingSetup.backend===device.value&&
+      pendingSetup.locale===language.value&&!busy&&!dirty?pendingSetup:null));
     setup.hidden=issue?false:!setup.hidden;
     const fixedLanguage=row&&parakeetLanguages.has(pendingCheck(row)?"de":row.source_locale||language.value);
     pendingSetup=issue?{issue,doc,revision:doc.revision,backend:device.value,locale:language.value,fixedLanguage}:null;
@@ -810,7 +811,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       while(job.state==="running"){
         if(job.exporting)cancel.hidden=true;
         const line=(job.index+1)+" / "+job.total+" · "+(job.path||"");
-        note.replaceChildren(el("span",{},job.retrying?label("alternate"):job.transcribe_only?label("transcribe"):job.translate_only?label("translateOnly"):label("background")," · ",job.exporting?label("exporting"):line));
+        note.replaceChildren(el("span",{},job.retrying?label("alternate"):job.transcribe_only?label("transcribe"):job.translate_only?label("translateOnly"):label("background")," · ",job.checking_model?()=>t("modelSetup.state.checking"):job.exporting?label("exporting"):line));
         await new Promise(resolve=>setTimeout(resolve,500));
         if(!panel.isConnected)return;
         job=await api({...token,action:"batch_status"});

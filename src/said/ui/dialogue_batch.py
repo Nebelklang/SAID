@@ -163,9 +163,9 @@ class DialogueBatch:
                 with self.lock:
                     self.save("stopped" if self.stop.is_set() else "running")
                 if self.checkpoint and op=="render":
-                    check = server.model_setup.restore_check
-                    while check and check.is_alive() and not self.stop.is_set() and not server.retiring.is_set():
-                        check.join(.25)
+                    from ..core.model_setup import wait_for_model_check
+                    wait_for_model_check(server.model_setup.restore_check,
+                                         lambda: self.stop.is_set() or server.retiring.is_set())
                     if not server.retiring.is_set() and not self.stop.is_set() and (
                             not self.binding["model"] or self.model_id(server.model_setup)!=self.binding["model"]):
                         with self.lock:

@@ -789,6 +789,7 @@
   "quick.markReviewed": "Als geprüft markieren",
   "quick.undoReview": "Prüfung zurücknehmen",
   "quick.reviewed": "Geprüft",
+  "quick.moreReviews": "Weitere Stapel zur Prüfung",
   "quick.reviewLines": "Zeile zur Prüfung öffnen",
   "quick.notRendered": "Noch keine Aufnahme",
   "quick.translationInput": "Ausgangstext prüfen und bei Bedarf kürzen. Alternativ die Übersetzung selbst eingeben.",

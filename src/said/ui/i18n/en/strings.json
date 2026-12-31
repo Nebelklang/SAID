@@ -789,6 +789,7 @@
   "quick.markReviewed": "Mark as reviewed",
   "quick.undoReview": "Undo review",
   "quick.reviewed": "Reviewed",
+  "quick.moreReviews": "More batches to review",
   "quick.reviewLines": "Open a line for review",
   "quick.notRendered": "No take yet",
   "quick.translationInput": "Shorten or correct the source text, or enter the translation yourself",

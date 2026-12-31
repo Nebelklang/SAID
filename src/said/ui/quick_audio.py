@@ -924,6 +924,7 @@ def action(server, data):
             except (OSError,ValueError,TypeError,KeyError,AttributeError):
                 projects.append((0,folder.name,folder.name))
         projects.sort(reverse=True)
+        pending = [dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews]
         from ..dialogue.nemo_asr import LANGUAGES
         status = batch.snapshot() if batch else {}
         last = None
@@ -931,7 +932,7 @@ def action(server, data):
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
         return {"translation_preview":True,"save_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
-                "review_batch":next((dict(id=key,count=reviews[key]) for _,key,_ in projects if key in reviews),None),
+                "review_batch":pending[0] if pending else None,"review_batches":pending,
                 "max_clips":MAX_CLIPS,"ids":[key for _,key,_ in projects],"labels":{key:label for _,key,label in projects},
                 "unfinished":next((key for _,key,_ in projects if key in unfinished),None),
                 "source_languages":list(SOURCE_LANGUAGES),"parakeet_languages":sorted(LANGUAGES)}
@@ -1073,6 +1074,7 @@ def action(server, data):
                     row["reviewed_hash"] = row["take_hash"]
                 else:
                     row.pop("reviewed_hash")
+                doc["review_anchor"] = {"index":i,"take_hash":row["take_hash"]}
             elif op == "role_voice":
                 assign_role_voice(folder,rows,i,data["role"])
             elif op == "repair":
@@ -1122,7 +1124,7 @@ def action(server, data):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
                         locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked,
-                        resume_line=doc.get("resume_line"))
+                        resume_line=doc.get("resume_line"),review_anchor=doc.get("review_anchor"))
         return doc
 
 

@@ -1163,6 +1163,102 @@ def test_recent_unfinished_ignores_finished_and_held_batches(tmp_path):
     assert call("list")["review_batch"] is None
 
 
+def test_review_resumes_after_last_decision(tmp_path,monkeypatch):
+    import hashlib
+    import os
+    from said.ui.server import make_server
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for k in ("ProgramFiles","ProgramFiles(x86)") if k in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        def call(op,**kw):
+            return quick.action(server,dict(action=op,**kw))
+        key=call("create",count=4)["id"]
+        for i in range(4):
+            name="long_dialogue_"*4+"line0.wav" if i==0 else f"line{i}.wav"
+            doc=call("add",id=key,revision=i,path=name,audio=clip())
+        folder=tmp_path/"QuickAudio"/key
+        raw=base64.b64decode(clip())
+        digest=hashlib.sha256(raw).hexdigest()
+        for i,row in enumerate(doc["rows"]):
+            row.update(take=True,take_hash=digest,take_file="Output/1/"+row["path"],
+                       source="Hallo",target="Hallo",language="de",issue="pronunciation_review")
+            quick.store(folder/row["take_file"],raw)
+        doc["rows"][2]["issue"]=""
+        receipt=folder/"project.json"
+        quick.write_receipt(receipt,doc)
+        def decide(index,mark):
+            saved=call("open",id=key)
+            call("set_review",id=key,index=index,revision=saved["revision"],
+                 take_hash=digest,reviewed=mark,compact=True)
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            context=browser.new_context(locale="de-DE",viewport={"width":390,"height":844})
+            def reopen(count,expected):
+                before=receipt.read_bytes()
+                page=context.new_page()
+                try:
+                    page.goto(server.url+("/?boot="+server.boot if server.boot else "/"))
+                    panel=page.locator(".quick-audio")
+                    panel.get_by_role("button",name=f"Zeile zur Prüfung öffnen ({count})",exact=True).click()
+                    pw.expect(panel.locator("summary").filter(has_text=f"line{expected}.wav").last).to_be_focused()
+                    assert receipt.read_bytes()==before
+                finally:
+                    page.close()
+            decide(1,True)
+            reopen(2,3)
+            newer=call("create",count=1)["id"]
+            second=call("add",id=newer,revision=0,path="recent.wav",audio=clip())
+            second["rows"][0].update(take=True,take_hash=digest,take_file="Output/1/recent.wav",
+                                     source="Hallo",target="Hallo",language="de",issue="pronunciation_review")
+            second_folder=tmp_path/"QuickAudio"/newer
+            quick.store(second_folder/"Output/1/recent.wav",raw)
+            quick.write_receipt(second_folder/"project.json",second)
+            listed=call("list")
+            assert listed["review_batches"]==[dict(id=newer,count=1),dict(id=key,count=2)]
+            assert listed["review_batch"]==listed["review_batches"][0]
+            before=receipt.read_bytes()
+            page=context.new_page()
+            try:
+                page.goto(server.url+"/")
+                panel=page.locator(".quick-audio")
+                older=panel.get_by_label("Weitere Stapel zur Prüfung",exact=True)
+                pw.expect(older).to_be_visible()
+                pw.expect(older.locator("option")).to_have_count(2)
+                pw.expect(older.locator("option").last).to_contain_text("line0.wav")
+                pw.expect(older.locator("option").last).to_contain_text("(2)")
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                page.locator("#language").select_option("en")
+                pw.expect(panel.get_by_label("More batches to review",exact=True)).to_be_visible()
+                page.locator("#language").select_option("de")
+                older.select_option(key)
+                pw.expect(panel.locator("summary").filter(has_text="line3.wav").last).to_be_focused()
+                assert receipt.read_bytes()==before
+            finally:
+                page.close()
+            call("set_review",id=newer,revision=second["revision"],index=0,take_hash=digest,reviewed=True)
+            assert call("list")["review_batches"]==[dict(id=key,count=2)]
+            decide(3,True)
+            reopen(1,0)
+            decide(1,False)
+            reopen(2,1)
+            saved=call("open",id=key)
+            saved["rows"][1]["take_hash"]="f"*64
+            quick.write_receipt(receipt,saved)
+            reopen(2,0)
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join()
+
+
 def test_review_is_bound_to_the_actual_take(tmp_path):
     import hashlib
     server=SimpleNamespace(disc=DiscSession(None,tmp_path))
@@ -2678,7 +2774,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                     return route.continue_()
                 response=route.fetch()
                 data=response.json()
-                for key in ("source_languages","parakeet_languages","unfinished","review_batch","transcribe_batch","translate_batch"):
+                for key in ("source_languages","parakeet_languages","unfinished","review_batch","review_batches","transcribe_batch","translate_batch"):
                     data.pop(key)
                 route.fulfill(response=response,json=data)
             page.route("**/api/quick-audio",previous_list)

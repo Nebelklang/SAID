@@ -789,6 +789,7 @@
   "quick.markReviewed": "标为已检查",
   "quick.undoReview": "撤销检查",
   "quick.reviewed": "已检查",
+  "quick.moreReviews": "其他待检查批次",
   "quick.reviewLines": "打开待检查的台词",
   "quick.notRendered": "尚未生成录音",
   "quick.translationInput": "请缩短或修改原文，或手动输入译文",

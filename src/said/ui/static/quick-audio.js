@@ -218,6 +218,18 @@ export function quickAudio(request,t,setupView,inspectGame){
   const review=el("select",{"aria-label":label("reviewLines"),hidden:true});
   let heldTitle=label("held");
   const heldLines=el("select",{"aria-label":()=>heldTitle(),hidden:true});
+  function nextReview(){
+    const anchor=doc.review_anchor;
+    const index=Number.isInteger(anchor?.index)?anchor.index:-1;
+    const row=doc.rows[index];
+    if(row?.take_hash&&row.take_hash===anchor.take_hash&&reviewable(row)){
+      // Undo returns to the reopened line. A completed decision advances.
+      if(!reviewed(row))return index;
+      const next=doc.rows.findIndex((other,i)=>i>index&&needsReview(other));
+      if(next>=0)return next;
+    }
+    return doc.rows.findIndex(needsReview);
+  }
   function openLine(index){
     const item=rows.children[index];
     item.open=true;
@@ -645,6 +657,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     report.hidden=true;
     doc.rows[index]=change.row;
     doc.resume_line=change.resume_line;
+    doc.review_anchor=change.review_anchor;
     for(const entry of linked)doc.rows[entry.index]=entry.row;
     if(action==="process"){
       delete doc.transcribe_only;
@@ -1472,8 +1485,7 @@ export function quickAudio(request,t,setupView,inspectGame){
               return true;
             });
             if(!saved||!advance)return;
-            const next=doc.rows.findIndex((other,i)=>i>index&&needsReview(other));
-            const position=next<0?doc.rows.findIndex(needsReview):next;
+            const position=nextReview();
             if(position>=0){
               rows.children[index].open=false;
               openLine(position);
@@ -1611,32 +1623,47 @@ export function quickAudio(request,t,setupView,inspectGame){
   }
   function showRecent(saved){
     recent.replaceChildren();
-    const last=saved.last_export,pending=saved.review_batch;
-    if(last&&saved.ids.includes(last.id))
-      addRecent(saved,last.id,last,pending?.id===last.id?pending.count:0);
+    const last=saved.last_export,ids=new Set(saved.ids);
+    const pending=(saved.review_batches??[saved.review_batch]).filter(entry=>entry&&ids.has(entry.id));
+    if(last&&ids.has(last.id))
+      addRecent(saved,last.id,last,pending.find(entry=>entry.id===last.id)?.count);
     if(saved.unfinished&&saved.unfinished!==last?.id)addRecent(saved,saved.unfinished);
-    if(pending&&pending.id!==last?.id&&saved.ids.includes(pending.id))
-      addRecent(saved,pending.id,null,pending.count);
+    if(pending.length&&pending[0].id!==last?.id)
+      addRecent(saved,pending[0].id,null,pending[0].count);
+    const others=pending.slice(1).filter(entry=>entry.id!==last?.id);
+    if(others.length){
+      const more=el("select",{"aria-label":label("moreReviews")},
+        el("option",{value:""},label("moreReviews")," · "+others.length));
+      for(const {id,count} of others)
+        more.append(el("option",{value:id},savedLabel(saved,id)," ("+count+")"));
+      more.onchange=()=>{
+        const id=more.value;
+        more.value="";
+        if(id)openRecent(saved,id,null,true);
+      };
+      recent.append(more);
+    }
     hasRecent=recent.childElementCount>0;
   }
-  function addRecent(saved,id,last,count){
+  async function openRecent(saved,id,last,jump){
+    if(busy||dirty||files.length||doc||!offer.hidden)return;
     if(!Array.from(projects.options).some(option=>option.value===id))
       projects.add(el("option",{value:id},savedLabel(saved,id)));
-    const open=async jump=>{
-      if(busy||dirty||files.length||doc||!offer.hidden)return;
-      projects.value=id;
-      await projects.onchange();
-      if(doc?.id!==id)return;
-      if(last&&last.revision===doc.revision&&!result.hidden){
-        // This is the last location, not a fresh verification of files on disk.
-        exportPath.replaceChildren(el("span",{},label("lastExport")," · ",last.folder));
-        if(!jump)return exportBatch.focus();
-      }
-      if(jump&&!review.hidden){
-        review.selectedIndex=1;
-        review.onchange();
-      }else (start.disabled?chooseFiles:!continueText.hidden?continueText:textButton()||start).focus();
-    };
+    projects.value=id;
+    await projects.onchange();
+    if(doc?.id!==id)return;
+    if(last&&last.revision===doc.revision&&!result.hidden){
+      // This is the last location, not a fresh verification of files on disk.
+      exportPath.replaceChildren(el("span",{},label("lastExport")," · ",last.folder));
+      if(!jump)return exportBatch.focus();
+    }
+    if(jump&&!review.hidden){
+      const position=nextReview();
+      if(position>=0)openLine(position);
+    }else (start.disabled?chooseFiles:!continueText.hidden?continueText:textButton()||start).focus();
+  }
+  function addRecent(saved,id,last,count){
+    const open=jump=>openRecent(saved,id,last,jump);
     const group=el("div",{className:"row"},el("span",{dir:"auto"},savedLabel(saved,id)));
     if(last||!count)group.append(button(last?label("openExport"):label("openPending"),()=>open(false)));
     if(count)group.append(button(()=>q("reviewLines")+" ("+count+")",()=>open(true)));

@@ -789,6 +789,7 @@
   "quick.markReviewed": "確認済みにする",
   "quick.undoReview": "確認を取り消す",
   "quick.reviewed": "確認済み",
+  "quick.moreReviews": "確認待ちの他のバッチ",
   "quick.reviewLines": "確認するセリフを開く",
   "quick.notRendered": "音声未生成",
   "quick.translationInput": "原文を短くするか修正するか、翻訳を直接入力してください",

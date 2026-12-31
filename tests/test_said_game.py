@@ -120,9 +120,11 @@ def test_game_folder_browser(tmp_path, monkeypatch, menus):
         original = b"id,source\nintro,Hello\n"
         (game / "unrelated.srt").write_bytes(b"invalid")
     source.write_bytes(original)
+    from types import SimpleNamespace
     answers = iter((str(game), ""))
     monkeypatch.setattr(disc_session, "_choose_game", lambda: next(answers))
-    with make_server({}, 0) as server, pw.sync_playwright() as driver:
+    setup = SimpleNamespace(needs_input=False,read_only=False) if menus else None
+    with make_server({}, 0, model_setup=setup) as server, pw.sync_playwright() as driver:
         server.browser_projects = BrowserProjects(data, server.workspaces, server.games)
         server.disc = server.browser_projects.disc = disc_session.DiscSession(None, data / "imports")
         browser = driver.chromium.launch(channel="msedge", headless=True,args=["--disable-gpu","--mute-audio"])
@@ -131,8 +133,30 @@ def test_game_folder_browser(tmp_path, monkeypatch, menus):
         try:
             context = browser.new_context(locale="de-DE",viewport={"width":390, "height":844})
             page = context.new_page()
-            page.goto(server.url + "/?boot=" + server.boot+"#/projects")
-            page.locator(".start-types button[value=game]").click(timeout=8000)
+            page.goto(server.url + "/?boot=" + server.boot+("#/library" if menus else "#/projects"))
+            if menus:
+                audio=page.locator(".quick-audio")
+                pw.expect(audio).to_be_enabled(timeout=15000)
+                audio.evaluate("""panel=>{
+                    const files=Array.from({length:1200},(_,i)=>new File(["x"],"pack"+i+".pak"));
+                    const event=new Event("drop",{bubbles:true,cancelable:true});
+                    Object.defineProperty(event,"dataTransfer",{value:{items:[],files}});
+                    panel.dispatchEvent(event);
+                }""")
+                pw.expect(audio.locator("output")).to_contain_text("0 von 1200")
+                assert len(audio.locator("output").inner_text())<180
+                skipped=audio.locator("details:visible").filter(has_text="Nicht importiert")
+                pw.expect(skipped.locator("li")).to_have_count(0)
+                skipped.locator("summary").press("Enter")
+                pw.expect(skipped.locator("li").last).to_have_text("pack1199.pak")
+                skipped.locator("summary").press("Enter")
+                inspect=audio.get_by_role("button",name="Spielordner prüfen")
+                pw.expect(inspect).to_be_visible()
+                inspect.press("Enter")
+                pw.expect(page.locator(".disc-import .disc-source button")).to_be_focused()
+                assert page.url.endswith("#/projects")
+            else:
+                page.locator(".start-types button[value=game]").click(timeout=8000)
             quick = page.locator(".game-quick")
             for key in ("dub", "sync", "captions", "text"):
                 choice = quick.locator(f"button[value={key}]")

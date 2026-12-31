@@ -1639,6 +1639,15 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(panel.locator("output")).to_contain_text("3 · Scene/Guard/a.wav")
             panel.get_by_text("Nicht importiert",exact=False).first.press("Enter")
             pw.expect(panel.get_by_text("Scene/Notes.txt",exact=True)).to_be_visible()
+            # Rejecting another folder leaves this batch and its intake counts intact.
+            panel.evaluate("""panel=>{
+                const event=new Event("drop",{bubbles:true,cancelable:true});
+                Object.defineProperty(event,"dataTransfer",{value:{items:[],files:[new File(["x"],"other.pak")]}});
+                panel.dispatchEvent(event);
+            }""")
+            pw.expect(panel.get_by_text("0 von 1 Dateien für den Stapel übernommen",exact=True)).to_be_visible()
+            pw.expect(panel.get_by_text("Scene/Notes.txt",exact=True)).to_be_visible()
+            pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_enabled()
             page.locator("#language").select_option("es")
             pw.expect(panel.get_by_text("Iniciar lote",exact=True)).to_be_enabled()
             pw.expect(panel.locator("output")).to_contain_text("Guard/b.wav")
@@ -2958,7 +2967,10 @@ def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):
                 assert (audio,source,target,locale)==(None,"Good evening","","en")
                 return source,"Guten Abend"
             monkeypatch.setattr(server.disc,"_prepare_line",suggest)
-            source,target=line.locator("textarea").all()
+            # The browser dispatches toggle after the click, then SAID builds the editor.
+            fields=line.locator("textarea")
+            pw.expect(fields).to_have_count(2)
+            source,target=fields.all()
             source.fill("Good evening")
             line.get_by_text("Preview translation",exact=True).click()
             request=line.get_by_text("Generate noncommercial preview",exact=True)

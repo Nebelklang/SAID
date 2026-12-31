@@ -1922,7 +1922,12 @@ function browserStart(t, session, {request, confirm}) {
       return;
     }
     medium.value=item.medium;
-    if(item.startOnly){medium.onchange();typeButtons.querySelector('[aria-pressed=true]')?.focus();return;}
+    if(item.startOnly){
+      medium.onchange();
+      const picker=item.focusFolder && !disc?.panel.hidden && disc?.panel.querySelector(".disc-source button");
+      (picker||typeButtons.querySelector('[aria-pressed=true]'))?.focus();
+      return;
+    }
     const pending=lookup(true), ticket=revision;
     await pending;
     if (ticket!==revision || work.value || edition.value || busy || disc?.read()) return;

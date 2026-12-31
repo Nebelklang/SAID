@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a48** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a49** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -218,6 +218,12 @@ entry, check its path before choosing to continue with the readable clips.
 A folder that cannot be listed stops the addition. Only counts are saved for exclusions.
 Cancelled additions and repeat selections during recovery do not count again.
 Older projects without these counts show an unknown original total.
+
+If a selection has no supported audio formats, expand the skipped list to
+inspect the paths. With an empty batch in the desktop app, **Inspect game
+folder** takes you to the local game picker. Select the folder again there.
+The browser drop does not provide the installation path. A filename alone
+does not establish that an archive can be read or contains dialogue.
 
 After upload, open **Batch report → Compare reference folder** to check a
 curated folder against the original inputs, including manually skipped clips.

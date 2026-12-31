@@ -27,7 +27,7 @@ async function collect(entry,prefix,files){
   }
 }
 
-export function quickAudio(request,t,setupView){
+export function quickAudio(request,t,setupView,inspectGame){
   const q=(key,values={})=>t("quick."+key).replace(/\{(count|role|total)\}/g,(_,name)=>values[name]);
   const label=key=>()=>q(key);
   const api=data=>request("/api/quick-audio",data);
@@ -678,6 +678,7 @@ export function quickAudio(request,t,setupView){
   }
   const begin=(scan,textOnly=false)=>run(async()=>{
     if((scan&&transcribe.hidden)||(textOnly&&translate.hidden))return;
+    resetOffer();
     pendingSetup=null;
     stop=false;cancel.hidden=false;assistance.hidden=true;
     if(files.length){
@@ -792,22 +793,27 @@ export function quickAudio(request,t,setupView){
     }
     show();
   }
-  const skippedPaths=[];
-  const skippedCount=el("span",{});
-  const skipped=el("details",{hidden:true},el("summary",{},label("skipped"),skippedCount),el("ul",{}));
-  function updateSkipped(){
-    skipped.hidden=!skippedPaths.length;
-    skippedCount.textContent=" · "+skippedPaths.length;
-    if(skipped.open){
-      const list=skipped.lastChild;
-      for(let i=list.childElementCount;i<skippedPaths.length;i++)
-        list.append(el("li",{},skippedPaths[i]));
+  const unmatched=el("div",{hidden:true});
+  function skippedList(paths){
+    const count=el("span",{}),list=el("ul",{});
+    const node=el("details",{},el("summary",{},label("skipped"),count),list);
+    function update(){
+      node.hidden=!paths.length;
+      count.textContent=" · "+paths.length;
+      if(node.open)for(let i=list.childElementCount;i<paths.length;i++)
+        list.append(el("li",{},paths[i]));
     }
+    node.ontoggle=update;
+    update();
+    return {node,update};
   }
-  skipped.ontoggle=updateSkipped;
+  const skippedPaths=[];
+  const {node:skipped,update:updateSkipped}=skippedList(skippedPaths);
   const excluded=el("details",{hidden:true},el("summary",{},label("excluded")),el("ul",{}));
   const offer=el("div",{hidden:true});
   function resetOffer(){
+    unmatched.hidden=true;
+    unmatched.replaceChildren();
     if(!offer.hidden)flagDraft(panel,dirty||!!files.length);
     offer.hidden=true;
     offer.replaceChildren();
@@ -847,7 +853,18 @@ export function quickAudio(request,t,setupView){
       else accepted.push(entry);
     }
     if(files.length+accepted.length>maxClips)throw Error(q("maxClips",{count:maxClips}));
-    if(!accepted.length&&!rejected.length)throw Error(q("rejected")+" "+next.map(x=>x.path).join(", "));
+    if(!audio.length){
+      // A rejected addition must not alter the previous selection or its report.
+      const total=unsupported.length;
+      const summary=el("span",{},()=>q("selectionCount",{count:0,total}));
+      if(files.length||doc)unmatched.append(el("div",{role:"status"},summary));
+      else note.replaceChildren(summary);
+      unmatched.hidden=false;
+      unmatched.append(skippedList(unsupported.map(entry=>entry.path)).node);
+      if(inspectGame&&!files.length&&!doc)
+        unmatched.append(button(label("inspectGame"),inspectGame));
+      return;
+    }
     const resuming=doc&&doc.rows.length<doc.count;
     if(rejected.length&&!resuming){
       offer.hidden=false;
@@ -1387,7 +1404,7 @@ export function quickAudio(request,t,setupView){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption),note,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,review,heldLines,saveEdited,renderEdited,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption),note,unmatched,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,review,heldLines,saveEdited,renderEdited,result,skipped,assistance,rows);
   panel.ondragover=e=>{
     e.preventDefault();
     if(busy||dirty)e.dataTransfer.dropEffect="none";

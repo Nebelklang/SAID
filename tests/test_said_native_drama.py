@@ -604,8 +604,8 @@ def test_game_batch_without_video(tmp_path, monkeypatch):
                 panel.get_by_role("combobox",name="Ger\u00e4t",exact=True).select_option("vulkan")
                 panel.get_by_role("button",name="Pr\u00fcfen und Ausgabeordner w\u00e4hlen",exact=True).click()
                 if name=="A.wav":
+                    pw.expect(panel.locator("[role=status]")).to_contain_text("Zeile 3")
                     assert not calls
-                    assert "3" in panel.locator("[role=status]").inner_text()
             pw.expect(panel.locator("[role=status]")).to_contain_text("SAID-")
             assert calls==["Hallo","Ja"]
             assert page.evaluate("async()=>{let a=[];for await(let d of (await navigator.storage.getDirectory()).values())for await(let f of d.values())a.push(f.name);return a.sort()}")==["A.wav","B.wav"]

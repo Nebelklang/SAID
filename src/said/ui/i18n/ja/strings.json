@@ -747,6 +747,7 @@
   "quick.cancelAdd": "追加をキャンセル",
   "quick.acceptValid": "対象ファイルのみ使用（{count} 件）",
   "quick.emptyFile": "空のファイル",
+  "quick.inspectGame": "ゲームフォルダーを調べる",
   "quick.unreadable": "ファイルを読み込めません",
   "quick.tooLarge": "5 MiB 超",
   "quick.duplicatePath": "パスが重複",

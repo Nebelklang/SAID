@@ -747,6 +747,7 @@
   "quick.cancelAdd": "추가 취소",
   "quick.acceptValid": "사용 가능한 파일만 선택({count}개)",
   "quick.emptyFile": "빈 파일",
+  "quick.inspectGame": "게임 폴더 검사",
   "quick.unreadable": "파일을 읽을 수 없습니다",
   "quick.tooLarge": "5 MiB 초과",
   "quick.duplicatePath": "중복 경로",

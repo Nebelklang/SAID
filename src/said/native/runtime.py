@@ -138,6 +138,14 @@ def scene_direction(reference, spoken):
         return spoken, {}
     raw = base64.b64decode(reference["pcm"], validate=True)
     plan = {"window_ms": reference.get("window_ms",round(len(raw)/32)), "delivery": "unmeasured"}
+    # A delivery override changes acting, not the available speech window.
+    try:
+        end = speech_end(raw,16000)
+    except ImportError:
+        end = len(raw)//2
+    if end*2 < len(raw):
+        plan["slot_ms"] = plan["window_ms"]
+        plan["window_ms"] = min(plan["window_ms"],round(end/16))
     mode = reference.get("direction","auto")
     if mode in DELIVERY_STYLES:
         return f"[{DELIVERY_STYLES[mode]}] {spoken}", {**plan, "delivery":mode}
@@ -151,14 +159,9 @@ def scene_direction(reference, spoken):
         import numpy as np
         import parselmouth
         from .prosody_transfer import tracks
-        track = tracks(np.frombuffer(raw, "<i2") / 32768., 16000, parselmouth)
+        track = tracks(np.frombuffer(raw, "<i2", count=end) / 32768.,16000,parselmouth)
     except (ImportError, ValueError, RuntimeError):
         return spoken, plan
-    end = speech_end(raw,16000)
-    if end*2 < len(raw):
-        plan["slot_ms"] = plan["window_ms"]
-        plan["window_ms"] = min(plan["window_ms"],round(end/16))
-        track = tracks(np.frombuffer(raw, "<i2", count=end) / 32768.,16000,parselmouth)
     voiced = np.isfinite(track["st"])
     n = len(voiced)
     tail = min(60, n//4)

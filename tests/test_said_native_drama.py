@@ -490,6 +490,24 @@ def test_spoken_comparison_requires_both_meanings():
         assert meaning_anchors.spoken_german(other,draft) == draft
 
 
+@pytest.mark.parametrize("direction",runtime.DIRECTIONS)
+def test_delivery_keeps_original_speech_window(direction,monkeypatch):
+    import base64
+    import sys
+    pytest.importorskip("numpy")
+    # Timing is available even without optional pitch tracking.
+    monkeypatch.setitem(sys.modules,"parselmouth",None)
+    pcm = b"\x10\x04"*16000 + bytes(16000)
+    ref = dict(scene=True,direction=direction,pcm=base64.b64encode(pcm),window_ms=1500)
+    spoken,plan = runtime.scene_direction(ref,"Das Tor ist zu.")
+    assert plan["slot_ms"]==1500 and plan["window_ms"]==1100
+    assert plan["delivery"]==("unmeasured" if direction=="auto" else direction)
+    assert "Das Tor ist zu." in spoken
+    assert runtime.scene_direction(dict(ref,window_ms=900),"Test")[1]["window_ms"]==900
+    short = dict(ref,pcm=base64.b64encode(pcm[:33600]),window_ms=1050)
+    assert runtime.scene_direction(short,"Test")[1]["window_ms"]==1050
+
+
 def test_speech_tail_preserves_whisper_and_short_pauses():
     pytest.importorskip("numpy")
     raw = b"\x10\x04"*16000 + bytes(8000) + b"\x30\0"*1600

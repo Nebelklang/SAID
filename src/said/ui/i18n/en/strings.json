@@ -747,6 +747,7 @@
   "quick.cancelAdd": "Cancel adding files",
   "quick.acceptValid": "Use only eligible files ({count})",
   "quick.emptyFile": "Empty file",
+  "quick.unreadable": "Cannot read file",
   "quick.tooLarge": "Over 5 MiB",
   "quick.duplicatePath": "Duplicate path",
   "quick.maxClips": "Up to {count} clips per batch",

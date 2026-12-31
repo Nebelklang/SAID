@@ -747,6 +747,7 @@
   "quick.cancelAdd": "Hinzufügen abbrechen",
   "quick.acceptValid": "Nur passende Dateien übernehmen ({count})",
   "quick.emptyFile": "Leere Datei",
+  "quick.unreadable": "Datei nicht lesbar",
   "quick.tooLarge": "Über 5 MiB",
   "quick.duplicatePath": "Doppelter Pfad",
   "quick.maxClips": "Höchstens {count} Clips pro Stapel",

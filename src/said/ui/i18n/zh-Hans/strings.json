@@ -747,6 +747,7 @@
   "quick.cancelAdd": "取消添加",
   "quick.acceptValid": "仅使用符合条件的文件（{count} 个）",
   "quick.emptyFile": "空文件",
+  "quick.unreadable": "无法读取文件",
   "quick.tooLarge": "超过 5 MiB",
   "quick.duplicatePath": "路径重复",
   "quick.maxClips": "每批最多 {count} 个片段",

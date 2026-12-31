@@ -747,6 +747,7 @@
   "quick.cancelAdd": "Annulla aggiunta",
   "quick.acceptValid": "Usa solo i file idonei ({count})",
   "quick.emptyFile": "File vuoto",
+  "quick.unreadable": "Impossibile leggere il file",
   "quick.tooLarge": "Oltre 5 MiB",
   "quick.duplicatePath": "Percorso duplicato",
   "quick.maxClips": "Massimo {count} clip per lotto",

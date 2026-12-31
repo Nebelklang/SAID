@@ -10,7 +10,13 @@ async function audioHash(file){
 async function collect(entry,prefix,files){
   const path=prefix+entry.name;
   if(entry.isFile){
-    files.push({path,file:await new Promise((ok,no)=>entry.file(ok,no))});
+    // Unsupported assets need only a path. Opening them may fail on locked game files.
+    const item={path};
+    if(audioPath.test(path)){
+      try{item.file=await new Promise((ok,no)=>entry.file(ok,no));}
+      catch{item.unreadable=true;}
+    }
+    files.push(item);
     return;
   }
   const reader=entry.createReader();
@@ -786,7 +792,19 @@ export function quickAudio(request,t,setupView){
     }
     show();
   }
-  const skipped=el("details",{hidden:true},el("summary",{},label("skipped")),el("ul",{}));
+  const skippedPaths=[];
+  const skippedCount=el("span",{});
+  const skipped=el("details",{hidden:true},el("summary",{},label("skipped"),skippedCount),el("ul",{}));
+  function updateSkipped(){
+    skipped.hidden=!skippedPaths.length;
+    skippedCount.textContent=" · "+skippedPaths.length;
+    if(skipped.open){
+      const list=skipped.lastChild;
+      for(let i=list.childElementCount;i<skippedPaths.length;i++)
+        list.append(el("li",{},skippedPaths[i]));
+    }
+  }
+  skipped.ontoggle=updateSkipped;
   const excluded=el("details",{hidden:true},el("summary",{},label("excluded")),el("ul",{}));
   const offer=el("div",{hidden:true});
   function resetOffer(){
@@ -795,13 +813,16 @@ export function quickAudio(request,t,setupView){
     offer.replaceChildren();
   }
   const exclusionLabels={duplicate:label("duplicatePath"),empty:label("emptyFile"),
-    oversized:label("tooLarge"),unsupported:label("skipped")};
+    oversized:label("tooLarge"),unreadable:label("unreadable"),unsupported:label("skipped")};
   const exclusionCounts={};
   function clearSkipped(){
     for(const key of Object.keys(exclusionLabels))exclusionCounts[key]=0;
+    delete exclusionCounts.unreadable;
     excluded.hidden=true;
     excluded.lastChild.replaceChildren();
-    skipped.hidden=true;
+    skippedPaths.length=0;
+    skipped.open=false;
+    updateSkipped();
     skipped.lastChild.replaceChildren();
   }
   function add(next){
@@ -821,7 +842,7 @@ export function quickAudio(request,t,setupView){
     const accepted=[],rejected=[];
     for(const entry of audio){
       const reason=counts.get(entry.path.toLowerCase())>1?"duplicate":
-        !entry.file.size?"empty":entry.file.size>maxBytes?"oversized":null;
+        entry.unreadable?"unreadable":!entry.file.size?"empty":entry.file.size>maxBytes?"oversized":null;
       if(reason)rejected.push({reason,item:el("li",{},entry.path+" · ",exclusionLabels[reason])});
       else accepted.push(entry);
     }
@@ -889,14 +910,14 @@ export function quickAudio(request,t,setupView){
       excluded.hidden=false;
       excluded.open=true;
       for(const {reason,item} of rejected){
-        exclusionCounts[reason]++;
+        exclusionCounts[reason]=(exclusionCounts[reason]||0)+1;
         excluded.lastChild.append(item);
       }
     }
     if(unsupported.length){
       exclusionCounts.unsupported+=unsupported.length;
-      skipped.hidden=false;
-      for(const entry of unsupported)skipped.lastChild.append(el("li",{},entry.path));
+      for(const entry of unsupported)skippedPaths.push(entry.path);
+      updateSkipped();
     }
     assistance.hidden=setup.hidden=true;
     resetExport();

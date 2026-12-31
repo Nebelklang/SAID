@@ -1018,6 +1018,7 @@ def test_intake_counts_and_legacy_batches(tmp_path):
         return quick.action(server,dict(action="create",count=2,**options))
     counts=dict(empty=1,oversized=2,duplicate=3,unsupported=4)
     for malformed in (None, {}, dict(counts,path="secret.txt"),dict(counts,empty=-1),
+                      dict(counts,unreadable=-1),dict(counts,unreadable=True),
                       dict(counts,empty=True),dict(counts,empty=1.5),dict(counts,empty=2**53)):
         with pytest.raises(ValueError,match="invalid_selection"):
             create(excluded=malformed)
@@ -1026,6 +1027,10 @@ def test_intake_counts_and_legacy_batches(tmp_path):
     key=create(excluded=counts)["id"]
     saved=quick.action(server,dict(action="open",id=key))
     assert saved["intake"]==dict(presented=12,selected=2,excluded=counts)
+    mixed=dict(counts,unreadable=2)
+    key=create(excluded=mixed)["id"]
+    saved=quick.action(server,dict(action="open",id=key))
+    assert saved["intake"]==dict(presented=14,selected=2,excluded=mixed)
 
 
 def test_text_upload_keeps_stage_without_persisting_consent(tmp_path):
@@ -1543,6 +1548,32 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                   Object.defineProperty(e,"dataTransfer",{value:{items:[],files}});
                   panel.dispatchEvent(e);
                 }""",count)
+            # A locked non-audio asset must not abort the rest of a folder drop.
+            panel.evaluate("""panel=>{
+              const other=Array.from({length:1200},(_,i)=>({isFile:true,name:i+".bin",
+                file(ok,no){no(new Error("locked asset"))}}));
+              const pages=[other,[{isFile:true,name:"locked.wav",file(ok,no){no(new Error("locked"))}},
+                {isFile:true,name:"line.wav",
+                file(ok){ok(new File(["a"],this.name))}}],[]];
+              const folder={name:"Game",createReader:()=>({readEntries:ok=>ok(pages.shift())})};
+              const e=new Event("drop",{bubbles:true,cancelable:true});
+              Object.defineProperty(e,"dataTransfer",{value:{items:[{webkitGetAsEntry:()=>folder}],files:[]}});
+              panel.dispatchEvent(e);
+            }""")
+            locked=panel.get_by_text("Game/locked.wav · Datei nicht lesbar",exact=True)
+            pw.expect(locked).to_be_visible()
+            pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_disabled()
+            panel.get_by_role("button",name="Nur passende Dateien übernehmen (1)").press("Enter")
+            pw.expect(locked).to_be_visible()
+            pw.expect(panel.locator("output")).to_contain_text("1 · Game/line.wav")
+            ignored=panel.locator("details").filter(has=page.locator("summary",has_text="Nicht importiert"))
+            pw.expect(ignored.locator("summary")).to_contain_text("1200")
+            pw.expect(ignored.locator("li")).to_have_count(0)
+            ignored.locator("summary").press("Enter")
+            pw.expect(ignored.locator("li").last).to_have_text("Game/1199.bin")
+            pw.expect(ignored.locator("summary")).to_be_focused()
+            panel.get_by_role("button",name="Auswahl leeren",exact=True).press("Enter")
+            pw.expect(ignored.locator("li")).to_have_count(0)
             drop_many(quick.MAX_CLIPS+1)
             pw.expect(panel.locator("output")).to_contain_text(f"Höchstens {quick.MAX_CLIPS}")
             drop_many(1548)

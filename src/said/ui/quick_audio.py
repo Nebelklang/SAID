@@ -40,7 +40,7 @@ def clip_path(value):
 
 def selection_counts(excluded, count):
     # The browser reports counts only. Never persist rejected paths or contents.
-    if (not isinstance(excluded,dict) or set(excluded)!={"duplicate","empty","oversized","unsupported"}
+    if (not isinstance(excluded,dict) or set(excluded)-{"unreadable"}!={"duplicate","empty","oversized","unsupported"}
             or any(type(n) is not int or n<0 for n in excluded.values())
             or sum(excluded.values())+count > 2**53-1):
         raise ValueError("invalid_selection")

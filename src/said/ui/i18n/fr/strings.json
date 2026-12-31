@@ -747,6 +747,7 @@
   "quick.cancelAdd": "Annuler l’ajout",
   "quick.acceptValid": "Garder les fichiers admissibles ({count})",
   "quick.emptyFile": "Fichier vide",
+  "quick.unreadable": "Impossible de lire le fichier",
   "quick.tooLarge": "Plus de 5 Mio",
   "quick.duplicatePath": "Chemin en double",
   "quick.maxClips": "{count} extraits maximum par lot",

@@ -748,6 +748,8 @@
   "quick.acceptValid": "仅使用符合条件的文件（{count} 个）",
   "quick.emptyFile": "空文件",
   "quick.inspectGame": "检查游戏文件夹",
+  "quick.invalidPath": "路径无效",
+  "quick.folderReadError": "无法完整读取文件夹。选择未更改。请检查访问权限后重新拖放。",
   "quick.unreadable": "无法读取文件",
   "quick.tooLarge": "超过 5 MiB",
   "quick.duplicatePath": "路径重复",

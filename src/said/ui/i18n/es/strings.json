@@ -748,6 +748,8 @@
   "quick.acceptValid": "Usar solo archivos aptos ({count})",
   "quick.emptyFile": "Archivo vacío",
   "quick.inspectGame": "Examinar carpeta del juego",
+  "quick.invalidPath": "Ruta no válida",
+  "quick.folderReadError": "No se pudo leer toda la carpeta. La selección no ha cambiado. Comprueba los permisos y vuelve a arrastrarla.",
   "quick.unreadable": "No se puede leer el archivo",
   "quick.tooLarge": "Más de 5 MiB",
   "quick.duplicatePath": "Ruta duplicada",

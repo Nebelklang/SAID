@@ -7,6 +7,7 @@ async function audioHash(bytes){
   return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
 }
 
+class FolderReadError extends Error {}
 async function collect(entry,prefix,files){
   const path=prefix+entry.name;
   if(entry.isFile){
@@ -19,9 +20,13 @@ async function collect(entry,prefix,files){
     files.push(item);
     return;
   }
-  const reader=entry.createReader();
+  let reader;
   for(;;){
-    const page=await new Promise((ok,no)=>reader.readEntries(ok,no));
+    let page;
+    try{
+      reader??=entry.createReader();
+      page=await new Promise((ok,no)=>reader.readEntries(ok,no));
+    }catch{throw new FolderReadError(path);}
     if(!page.length)return;
     for(const child of page)await collect(child,path+"/",files);
   }
@@ -724,7 +729,27 @@ export function quickAudio(request,t,setupView,inspectGame){
       if(doc){
         await refreshUpload(selection);
       }else{
-        doc=await api({action:"create",count:files.length,text_stage:scan?"transcribe":textOnly?"translate":undefined,selection,excluded:exclusionCounts,backend:device.value,locale:language.value,folder_roles:folderRoles.checked,folder_voice:folderVoice.checked});
+        try{
+          doc=await api({action:"create",count:files.length,text_stage:scan?"transcribe":textOnly?"translate":undefined,selection,excluded:exclusionCounts,backend:device.value,locale:language.value,folder_roles:folderRoles.checked,folder_voice:folderVoice.checked});
+        }catch(error){
+          const {invalid,duplicates}=error.body||{};
+          if(!Array.isArray(invalid)||!Array.isArray(duplicates))throw error;
+          const conflicts=new Map();
+          for(const [indices,reason] of [[invalid,"invalid_path"],[duplicates,"duplicate"]]){
+            for(const i of indices){
+              if(!Number.isInteger(i)||i<0||i>=files.length||conflicts.has(i))throw error;
+              conflicts.set(i,reason);
+            }
+          }
+          if(!conflicts.size)throw error;
+          const valid=files.filter((entry,i)=>{
+            if(!conflicts.has(i))return true;
+            rejected.push(rejection(entry.path,conflicts.get(i)));
+            return false;
+          });
+          reviewSelection(valid,[],rejected,true,scan?transcribe:textOnly?translate:start);
+          return;
+        }
         projects.add(new Option(selection[0].path+" · 0/"+doc.count+" · "+doc.id.slice(0,6),doc.id,true,true));
         updateFolderOptions();
       }
@@ -842,12 +867,13 @@ export function quickAudio(request,t,setupView,inspectGame){
     offer.hidden=true;
     offer.replaceChildren();
   }
-  const exclusionLabels={duplicate:label("duplicatePath"),empty:label("emptyFile"),
+  const exclusionLabels={invalid_path:label("invalidPath"),duplicate:label("duplicatePath"),empty:label("emptyFile"),
     oversized:label("tooLarge"),unreadable:label("unreadable"),unsupported:label("skipped")};
   const exclusionCounts={};
   function clearSkipped(){
     for(const key of Object.keys(exclusionLabels))exclusionCounts[key]=0;
     delete exclusionCounts.unreadable;
+    delete exclusionCounts.invalid_path;
     excluded.hidden=true;
     excluded.lastChild.replaceChildren();
     skippedPaths.length=0;
@@ -1399,7 +1425,13 @@ export function quickAudio(request,t,setupView,inspectGame){
     if(busy)return;
     busy=true;panel.disabled=true;
     try{return await task();}
-    catch(error){note.textContent=error.message||q("failed");}
+    catch(error){
+      if(error instanceof FolderReadError){
+        if(files.length)showSelection();
+        else note.replaceChildren();
+        note.prepend(el("div",{},label("folderReadError")," · ",error.message));
+      }else note.textContent=error.message||q("failed");
+    }
     finally{
       recent.hidden=!hasRecent||!!doc||!!files.length||dirty||!offer.hidden;
       if(!files.length)fileList.hidden=true;
@@ -1486,12 +1518,22 @@ export function quickAudio(request,t,setupView,inspectGame){
   panel.ondrop=e=>{
     e.preventDefault();
     if(dirty||busy)return;
-    const entries=Array.from(e.dataTransfer.items,i=>i.webkitGetAsEntry?.());
-    const fallback=Array.from(e.dataTransfer.files);
     run(async()=>{
+      // Capture every handle before the first await. Browsers revoke drop access afterwards.
+      const items=Array.from(e.dataTransfer.items||[]).filter(item=>item.kind!=="string");
+      const fallback=Array.from(e.dataTransfer.files);
+      const sources=items.length?items.map((item,index)=>{
+        const entry=item.webkitGetAsEntry?.();
+        if(entry)return {entry};
+        const file=item.getAsFile?.()||(fallback.length===items.length&&fallback[index]);
+        if(!file)throw Error(q("unreadable"));
+        return {file};
+      }):fallback.map(file=>({file}));
       const next=[];
-      if(entries.length&&entries.every(Boolean))for(const entry of entries)await collect(entry,"",next);
-      else for(const file of fallback)next.push({file,path:file.name});
+      for(const {entry,file} of sources){
+        if(entry)await collect(entry,"",next);
+        else next.push({file,path:file.name});
+      }
       add(next);
     });
   };

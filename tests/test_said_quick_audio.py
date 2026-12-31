@@ -1587,23 +1587,75 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
                 file(ok){ok(new File(["a"],this.name))}}],[]];
               const folder={name:"Game",createReader:()=>({readEntries:ok=>ok(pages.shift())})};
               const e=new Event("drop",{bubbles:true,cancelable:true});
-              Object.defineProperty(e,"dataTransfer",{value:{items:[{webkitGetAsEntry:()=>folder}],files:[]}});
+              Object.defineProperty(e,"dataTransfer",{value:{items:[
+                {kind:"string",webkitGetAsEntry:()=>null},
+                {kind:"file",webkitGetAsEntry:()=>folder},
+                {kind:"file",webkitGetAsEntry:()=>null,getAsFile:()=>new File(["x"],"loose.wav")}
+              ],files:[]}});
               panel.dispatchEvent(e);
             }""")
             locked=panel.get_by_text("Game/locked.wav · Datei nicht lesbar",exact=True)
             pw.expect(locked).to_be_visible()
             pw.expect(panel.get_by_text("Stapel starten",exact=True)).to_be_disabled()
-            panel.get_by_role("button",name="Nur passende Dateien übernehmen (1)").press("Enter")
+            panel.get_by_role("button",name="Nur passende Dateien übernehmen (2)").press("Enter")
             pw.expect(locked).to_be_visible()
-            pw.expect(panel.locator("output")).to_contain_text("1 · Game/line.wav")
+            pw.expect(panel.locator("output")).to_contain_text("2 · Game/line.wav, loose.wav")
             ignored=panel.locator("details").filter(has=page.locator("summary",has_text="Nicht importiert"))
             pw.expect(ignored.locator("summary")).to_contain_text("1200")
             pw.expect(ignored.locator("li")).to_have_count(0)
             ignored.locator("summary").press("Enter")
             pw.expect(ignored.locator("li").last).to_have_text("Game/1199.bin")
             pw.expect(ignored.locator("summary")).to_be_focused()
+            # A missing handle must not silently select a subset or clear an earlier drop.
+            panel.evaluate("""panel=>{
+              const e=new Event("drop",{bubbles:true,cancelable:true});
+              const file=new File(["x"],"orphan.wav");
+              Object.defineProperty(e,"dataTransfer",{value:{items:[
+                {kind:"file",getAsFile:()=>file},{kind:"file",getAsFile:()=>null}
+              ],files:[file]}});
+              panel.dispatchEvent(e);
+            }""")
+            pw.expect(panel.locator("output")).to_contain_text("Datei nicht lesbar")
+            # A reader may fail after returning part of a nested directory.
+            for failure in ("create","page"):
+                panel.evaluate("""(panel,failure)=>{
+                  const e=new Event("drop",{bubbles:true,cancelable:true});
+                  const partial={isFile:true,name:"partial.wav",file(ok){ok(new File(["x"],this.name))}};
+                  const nested={name:"Locked-"+failure,createReader(){
+                    if(failure==="create")throw Error("private browser detail");
+                    let first=true;
+                    return {readEntries(ok,no){
+                      if(first){first=false;ok([partial]);}
+                      else no(Error("private browser detail"));
+                    }};
+                  }};
+                  const pages=[[partial,nested],[]];
+                  const root={name:"Game",createReader:()=>({readEntries:ok=>ok(pages.shift())})};
+                  Object.defineProperty(e,"dataTransfer",{value:{items:[
+                    {kind:"file",webkitGetAsEntry:()=>root}],files:[]}});
+                  panel.dispatchEvent(e);
+                }""",failure)
+                output=panel.locator("output")
+                pw.expect(output).to_contain_text("Game/Locked-"+failure)
+                pw.expect(output).to_contain_text("2 · Game/line.wav, loose.wav")
+                pw.expect(output).not_to_contain_text("partial.wav")
+                pw.expect(output).not_to_contain_text("private browser detail")
+            pw.expect(locked).to_be_visible()
+            pw.expect(ignored.locator("summary")).to_contain_text("1200")
+            pw.expect(panel.get_by_role("button",name="Stapel starten",exact=True)).to_be_enabled()
             panel.get_by_role("button",name="Auswahl leeren",exact=True).press("Enter")
             pw.expect(ignored.locator("li")).to_have_count(0)
+            with page.expect_file_chooser() as picker:
+                panel.get_by_role("button",name="Dateien",exact=True).click()
+            picker.value.set_files([dict(name=n,mimeType="audio/wav",buffer=b"x")
+                                    for n in ("NUL.wav","Straße.wav","Strasse.wav","valid.wav")])
+            panel.get_by_role("button",name="Stapel starten",exact=True).press("Enter")
+            valid_only=panel.get_by_role("button",name="Nur passende Dateien übernehmen (1)")
+            pw.expect(valid_only).to_be_visible()
+            valid_only.press("Enter")
+            pw.expect(panel.locator("output")).to_contain_text("1 · valid.wav")
+            pw.expect(panel.get_by_text("NUL.wav · Ungültiger Pfad",exact=True)).to_be_visible()
+            panel.get_by_role("button",name="Auswahl leeren",exact=True).press("Enter")
             drop_many(quick.MAX_CLIPS+1)
             pw.expect(panel.locator("output")).to_contain_text(f"Höchstens {quick.MAX_CLIPS}")
             drop_many(1548)
@@ -3357,3 +3409,18 @@ def test_rejected_passage_only_stops_one_line(tmp_path,monkeypatch,tokens):
     monkeypatch.setattr(print_workspace,"_translation_path",lambda:None)
     assert run(doc["revision"])=="paused"
     assert call("open",id=key)["rows"][0]["issue"]=="translation"
+
+
+def test_path_conflicts_report_all_indices_before_creation(tmp_path):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path))
+    handler=SimpleNamespace(server=server,json=lambda body,status:(body,status))
+    names=["NUL.wav","Straße.wav","Strasse.wav","valid.wav","../bad.wav"]
+    selection=[dict(path=name,source_hash="a"*64) for name in names]
+    body,status=quick.handle(handler,dict(action="create",count=len(names),selection=selection))
+    assert status==409
+    assert body==dict(error="invalid_path",invalid=[0,4],duplicates=[1,2])
+    assert not quick.action(server,dict(action="list"))["ids"]
+    counts=dict(empty=0,oversized=0,duplicate=2,unsupported=0,invalid_path=2)
+    doc=quick.action(server,dict(action="create",count=1,selection=selection[3:4],excluded=counts))
+    assert doc["intake"]["presented"]==5
+    assert all(name not in str(doc) for name in names if name!="valid.wav")

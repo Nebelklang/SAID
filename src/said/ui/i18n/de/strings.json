@@ -748,6 +748,8 @@
   "quick.acceptValid": "Nur passende Dateien übernehmen ({count})",
   "quick.emptyFile": "Leere Datei",
   "quick.inspectGame": "Spielordner prüfen",
+  "quick.invalidPath": "Ungültiger Pfad",
+  "quick.folderReadError": "Ordner nicht vollständig lesbar. Auswahl unverändert. Zugriffsrechte prüfen und erneut ablegen.",
   "quick.unreadable": "Datei nicht lesbar",
   "quick.tooLarge": "Über 5 MiB",
   "quick.duplicatePath": "Doppelter Pfad",

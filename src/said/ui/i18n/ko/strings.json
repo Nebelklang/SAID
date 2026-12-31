@@ -748,6 +748,8 @@
   "quick.acceptValid": "사용 가능한 파일만 선택({count}개)",
   "quick.emptyFile": "빈 파일",
   "quick.inspectGame": "게임 폴더 검사",
+  "quick.invalidPath": "잘못된 경로",
+  "quick.folderReadError": "폴더를 모두 읽지 못했습니다. 선택은 유지됩니다. 접근 권한을 확인하고 다시 놓으세요.",
   "quick.unreadable": "파일을 읽을 수 없습니다",
   "quick.tooLarge": "5 MiB 초과",
   "quick.duplicatePath": "중복 경로",

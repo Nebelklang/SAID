@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a53** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a54** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -214,7 +214,11 @@ Each selected clip has one primary status. A rendered take can still need
 review. Only a verified export of this revision in the current view populates
 `verified_export`. After reopening, export again to verify the existing files.
 The report’s `intake` section counts files in accepted selections before
-upload. It separates duplicate paths, empty files, oversized files, unreadable
+upload. If the browser cannot finish reading a folder, SAID names that
+folder and keeps your previous selection. Check access and drop it again.
+At startup, review any invalid paths and name collisions before accepting
+the remaining clips. The report counts invalid paths separately from
+duplicate paths, empty files, oversized files, unreadable
 entries and other formats from the selected clips. When you drop a folder,
 SAID skips non-audio files by name. If the browser cannot open an audio
 entry, check its path before choosing to continue with the readable clips.

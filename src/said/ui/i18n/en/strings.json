@@ -748,6 +748,8 @@
   "quick.acceptValid": "Use only eligible files ({count})",
   "quick.emptyFile": "Empty file",
   "quick.inspectGame": "Inspect game folder",
+  "quick.invalidPath": "Invalid path",
+  "quick.folderReadError": "Could not read the entire folder. Selection unchanged. Check access and drop it again.",
   "quick.unreadable": "Cannot read file",
   "quick.tooLarge": "Over 5 MiB",
   "quick.duplicatePath": "Duplicate path",

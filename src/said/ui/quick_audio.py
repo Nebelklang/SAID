@@ -40,27 +40,41 @@ def clip_path(value):
 
 def selection_counts(excluded, count):
     # The browser reports counts only. Never persist rejected paths or contents.
-    if (not isinstance(excluded,dict) or set(excluded)-{"unreadable"}!={"duplicate","empty","oversized","unsupported"}
+    if (not isinstance(excluded,dict) or set(excluded)-{"unreadable","invalid_path"}!={"duplicate","empty","oversized","unsupported"}
             or any(type(n) is not int or n<0 for n in excluded.values())
             or sum(excluded.values())+count > 2**53-1):
         raise ValueError("invalid_selection")
     return dict(presented=count+sum(excluded.values()),selected=count,excluded=excluded)
 
 
+class SelectionConflict(ValueError):
+    def __init__(self, invalid, duplicates):
+        super().__init__("invalid_path" if invalid else "duplicate")
+        self.invalid = invalid
+        self.duplicates = sorted(duplicates)
+
+
 def selection_plan(entries, count):
     if not isinstance(entries,list) or len(entries)!=count:
         raise ValueError("invalid_selection")
-    seen=set()
-    for entry in entries:
+    seen, invalid, duplicates = {}, [], set()
+    for index,entry in enumerate(entries):
         if not isinstance(entry,dict) or set(entry)!={"path","source_hash"}:
             raise ValueError("invalid_selection")
-        name=clip_path(entry["path"]).casefold()
         digest=entry["source_hash"]
         if not isinstance(digest,str) or not re.fullmatch("[0-9a-f]{64}",digest):
             raise ValueError("invalid_selection")
+        try:
+            name=clip_path(entry["path"]).casefold()
+        except ValueError:
+            invalid.append(index)
+            continue
         if name in seen:
-            raise ValueError("duplicate")
-        seen.add(name)
+            duplicates.update((seen[name],index))
+        else:
+            seen[name]=index
+    if invalid or duplicates:
+        raise SelectionConflict(invalid,duplicates)
     return entries
 
 
@@ -1070,6 +1084,8 @@ def action(server, data):
 def handle(handler, data):
     try:
         result = action(handler.server,data)
+    except SelectionConflict as exc:
+        return handler.json(dict(error=str(exc),invalid=exc.invalid,duplicates=exc.duplicates),409)
     except SheetError as exc:
         return handler.json({"error":error_code(exc),"line":exc.line},409)
     except (KeyError,ValueError,TypeError,OSError,JobLockedError,subprocess.SubprocessError) as exc:

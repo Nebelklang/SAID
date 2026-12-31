@@ -748,6 +748,8 @@
   "quick.acceptValid": "Usar apenas arquivos válidos ({count})",
   "quick.emptyFile": "Arquivo vazio",
   "quick.inspectGame": "Examinar pasta do jogo",
+  "quick.invalidPath": "Caminho inválido",
+  "quick.folderReadError": "Não foi possível ler toda a pasta. A seleção não mudou. Verifique as permissões e arraste a pasta novamente.",
   "quick.unreadable": "Não foi possível ler o arquivo",
   "quick.tooLarge": "Mais de 5 MiB",
   "quick.duplicatePath": "Caminho duplicado",

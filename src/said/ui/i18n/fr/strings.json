@@ -748,6 +748,8 @@
   "quick.acceptValid": "Garder les fichiers admissibles ({count})",
   "quick.emptyFile": "Fichier vide",
   "quick.inspectGame": "Examiner le dossier du jeu",
+  "quick.invalidPath": "Chemin non valide",
+  "quick.folderReadError": "Lecture du dossier incomplète. Sélection inchangée. Vérifiez les droits et déposez à nouveau le dossier.",
   "quick.unreadable": "Impossible de lire le fichier",
   "quick.tooLarge": "Plus de 5 Mio",
   "quick.duplicatePath": "Chemin en double",

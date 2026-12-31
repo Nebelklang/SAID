@@ -748,6 +748,8 @@
   "quick.acceptValid": "対象ファイルのみ使用（{count} 件）",
   "quick.emptyFile": "空のファイル",
   "quick.inspectGame": "ゲームフォルダーを調べる",
+  "quick.invalidPath": "無効なパス",
+  "quick.folderReadError": "フォルダー全体を読み取れませんでした。選択は変更されていません。アクセス権を確認してもう一度ドロップしてください。",
   "quick.unreadable": "ファイルを読み込めません",
   "quick.tooLarge": "5 MiB 超",
   "quick.duplicatePath": "パスが重複",

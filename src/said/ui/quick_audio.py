@@ -169,7 +169,7 @@ def wav_path(name):
     return name if name.lower().endswith(".wav") else name+".wav"
 
 
-def export_batch(folder, doc, *, partial_count=None):
+def export_batch(folder, doc, *, partial_count=None, verify_only=False, allow_missing=False):
     rows, revision = doc["rows"], doc["revision"]
     if (type(revision) is not int or revision < 0 or len(rows) != doc["count"]
             or not 1 <= len(rows) <= MAX_CLIPS):
@@ -193,7 +193,8 @@ def export_batch(folder, doc, *, partial_count=None):
                 or not re.fullmatch(r"[0-9]{1,18}",parts[1]) or int(parts[1])>=revision):
             raise ValueError("stale")
     parent = local_path(folder,"Exports")
-    parent.mkdir(exist_ok=True)
+    if not verify_only:
+        parent.mkdir(exist_ok=True)
     prefix = "DE-partial" if partial_count is not None else "DE"
     target = local_path(parent,f"{prefix}-{revision}")
     def verify(directory):
@@ -211,7 +212,11 @@ def export_batch(folder, doc, *, partial_count=None):
             data = read_stable_bytes(local_path(directory,name),limit=16*1024**2)
             if hashlib.sha256(data).hexdigest()!=row["take_hash"]:
                 raise ValueError("export_changed")
-    if target.exists():
+    if verify_only and allow_missing and not target.exists():
+        return {"revision":revision,"missing":True}
+    if verify_only and not target.is_dir():
+        raise ValueError("export_changed")
+    if verify_only or target.exists():
         verify(target)
     else:
         size = sum(local_path(folder,row["take_file"]).stat().st_size for row in rows)
@@ -980,6 +985,8 @@ def action(server, data):
     with project_lock(folder,"quick-audio",write_status=False):
         doc = json.loads(path.read_bytes())
         rows = doc["rows"]
+        if op == "revision":
+            return {"id":key,"revision":doc["revision"]}
         if op == "open":
             return doc
         if batch and threading.current_thread() is not batch.worker:
@@ -989,6 +996,12 @@ def action(server, data):
         linked = []
         if data.get("revision") != doc["revision"]:
             raise ValueError("stale")
+        if op == "verify_export":
+            count = data.get("count")
+            if type(count) is not int:
+                raise ValueError("incomplete")
+            return export_batch(folder,doc,partial_count=None if count==doc["count"] else count,
+                                verify_only=True,allow_missing=data.get("allow_missing") is True)
         if op == "export_partial":
             if type(data.get("count")) is not int:
                 raise ValueError("incomplete")

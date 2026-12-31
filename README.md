@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a61** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a62** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -247,8 +247,14 @@ pending uploads. **Save report as JSON** records relative clip paths, hashes,
 detected languages and review flags. It excludes transcripts and audio.
 Keep this file private if names or folder structure identify your material.
 Each selected clip has one primary status. A rendered take can still need
-review. Only a verified export of this revision in the current view populates
-`verified_export`. After reopening, export again to verify the existing files.
+review. Choose a filename under a status to open that clip. For a group
+of clips, select a path from the list.
+
+Saving a report checks the current revision's export folder and WAV hashes,
+even after reopening the project. The check never creates or replaces files.
+Only a matching full export populates `verified_export`. If a previously
+verified export changes while the project is open, saving stops. Restore
+the files or reopen the project to report the current state.
 The report’s `intake` section counts files in accepted selections before
 upload. If the browser cannot finish reading a folder, SAID names that
 folder and keeps your previous selection. Check access and drop it again.

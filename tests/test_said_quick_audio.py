@@ -2355,6 +2355,9 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(first_voice.locator("option[value='2']")).to_have_count(1)
             assert not any(key in r for r in partial["clips"] for key in ("source","target","take_file","source_file"))
             pw.expect(report).to_contain_text("1 · Audio und FFmpeg prüfen")
+            report.get_by_role("button",name="bad.wav",exact=True).press("Enter")
+            pw.expect(panel.locator("summary:focus")).to_contain_text("bad.wav")
+            panel.locator("summary:focus").press("Enter")
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             projects.select_option(broken_id)
@@ -2375,6 +2378,44 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert receipt["verified_export"] is None
             assert [r["exported_path"] for r in receipt["clips"]]==["a.wav",None,"c.wav"]
             assert receipt["verified_partial_export"]=={"count":2,"revision":before["revision"]}
+            page.reload()
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            projects.select_option(broken_id)
+            pw.expect(report).to_be_visible()
+            assert download_report()==receipt
+            changed=part_dir/"a.wav"
+            original_take=changed.read_bytes()
+            unexpected=[]
+            def track_download(download):
+                unexpected.append(download)
+            page.on("download",track_download)
+            finish_read=threading.Event()
+            stable_read=quick.read_stable_bytes
+            def unavailable(path,**kwargs):
+                if path==changed:
+                    finish_read.wait(15)
+                    raise PermissionError()
+                return stable_read(path,**kwargs)
+            with monkeypatch.context() as delayed:
+                delayed.setattr(quick,"read_stable_bytes",unavailable)
+                save=report.get_by_role("button",name="Bericht als JSON speichern")
+                save.press("Enter")
+                try:
+                    pw.expect(report).to_contain_text("Dateien werden geprüft")
+                    pw.expect(save).to_be_disabled()
+                finally:
+                    finish_read.set()
+                pw.expect(panel).to_contain_text("Export fehlgeschlagen")
+                pw.expect(report).not_to_contain_text("Dateien werden geprüft")
+                pw.expect(save).to_be_enabled()
+                assert not unexpected
+            changed.write_bytes(b"edited externally")
+            report.get_by_role("button",name="Bericht als JSON speichern").press("Enter")
+            pw.expect(panel).to_contain_text("Der Ausgabeordner wurde verändert")
+            page.remove_listener("download",track_download)
+            assert not unexpected and changed.read_bytes()==b"edited externally"
+            changed.write_bytes(original_take)
+            assert download_report()==receipt
             assert quick.action(server,dict(action="open",id=broken_id))==before
             broken = panel.locator("details").filter(has=page.locator("summary").filter(has_text="bad.wav"))
             broken.locator("summary").press("Enter")
@@ -2403,6 +2444,11 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert Path(output.text_content())!=part_dir
             assert {p.name for p in part_dir.iterdir()}=={"a.wav","c.wav"}
             assert complete["clips"][1]["original_hash"]==partial["clips"][1]["source_hash"]
+            page.reload()
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            projects.select_option(broken_id)
+            pw.expect(report).to_be_visible()
+            assert download_report()==complete
             altered = Path(output.text_content())/"bad.wav"
             altered.write_bytes(b"edited outside")
             panel.get_by_role("button",name="Aktuelle Aufnahmen exportieren").press("Enter")
@@ -2571,7 +2617,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             page.set_viewport_size({"width":390,"height":844})
             assert comparison.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
             def changed_batch(route):
-                assert route.request.post_data_json=={"action":"open","id":radio_id}
+                assert route.request.post_data_json=={"action":"revision","id":radio_id}
                 response=route.fetch()
                 current=response.json()
                 current["revision"]+=1
@@ -2650,6 +2696,13 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(panel.locator("output")).to_contain_text("Transkript vorhanden · 2 / 3",timeout=15000)
             analysis=download_report()
             assert analysis["by_status"]=={"transcribed":2,"audio_error":1}
+            jump_menu=report.get_by_role("combobox",name="2 · Transkript vorhanden")
+            expected_paths=[c["path"] for c in analysis["clips"] if c["status"]=="transcribed"]
+            assert jump_menu.locator("option").all_text_contents()[1:]==expected_paths
+            jump_menu.select_option(index=2)
+            pw.expect(panel.locator("summary:focus")).to_contain_text(expected_paths[1])
+            pw.expect(jump_menu).to_have_value("")
+            panel.locator("summary:focus").press("Enter")
             assert analysis["review"]==1 and analysis["transcripts"]==2
             assert analysis["takes"]==0 and analysis["verified_export"] is None
             assert "Bridge" not in json.dumps(analysis)
@@ -3184,6 +3237,7 @@ def test_partial_export_is_explicit_and_verified(tmp_path):
         quick.store(root/relative,raw)
         row.update(take=True,take_file=relative,take_hash=hashlib.sha256(raw).hexdigest())
     quick.write_receipt(root/"project.json",doc)
+    assert export("revision")=={"id":key,"revision":3}
     for params in ({},{"count":None},{"count":True},{"count":0},{"count":3},{"count":4}):
         with pytest.raises(ValueError,match="incomplete"):
             export(**params)
@@ -3192,8 +3246,18 @@ def test_partial_export_is_explicit_and_verified(tmp_path):
     with pytest.raises(ValueError,match="incomplete"):
         export("export",count=2)
     assert not (root/"Exports").exists()
+    with pytest.raises(ValueError,match="export_changed"):
+        export("verify_export",count=2)
+    assert not (root/"Exports").exists()
     result = export(count=2)
-    assert result==export(count=2)
+    assert result==export(count=2)==export("verify_export",count=2)
+    wav=Path(result["folder"])/"A/a.wav"
+    original=wav.read_bytes()
+    wav.write_bytes(b"changed")
+    with pytest.raises(ValueError,match="export_changed"):
+        export("verify_export",count=2)
+    assert wav.read_bytes()==b"changed"
+    wav.write_bytes(original)
     assert result["paths"]==["A/a.wav","B/a.mp3.wav"]
     folder=Path(result["folder"])
     assert folder==root/"Exports"/"DE-partial-3"

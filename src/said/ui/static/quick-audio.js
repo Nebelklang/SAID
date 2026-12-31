@@ -147,7 +147,9 @@ export function quickAudio(request,t,setupView,inspectGame){
     return doc.transcribe_only&&issue==="speech_setup"?transcribe:start;
   }
   function configure(issue,row){
-    if(!setup.childElementCount)setup.append(setupView(savedModel));
+    if(!setup.childElementCount)setup.append(setupView(savedModel,()=>
+      !setup.hidden&&pendingSetup?.issue==="model_not_ready"&&pendingSetup.doc===doc&&
+      pendingSetup.revision===doc.revision&&!busy&&!dirty?pendingSetup:null));
     setup.hidden=issue?false:!setup.hidden;
     const fixedLanguage=row&&parakeetLanguages.has(pendingCheck(row)?"de":row.source_locale||language.value);
     pendingSetup=issue?{issue,doc,revision:doc.revision,backend:device.value,locale:language.value,fixedLanguage}:null;
@@ -155,19 +157,23 @@ export function quickAudio(request,t,setupView,inspectGame){
     const key=needs[issue];
     setup.scrollIntoView({block:"start"});
     if(!key)return;
+    const origin=document.activeElement,waiting=pendingSetup;
     function reveal(){
+      if(setup.hidden||!setup.isConnected||pendingSetup!==waiting||document.activeElement!==origin)return true;
       const target=setup.querySelector('[data-quick-model="'+key+'"]');
-      if(!target||setup.hidden)return false;
+      const control=target?.querySelector("summary,input");
+      if(!control||control.matches(":disabled"))return false;
       for(let node=target;node&&node!==setup;node=node.parentElement){
         if(node.tagName==="DETAILS")node.open=true;
       }
-      target.scrollIntoView({block:"start"});
-      target.querySelector("summary,input")?.focus({preventScroll:true});
+      if(!control.getClientRects().length)return false;
+      control.focus({preventScroll:true});
+      control.scrollIntoView({block:"center"});
       return true;
     }
     if(!reveal()){
-      const observer=new MutationObserver(()=>{if(reveal()||setup.hidden)observer.disconnect();});
-      observer.observe(setup,{childList:true,subtree:true});
+      const observer=new MutationObserver(()=>{if(reveal())observer.disconnect();});
+      observer.observe(setup,{childList:true,subtree:true,attributes:true,attributeFilter:["disabled","hidden"]});
       setTimeout(()=>observer.disconnect(),30000);
     }
   }

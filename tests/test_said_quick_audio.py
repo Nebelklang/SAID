@@ -3244,8 +3244,11 @@ def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
             raise ValueError("speech_setup")
         return ("Hallo","de") if language=="auto" else "Hallo"
     monkeypatch.setattr(quick,"recognize_recording",recognize)
-    monkeypatch.setattr(quick,"render_preview",lambda *a:(
-        dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+    def render(*args):
+        if not setup.saved_digest:
+            return dict(error="model_not_ready"),409
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"render_preview",render)
     with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
         server.disc=DiscSession(None,tmp_path)
         server.disc.picker=True
@@ -3274,6 +3277,8 @@ def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
             pw.expect(card).to_contain_text("missing Python packages")
             assert not setup.downloads.rows and setup.drama_install["state"]=="idle"
             entry=card.locator("input").first
+            pw.expect(entry).to_be_focused()
+            pw.expect(entry).to_be_in_viewport()
             save=page.locator(".model-setup button[type=submit].primary").first
             with page.expect_response(lambda r:r.url.endswith("/api/model-setup") and r.request.method=="POST") as response:
                 save.click()
@@ -3303,6 +3308,17 @@ def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
             pw.expect(card).to_contain_text("missing Python packages")
             assert calls==["auto"] and not setup.downloads.rows
             packages.update(("faster_whisper","ctranslate2"))
+            save.click()
+            panel.get_by_text("Set up and resume after saving",exact=True).click()
+            model=tmp_path/"voice.gguf"
+            field=drama.locator("input").first
+            pw.expect(field).to_be_focused()
+            model.write_bytes(b"invalid!")
+            field.fill(str(model))
+            save.click()
+            pw.expect(drama).to_contain_text("Check incomplete")
+            assert not setup.saved_digest and not setup.settings["drama3"]["existing"]
+            model.write_bytes(b"GGUF0000")
             save.click()
             pw.expect(panel.locator("code")).to_contain_text("Exports",timeout=12000)
             assert calls==["auto","auto","de"]

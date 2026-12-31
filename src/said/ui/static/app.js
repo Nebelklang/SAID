@@ -867,7 +867,7 @@ addEventListener("beforeunload",event=>{
 function appendQuickAudio(){
   if(!canUseQuickAudio())return;
   if(!audioBatch?.hasWork()){
-    audioBatch=quickAudio(request,t,onSaved=>modelSetupView({t,request,session,onSaved,quickAudio:true}),
+    audioBatch=quickAudio(request,t,(onSaved,dramaRequest)=>modelSetupView({t,request,session,onSaved,dramaRequest,quickAudio:true}),
       session.browser_projects?()=>prepareWork({medium:"game",startOnly:true,focusFolder:true}):null);
   }else{
     localize(audioBatch);

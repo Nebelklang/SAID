@@ -580,7 +580,7 @@ export function speechPanel(l,render,input=null){
   return panel;
 }
 
-export function modelSetupView({t, request, session, demo, onSaved, quickAudio=false}) {
+export function modelSetupView({t, request, session, demo, onSaved, dramaRequest, quickAudio=false}) {
   const l=(de,en)=>document.documentElement.lang==="de"?de:en;
   const size=bytes=>bytes<1e6?Math.ceil(bytes/1000)+" KB":bytes>=1e9?(bytes/1e9).toFixed(2)+" GB":(bytes/1e6).toFixed(1)+" MB";
   const benchmark=benchmarkPanel({request,l,demo,identify:(existing,note)=>{
@@ -830,7 +830,24 @@ export function modelSetupView({t, request, session, demo, onSaved, quickAudio=f
   }
   fields.append(el("small",{},l(saidGermanCopy["model-setup.saving_affects_all_projects_downloads_leave_active_m"],
     "Saving affects all projects. Downloads leave active models unchanged.")),save);
-  form.onsubmit=event=>{event.preventDefault();submit(null);};
+  let pendingSave=null;
+  form.addEventListener("input",()=>{pendingSave=null;});
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const waiting=dramaRequest?.(), existing=inputs.drama3.existing.value.trim();
+    if(waiting && /\.gguf$/i.test(existing) && !running && !fields.disabled) {
+      submit(null,{inspect:"drama3",existing,parent:null,verify:true,variant:"local"},
+        inputs.drama3.outcome,{waiting,existing,revision});
+    } else submit(null);
+  };
+  function finishCheck(data) {
+    const pending=pendingSave;
+    if(!pending || data.drama_install.state==="installing")return;
+    pendingSave=null;
+    if(data.drama_install.state==="identified" && pending.revision===data.revision &&
+       pending.waiting===dramaRequest() && pending.existing===inputs.drama3.existing.value.trim() &&
+       !running && root.isConnected)submit(null);
+  }
   function controls() {
     fields.disabled=busy || revision===undefined || readOnly || stale;
     save.disabled=running;
@@ -1182,6 +1199,7 @@ export function modelSetupView({t, request, session, demo, onSaved, quickAudio=f
       if(token!==serial || !root.isConnected || busy || (revision!==undefined && data.revision<revision)) return;
       stale=false;
       show(data,populate);
+      finishCheck(data);
       if(populate) {
         message.hidden=true;
         status.textContent="";
@@ -1196,9 +1214,10 @@ export function modelSetupView({t, request, session, demo, onSaved, quickAudio=f
       }
     }
   }
-  async function submit(which,payload,feedback) {
+  async function submit(which,payload,feedback,pending=null) {
     if(fields.disabled || (which && inputs[which].start.hidden)) return;
     if(demo) {status.textContent=l(saidGermanCopy["model-setup.demo_nothing_saved_"],"Demo · Nothing saved.");return;}
+    pendingSave=pending;
     busy=true;
     serial++;
     if(feedback && payload?.variant!=="local") feedback.textContent="";
@@ -1213,6 +1232,7 @@ export function modelSetupView({t, request, session, demo, onSaved, quickAudio=f
       const data=await request(endpoint,payload?{revision,...payload}:{models,install:which,revision,...(which==="drama3"?{variant:variant.value}:{})});
       if(!root.isConnected) return;
       show(data,false);
+      if(pending)queueMicrotask(()=>finishCheck(data));
       if(!which && !payload) signal("stage");
       status.textContent=which||payload?"":t("modelSetup.saved");
       if(!which && !payload) parakeetNote.textContent="";
@@ -1225,6 +1245,7 @@ export function modelSetupView({t, request, session, demo, onSaved, quickAudio=f
       }
       if(payload?.texture) feedback.textContent=t("modelSetup.saved")+" · "+(data.texture_presets?.find(pin=>pin.id===payload.texture)?.name || payload.texture);
     } catch(error) {
+      pendingSave=null;
       if(root.isConnected) signal("error");
       stale=error.message==="model_setup_changed";
       const message=["model_install_occupied","model_install_running"].includes(error.message)?t("modelSetup.asr.occupied"):

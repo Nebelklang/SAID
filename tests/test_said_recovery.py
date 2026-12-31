@@ -802,6 +802,65 @@ def test_signed_deferred_update_rejects_modified_archive(tmp_path,monkeypatch):
         updates.signed(url)
 
 
+def test_webui_retries_interrupted_module_once(tmp_path,monkeypatch):
+    import os
+    from pathlib import Path
+    import threading
+    from urllib.parse import urlsplit
+    from said.core.model_setup import ModelSetup
+    from said.ui.disc_session import DiscSession
+    from said.ui.server import make_server
+
+    pw=pytest.importorskip("playwright.sync_api")
+    if os.name!="nt" or not any((Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").is_file()
+                               for k in ("ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA") if k in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    with pw.sync_playwright() as driver:
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        try:
+            for module,persistent in [("quick-audio.js",False),("app.js",True)]:
+                with make_server({},0,model_setup=ModelSetup(tmp_path/"models.json")) as server:
+                    server.disc=DiscSession(None,tmp_path)
+                    server.disc.picker=True
+                    worker=threading.Thread(target=server.serve_forever,daemon=True)
+                    worker.start()
+                    page=browser.new_page(locale="de-DE",viewport={"width":390,"height":844})
+                    attempts=[]
+                    pages=[]
+                    def observe(req):
+                        if req.is_navigation_request():
+                            pages.append(bool(urlsplit(req.url).query))
+                    def interrupt(route):
+                        attempts.append(1)
+                        if persistent or len(attempts)==1:
+                            route.abort("connectionreset")
+                        else:
+                            route.continue_()
+                    try:
+                        page.on("request",observe)
+                        page.route("**/"+module,interrupt)
+                        page.goto(server.url+"/?boot="+server.boot+"#/library",wait_until="commit")
+                        if persistent:
+                            help_link=page.locator("#startup a")
+                            pw.expect(help_link).to_be_focused(timeout=15000)
+                            pw.expect(page.locator("#startup progress")).to_have_count(0)
+                            pw.expect(page.locator("#startup [role=alert]")).to_be_visible()
+                            assert len(attempts)==2 and pages==[True,False,False]
+                            page.unroute("**/"+module,interrupt)
+                            help_link.press("Enter")
+                        pw.expect(page.locator('.quick-audio input[type=file]').first).to_be_enabled(timeout=15000)
+                        assert len(attempts)==2 and pages==[True,False,False]+([False] if persistent else [])
+                        assert urlsplit(page.url).fragment=="/library" and server.boot is None
+                        assert not (tmp_path/"QuickAudio").exists() or not list((tmp_path/"QuickAudio").glob("*/project.json"))
+                    finally:
+                        page.close()
+                        server.shutdown()
+                        worker.join()
+        finally:
+            browser.close()
+
+
 def test_update_webui_preferences_and_diagnostics(tmp_path, monkeypatch):
     import os
     import threading

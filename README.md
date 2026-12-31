@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a46** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a47** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -71,6 +71,11 @@ folder and double-click **Start-SAID.cmd**. New installations start with Studio.
 For a smaller installation, open **Choose-SAID.cmd** first. Use **1 Text** to edit existing text or **2 Speech** to transcribe recordings.
 This sets up tools. Choose the project type later. Voice models are separate.
 To change tools later, close SAID and double-click **Choose-SAID.cmd**. Enter keeps your current choice. See [installation and repair](docs/install.md).
+
+If a browser module fails to load on first launch, SAID retries the local
+page once. The retry keeps the current tab and does not reuse the one-time
+launch link. If loading fails again, check that SAID is still running and
+choose **Reload** in the same tab.
 
 **Speech recognition** turns recorded dialogue into text. For a fresh install,
 choose Faster Whisper and a local model. With a configured NeMo environment

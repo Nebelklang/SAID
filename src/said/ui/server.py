@@ -45,6 +45,7 @@ ASSETS = {
     "/i18n/de/display.json": ("i18n/de/display.json", "application/json"),
     "/": ("static/index.html", "text/html"),
     "/style.css": ("static/style.css", "text/css"),
+    "/startup.js": ("static/startup.js", "text/javascript"),
     **{f"/{name}.js": (f"static/{name}.js", "text/javascript")
        for name in ("app", "quick-audio", "mod-workspace", "role-voice", "project-plan", "voice-plan", "agent-links", "project-start", "project-external", "model-setup", "texture-models", "texture-preview", "dom", "audio", "feedback", "inbox", "bible", "games", "game-dialogues", "game-addons", "game-iostore", "game-wwise", "dash2", "addon-manager", "text-editor", "capabilities", "takes", "studio", "sound-studio", "smart-foley", "take-draft", "progress", "spectrogram", "spectrogram-worker")},
     "/mix-tracks.js": ("static/mix-tracks.js", "text/javascript"),

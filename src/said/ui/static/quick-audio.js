@@ -1062,7 +1062,53 @@ export function quickAudio(request,t,setupView,inspectGame){
   }
   language.addEventListener("change",()=>{
     for(const result of rows.querySelectorAll(".translation-suggestion"))result.replaceChildren();
+    for(const menu of rows.querySelectorAll(".saved-translations"))menu.dispatchEvent(new Event("localechange"));
   });
+  const folderOf=path=>path.slice(0,path.lastIndexOf("/")+1);
+  function useTranslation(target,text){
+    target.value=text;
+    target.dispatchEvent(new Event("input",{bubbles:true}));
+    target.focus();
+  }
+  function savedTranslations(index,source,target,override){
+    const row=doc.rows[index],folder=folderOf(row.path);
+    const choices=el("div",{className:"stack"});
+    const menu=el("details",{className:"saved-translations",hidden:true});
+    const matches=new Map();
+    menu.ontoggle=()=>{
+      if(!menu.open||choices.childElementCount)return;
+      for(const [translation,path] of matches){
+        choices.append(el("small",{dir:"auto"},path),
+          button([label("usePreview")," · ",el("span",{dir:"auto"},translation)],()=>{
+            if(!busy&&choices.isConnected&&matches.get(translation)===path)useTranslation(target,translation);
+          }));
+      }
+    };
+    function updateMatches(){
+      menu.hidden=true;
+      menu.open=false;
+      menu.replaceChildren();
+      choices.replaceChildren();
+      matches.clear();
+      const text=source.value.trim();
+      const selected=override.value==="batch"?language.value:override.value;
+      const locale=selected==="auto"?row.detected_language||row.language:selected;
+      if(!text||!locale||locale==="auto"||locale==="de")return;
+      for(const other of doc.rows){
+        if(other===row||other.held||other.source_error||other.language!==locale||
+           other.source!==text||!other.target||other.target===target.value||
+           other.target.length>target.maxLength||folderOf(other.path)!==folder)continue;
+        if(!matches.has(other.target))matches.set(other.target,other.path);
+      }
+      if(!matches.size)return;
+      menu.hidden=false;
+      menu.append(el("summary",{},label("savedTranslations")," · "+matches.size),choices);
+    }
+    for(const node of [source,target,override])node.addEventListener("input",updateMatches);
+    menu.addEventListener("localechange",updateMatches);
+    updateMatches();
+    return menu;
+  }
   function translationPreview(index,source,target,override){
     const context=el("input",{type:"checkbox",checked:true});
     const result=el("div",{className:"stack translation-suggestion",role:"status"});
@@ -1090,10 +1136,8 @@ export function quickAudio(request,t,setupView,inspectGame){
       result.append(el("strong",{dir:"auto"},reply.target));
       if(reply.target!==current)result.append(button(label("usePreview"),()=>{
         if(busy||!unchanged())return result.replaceChildren(el("strong",{},label("exportStale")));
-        target.value=reply.target;
-        target.dispatchEvent(new Event("input",{bubbles:true}));
         box.hidden=true;
-        target.focus();
+        useTranslation(target,reply.target);
       }));
     }));
     const box=el("div",{className:"stack",hidden:true},el("small",{},label("terms")),
@@ -1112,11 +1156,10 @@ export function quickAudio(request,t,setupView,inspectGame){
     return el("div",{className:"stack translation-preview"},toggle,box);
   }
   function neighbours(index){
-    const folder=path=>path.slice(0,path.lastIndexOf("/")+1);
-    const origin=folder(doc.rows[index].path);
+    const origin=folderOf(doc.rows[index].path);
     const near=[];
     for(const step of [-1,1]){
-      for(let pos=index+step;doc.rows[pos]&&folder(doc.rows[pos].path)===origin;pos+=step){
+      for(let pos=index+step;doc.rows[pos]&&folderOf(doc.rows[pos].path)===origin;pos+=step){
         const row=doc.rows[pos];
         if(row.held)continue;
         if(row.source&&!row.source_error)near.push(row);
@@ -1342,6 +1385,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         if(row.heard)item.append(el("small",{},label("heard")," · "+row.heard));
         item.append(field(label("clipLanguage"),source_locale),el("small",{},label("keepText")),
           field(label("original"),source),warning,field(label("german"),target),
+          !row.source_error&&savedTranslations(index,source,target,source_locale),
           canPreview&&!row.source_error&&translationPreview(index,source,target,source_locale),
           el("div",{className:"row"},field(label("role"),role),field(label("voice"),voice),field(label("effect"),effect),field(label("direction"),direction),save,discard,applyRole));
       };

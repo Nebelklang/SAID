@@ -816,6 +816,7 @@
   "quick.previewTranslation": "Preview translation",
   "quick.requestPreview": "Generate noncommercial preview",
   "quick.useContext": "Use saved context",
+  "quick.savedTranslations": "Saved translations",
   "quick.savedContext": "Saved context",
   "quick.usePreview": "Use as draft",
   "quick.keepText": "Existing text is kept. Clear the original to transcribe again or clear German to translate again.",

@@ -816,6 +816,7 @@
   "quick.previewTranslation": "翻訳をプレビュー",
   "quick.requestPreview": "非商用のプレビューを生成",
   "quick.useContext": "保存済みの文脈を使用",
+  "quick.savedTranslations": "保存済みの翻訳",
   "quick.savedContext": "保存済みの文脈",
   "quick.usePreview": "下書きに反映",
   "quick.keepText": "入力済みの文章は保持されます。再認識するには原文を、再翻訳するにはドイツ語を消してください。",

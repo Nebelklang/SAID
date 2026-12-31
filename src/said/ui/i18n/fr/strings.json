@@ -816,6 +816,7 @@
   "quick.previewTranslation": "Aperçu de la traduction",
   "quick.requestPreview": "Générer un aperçu non commercial",
   "quick.useContext": "Utiliser le contexte enregistré",
+  "quick.savedTranslations": "Traductions enregistrées",
   "quick.savedContext": "Contexte enregistré",
   "quick.usePreview": "Utiliser comme brouillon",
   "quick.keepText": "Le texte saisi est conservé. Effacez l’original pour le retranscrire ou le texte allemand pour refaire la traduction.",

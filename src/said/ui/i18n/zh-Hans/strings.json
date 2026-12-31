@@ -816,6 +816,7 @@
   "quick.previewTranslation": "预览翻译",
   "quick.requestPreview": "生成非商业用途预览",
   "quick.useContext": "使用已保存的上下文",
+  "quick.savedTranslations": "已保存的翻译",
   "quick.savedContext": "已保存的上下文",
   "quick.usePreview": "用作草稿",
   "quick.keepText": "已有文本将保留。清空原文可重新识别，清空德语可重新翻译。",

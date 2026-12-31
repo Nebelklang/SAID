@@ -2446,7 +2446,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(save_text).to_be_enabled()
             save_text.press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("Geänderte Zeilen gespeichert · 2")
-            pw.expect(row1.locator("summary")).to_be_focused()
+            pw.expect(row1.locator(":scope > summary")).to_be_focused()
+            pw.expect(row1.locator(".saved-translations summary")).to_have_text("Gespeicherte Übersetzungen · 1")
             pw.expect(save_text).to_be_hidden()
             page.reload()
             recent.press("Enter")
@@ -2921,6 +2922,87 @@ def test_quick_hardware_thresholds():
     for key in ("q4","q3","q2"):
         minimum=(sizes[key]*4+3*1024**2-1)//(3*1024**2)
         assert variant(minimum)==key and variant(minimum-1)!=key
+
+
+def test_saved_translation_choices(tmp_path,monkeypatch):
+    import os
+    from said.ui.server import make_server
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles","ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        def call(op,**data):
+            return quick.action(server,dict(action=op,**data))
+        samples=[("room/a.wav","en","Die Bank."),("room/b.wav","en","Das Ufer."),
+                 ("room/c.wav","en","Die Bank."),("room/d.wav","fr","Andere Sprache"),
+                 ("outside/e.wav","en","Anderer Ordner"),("room/f.wav","en",""),
+                 ("room/g.wav","en","Zurückgestellt")]
+        key=call("create",count=len(samples))["id"]
+        edits=[]
+        for i,(path,locale,target) in enumerate(samples):
+            call("add",id=key,revision=i,path=path,audio=clip())
+            edits.append(dict(index=i,source="Bank.",target=target,source_locale=locale,
+                              voice=i,effect="none",direction="auto",role=""))
+        doc=call("save_edits",id=key,revision=len(samples),edits=edits,locale="auto",backend="cpu")
+        before=call("set_hold",id=key,revision=doc["revision"],index=6,held=True)
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(locale="en-US",viewport={"width":390,"height":844})
+            page.set_default_timeout(12000)
+            requests=[]
+            page.on("request",lambda req:requests.append(req.post_data_json["action"])
+                    if req.url.endswith("/api/quick-audio") and req.method=="POST" else None)
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            panel.get_by_text("Open unfinished batch",exact=True).click()
+            line=panel.locator("details").filter(has=page.locator("summary").filter(has_text="room/f.wav"))
+            line.locator(":scope > summary").press("Enter")
+            source,target=line.locator("textarea").first,line.locator("textarea").last
+            pw.expect(source).to_have_value("Bank.")
+            matches=line.locator(".saved-translations")
+            pw.expect(matches.locator("summary")).to_contain_text("Saved translations · 2")
+            requests.clear()
+            pw.expect(matches.locator("button")).to_have_count(0)
+            matches.locator("summary").press("Enter")
+            pw.expect(matches.locator("button")).to_have_count(2)
+            pw.expect(matches).to_contain_text("room/a.wav")
+            pw.expect(matches).to_contain_text("room/b.wav")
+            source.fill("bank.")
+            pw.expect(matches).to_be_hidden()
+            source.fill("Bank.")
+            language=line.get_by_label("Source language for this line")
+            language.select_option("fr")
+            pw.expect(matches.locator("summary")).to_contain_text("Saved translations · 1")
+            matches.locator("summary").press("Enter")
+            pw.expect(matches.locator("button")).to_have_count(1)
+            pw.expect(matches.locator("button")).to_contain_text("Andere Sprache")
+            language.select_option("de")
+            pw.expect(matches).to_be_hidden()
+            language.select_option("en")
+            matches.locator("summary").press("Enter")
+            pw.expect(matches.locator("button")).to_have_count(2)
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            matches.locator("button").filter(has_text="Das Ufer.").press("Enter")
+            pw.expect(target).to_have_value("Das Ufer.")
+            pw.expect(target).to_be_focused()
+            assert not requests and call("open",id=key)==before
+            panel.get_by_role("button",name="Save edits without rendering").press("Enter")
+            pw.expect(panel.get_by_role("button",name="Save edits without rendering")).to_be_hidden()
+            saved=call("open",id=key)
+            assert saved["rows"][5]["target"]=="Das Ufer."
+            assert saved["rows"][:5]==before["rows"][:5] and saved["rows"][6]==before["rows"][6]
+            assert requests==["save_edits"]
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(8)
 
 
 def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):

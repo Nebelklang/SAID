@@ -816,6 +816,7 @@
   "quick.previewTranslation": "Übersetzung vorschlagen",
   "quick.requestPreview": "Nichtkommerzielle Vorschau erstellen",
   "quick.useContext": "Gespeicherten Kontext verwenden",
+  "quick.savedTranslations": "Gespeicherte Übersetzungen",
   "quick.savedContext": "Gespeicherter Kontext",
   "quick.usePreview": "Als Entwurf übernehmen",
   "quick.keepText": "Vorhandene Texte bleiben erhalten. Original leeren für neue Erkennung, Deutsch leeren für neue Übersetzung.",

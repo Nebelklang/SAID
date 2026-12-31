@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a50** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a51** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -349,6 +349,13 @@ to switch between the two without rendering again. The active take is used
 for export. Its timing, pronunciation flags and review decision travel with it.
 A further alternative replaces the comparison pair with the current and new
 takes. Editing the line starts a new comparison. Listen before deciding.
+
+For a repeated line, **Saved translations** shows other German wordings
+from this batch. The original text must match exactly after trimming, with
+the same source language and folder. Held clips and unreadable sources are
+excluded. Each wording appears once with an example path. Check its meaning
+in this scene before choosing **Use as draft**. Looking up an existing
+translation runs locally in the tab without calling a model.
 
 Choose **Preview translation** to try a corrected original without replacing
 the German text or rendering a take. Confirm noncommercial use for the

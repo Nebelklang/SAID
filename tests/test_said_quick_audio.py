@@ -2700,6 +2700,87 @@ def test_quick_hardware_thresholds():
         assert variant(minimum)==key and variant(minimum-1)!=key
 
 
+def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):
+    import os
+    from said.core import model_setup
+    from said.ui.server import make_server
+    pw = pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles", "ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=model_setup.ModelSetup(tmp_path/"model-setup.json")
+    calls=[]
+    def recognize(disc,audio,language):
+        calls.append(language)
+        if language=="auto":
+            return "Hello","en"
+        if calls.count("de")==1:
+            raise ValueError("speech_setup")
+        return "Hallo"
+    def render(*args):
+        calls.append("render")
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(quick,"render_preview",render)
+    monkeypatch.setattr(quick,"guided_reference",lambda disc,audio,source,*args:quick.reference(audio,source))
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        def translate(*args):
+            calls.append("mt")
+            if calls.count("mt")==1:
+                raise ValueError("translation")
+            return "Hello","Hallo"
+        monkeypatch.setattr(server.disc,"_prepare_line",translate)
+        key=quick.action(server,dict(action="create",count=2))["id"]
+        for i,name in enumerate(("other.wav","selected.wav")):
+            doc=quick.action(server,dict(action="add",id=key,revision=i,path=name,audio=clip()))
+        untouched=doc["rows"][0]
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(locale="en-US",viewport={"width":390,"height":844})
+            page.set_default_timeout(12000)
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            def reopen():
+                panel.get_by_text("Open unfinished batch",exact=True).click()
+            reopen()
+            panel.locator("summary").filter(has_text="selected.wav").last.click()
+            panel.get_by_text("Render this line",exact=True).click()
+            accept=panel.get_by_text("Translate for noncommercial use and resume",exact=True)
+            pw.expect(accept).to_be_visible(timeout=12000)
+            assert calls==["auto"]
+            page.reload()
+            reopen()
+            accept.click()
+            resume=panel.get_by_text("Resume this line",exact=True)
+            pw.expect(resume).to_be_visible(timeout=12000)
+            assert calls==["auto","mt"]
+            resume.click()
+            pw.expect(panel.locator("summary").filter(has_text="selected.wav").last).to_contain_text("CPU")
+            pw.expect(panel.get_by_text("Faster Whisper",exact=False).last).to_be_visible(timeout=12000)
+            assert calls==["auto","mt","mt","render","de"]
+            page.reload()
+            reopen()
+            resume.click()
+            pw.expect(resume).to_be_hidden(timeout=12000)
+            doc=quick.action(server,dict(action="open",id=key))
+            assert calls==["auto","mt","mt","render","de","de"]
+            assert doc["rows"][0]==untouched and doc["rows"][1]["take"]
+            assert not doc["rows"][1].get("check_pending") and "resume_line" not in doc
+            assert not list((tmp_path/"QuickAudio"/key/"Exports").glob("*"))
+            panel.get_by_text("Start batch",exact=True).click()
+            pw.expect(accept).to_be_visible(timeout=12000)
+            assert calls[-1]=="auto" and calls.count("mt")==2
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join()
+
+
 def test_setup_resumes_only_after_asr_save(tmp_path,monkeypatch):
     import os
     from said.core import model_setup

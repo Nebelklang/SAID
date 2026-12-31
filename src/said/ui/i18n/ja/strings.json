@@ -726,6 +726,7 @@
   "quick.cpu": "CPU で続行",
   "quick.accept": "非商用目的で翻訳して続行",
   "quick.resume": "一括処理を再開",
+  "quick.resumeLine": "この行を再開",
   "quick.terms": "NLLB · CC BY-NC 4.0 · この一括処理では非商用利用に限ります。セリフを開いてドイツ語を直接入力することもできます。",
   "quick.path": "既存のモデルを選択するかダウンロードし、確認済みのパスを保存してください。",
   "quick.setup": "設定を保存して再開",

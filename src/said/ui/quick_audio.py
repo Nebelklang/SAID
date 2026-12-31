@@ -674,6 +674,9 @@ def store_input(folder,raw):
     return relative
 
 
+SETUP_ISSUES = ("vulkan_unavailable","speech_setup","model_not_ready","translation","translation_consent")
+
+
 class QuickBatch:
     """One explicit local run. The browser observes it without owning its lifetime."""
     def __init__(self):
@@ -776,8 +779,7 @@ class QuickBatch:
                             revision=doc["revision"],take_hash=row["take_hash"],**options))
                         with self.lock:
                             self.status.update(revision=doc["revision"],retrying=False)
-                    if doc["rows"][index].get("issue") in (
-                            "vulkan_unavailable","speech_setup","model_not_ready","translation","translation_consent"):
+                    if doc["rows"][index].get("issue") in SETUP_ISSUES:
                         result = {"state":"paused"}
                         return
             if stopping():
@@ -1012,6 +1014,12 @@ def action(server, data):
             # Other takes use this clip's original PCM and transcript, never its translation.
             if old_prompt != (rows[i].get("source_hash"),rows[i].get("source")):
                 linked = queue_prompt_changes(rows,{i})
+        # Remember only the requested scope, never consent. A new operation
+        # supersedes this retry, including an explicit start of the whole batch.
+        doc.pop("resume_line",None)
+        if (op in ("process","check_take") and data.get("single_line") is True
+                and rows[i].get("issue") in SETUP_ISSUES):
+            doc["resume_line"] = i
         if len(rows)==doc["count"]:
             doc.pop("selection",None)
         doc["revision"] += 1
@@ -1021,7 +1029,8 @@ def action(server, data):
         if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold","set_review","alternate_take","swap_take"):
             position = len(rows)-1 if op=="add" else i
             return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
-                        locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked)
+                        locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked,
+                        resume_line=doc.get("resume_line"))
         return doc
 
 

@@ -89,14 +89,16 @@ export function quickAudio(request,t,setupView){
   let noncommercial=false;
   const needs={vulkan_unavailable:"device",speech_setup:"asr",model_not_ready:"drama3",translation:"translation",translation_consent:"consent"};
   const pendingCheck=row=>row.take&&(row.check_pending||row.issue==="speech_setup");
-  let pendingSetup;
+  let pendingSetup,lineConsent;
+  const acceptedLine=()=>lineConsent?.doc===doc&&lineConsent.revision===doc.revision&&
+    lineConsent.index===doc.resume_line;
   function savedModel(data,texture){
     const waiting=pendingSetup;
     if(!waiting||setup.hidden||!setup.isConnected||busy||dirty||start.disabled||
        waiting.doc!==doc||waiting.revision!==doc.revision||
        waiting.backend!==device.value||waiting.locale!==language.value)return;
     const ready=texture
-      ? waiting.issue==="translation"&&noncommercial&&
+      ? waiting.issue==="translation"&&(noncommercial||acceptedLine())&&
         data.texture_presets?.some(pin=>pin.id===texture&&pin.task==="print-translation")&&
         data.texture_status?.[texture]==="sizes_match"
       : waiting.issue==="speech_setup"
@@ -108,7 +110,24 @@ export function quickAudio(request,t,setupView){
     pendingSetup=null;
     setup.hidden=true;
     note.scrollIntoView({block:"center"});
-    resumeButton(waiting.issue).click();
+    resumeOperation(waiting.issue);
+  }
+  function resumeOperation(issue,accepted=false){
+    const index=doc.resume_line;
+    if(Number.isInteger(index)){
+      const row=doc.rows[index];
+      if(!row||row.held||row.issue!==issue||dirty||busy)return;
+      return run(async()=>{
+        pendingSetup=null;
+        const permitted=accepted||acceptedLine();
+        if(pendingCheck(row))await update("check_take",{index,single_line:true});
+        else await process(index,{single_line:true,noncommercial:permitted||noncommercial});
+        lineConsent=permitted&&doc.rows[index].issue==="translation"?{doc,index,revision:doc.revision}:null;
+        refreshEdits(index);
+      });
+    }
+    if(accepted)noncommercial=true;
+    resumeButton(issue).click();
   }
   function resumeButton(issue){
     if(doc.translate_only&&["speech_setup","translation","translation_consent"].includes(issue))return translate;
@@ -146,7 +165,7 @@ export function quickAudio(request,t,setupView){
         button(label("cpu"),()=>{
           if(dirty||busy)return;
           device.value="cpu";
-          start.click();
+          resumeOperation(row.issue);
         }));
       return true;
     }
@@ -154,11 +173,10 @@ export function quickAudio(request,t,setupView){
     const which={speech_setup:"Faster Whisper",model_not_ready:"Drama 3",translation:"NLLB · CC BY-NC 4.0"}[row.issue];
     if(!consent&&!which)return false;
     assistance.hidden=false;
-    const resume=button(consent?label("accept"):label("resume"),()=>{
+    const resume=button(consent?label("accept"):Number.isInteger(doc.resume_line)?label("resumeLine"):label("resume"),()=>{
         if(dirty||busy)return;
-        if(consent)noncommercial=true;
         setup.hidden=true;
-        resumeButton(row.issue).click();
+        resumeOperation(row.issue,consent);
       });
     assistance.replaceChildren(el("strong",{},row.path+" · ",problems[row.issue]),
       el("small",{},()=>consent?q("terms"):
@@ -606,6 +624,7 @@ export function quickAudio(request,t,setupView){
     resetExport();
     report.hidden=true;
     doc.rows[index]=change.row;
+    doc.resume_line=change.resume_line;
     for(const entry of linked)doc.rows[entry.index]=entry.row;
     if(action==="process"){
       delete doc.transcribe_only;
@@ -859,7 +878,7 @@ export function quickAudio(request,t,setupView){
       }
     }else{
       if(doc)folderVoice.checked=false;
-      projects.value="";doc=null;noncommercial=false;
+      projects.value="";doc=null;noncommercial=false;lineConsent=null;
     }
     resetOffer();
     if(!files.length)clearSkipped();
@@ -946,7 +965,7 @@ export function quickAudio(request,t,setupView){
     }
   }),{hidden:true});
   async function renderEdit(index,edit){
-    await process(index,{...edit,voice:Number(edit.voice)});
+    await process(index,{...edit,voice:Number(edit.voice),single_line:true});
     drafts.delete(index);
   }
   function syncDrafts(){
@@ -1020,7 +1039,7 @@ export function quickAudio(request,t,setupView){
       return;
     }
     showExport();
-    const blocked=doc.rows.find(row=>!row.held&&needs[row.issue]&&
+    const blocked=doc.rows[doc.resume_line]||doc.rows.find(row=>!row.held&&needs[row.issue]&&
       (doc.translate_only?(!row.take&&!row.target&&["speech_setup","translation","translation_consent"].includes(row.issue)):
         !doc.transcribe_only||row.issue==="speech_setup"));
     if(blocked)help(blocked);
@@ -1212,7 +1231,7 @@ export function quickAudio(request,t,setupView){
     catch(error){projects.value=doc?.id||"";throw error;}
     resetOffer();
     clearSkipped();
-    noncommercial=false;setup.hidden=true;
+    noncommercial=false;lineConsent=null;setup.hidden=true;
     if(!doc)folderVoice.checked=false;
     language.value=doc?.locale||"auto";
     device.value=doc?.backend||"auto";

@@ -726,6 +726,7 @@
   "quick.cpu": "改用 CPU 继续",
   "quick.accept": "仅用于非商业用途，翻译并继续",
   "quick.resume": "继续批处理",
+  "quick.resumeLine": "继续处理此行",
   "quick.terms": "NLLB · CC BY-NC 4.0 · 此批次仅限非商业用途。也可以打开台词并手动输入德语。",
   "quick.path": "选择已有模型或下载模型，然后保存已验证的路径。",
   "quick.setup": "配置并在保存后继续",

@@ -726,6 +726,7 @@
   "quick.cpu": "Continuar com CPU",
   "quick.accept": "Traduzir para uso não comercial e continuar",
   "quick.resume": "Retomar lote",
+  "quick.resumeLine": "Retomar esta linha",
   "quick.terms": "NLLB · CC BY-NC 4.0 · Apenas para uso não comercial neste lote. Você também pode abrir a fala e digitar o texto em alemão.",
   "quick.path": "Escolha um modelo existente ou baixe um e salve o caminho verificado.",
   "quick.setup": "Configurar e retomar após salvar",

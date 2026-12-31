@@ -726,6 +726,7 @@
   "quick.cpu": "Resume on CPU",
   "quick.accept": "Translate for noncommercial use and resume",
   "quick.resume": "Resume batch",
+  "quick.resumeLine": "Resume this line",
   "quick.terms": "NLLB · CC BY-NC 4.0 · Noncommercial use only for this batch. Alternatively open the line and enter German text.",
   "quick.path": "Choose an existing model or download it and save the verified path.",
   "quick.setup": "Set up and resume after saving",

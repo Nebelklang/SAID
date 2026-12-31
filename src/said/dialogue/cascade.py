@@ -149,18 +149,18 @@ class Cascade:
                 "alternatives": {"parakeet-v3": first, "faster-whisper": second}}
 
 
-_batch_primary = ContextVar("said_batch_primary",default=None)
+_batch = ContextVar("said_recording_batch",default=None)
 
 
 @contextmanager
 def recording_batch():
     """Reuse the optional local worker without holding its lock across clips."""
     primary = []
-    token = _batch_primary.set(primary)
+    token = _batch.set((primary,{}))
     try:
         yield
     finally:
-        _batch_primary.reset(token)
+        _batch.reset(token)
         if primary:
             # A normal outer resident scope cancels the idle timer and closes it.
             with primary.pop().resident():
@@ -168,9 +168,10 @@ def recording_batch():
 
 
 def _recording_scope(engine):
-    primary = _batch_primary.get()
-    if primary is None or not isinstance(engine,Cascade):
+    batch = _batch.get()
+    if batch is None or not isinstance(engine,Cascade):
         return nullcontext()
+    primary = batch[0]
     from .nemo_asr import LocalEngine
     worker = engine.primary.engine
     if not isinstance(worker,LocalEngine):
@@ -240,7 +241,9 @@ def recognize_recording(session, raw, locale):
                 # Do not discard the primary between two language checks.
                 if primary or not isinstance(current,Cascade) or current.secondary is not whisper:
                     session._asr,session._asr_path = engine,identity
-            job = SimpleNamespace(locale=locale, expected_text_sha256=None, detect_language=True)
+            batch = _batch.get()
+            job = SimpleNamespace(locale=locale, expected_text_sha256=None, detect_language=True,
+                                  batch_reviews=batch[1] if batch is not None else None)
             with _recording_scope(engine):
                 result = engine(job, window)
             if not result["text"].strip():

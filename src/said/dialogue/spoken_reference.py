@@ -160,8 +160,17 @@ class Recognizer:
             with self._recent_lock:
                 spans = self._recent.get(key)
         cached = spans is not None
-        if not cached:
-            spans = self.engine.transcribe_window(window.path, job.locale.split("-")[0], ffmpeg_bin=self.ffmpeg, **bounds)
+        # Only deterministic model decisions are reusable within this batch.
+        # Never retain exceptions, setup failures or an unverified observation.
+        reviews = getattr(job,"batch_reviews",None) if key is not None else None
+        issue = reviews.get(key) if reviews is not None else None
+        if not cached and issue is None:
+            try:
+                spans = self.engine.transcribe_window(window.path, job.locale.split("-")[0], ffmpeg_bin=self.ffmpeg, **bounds)
+            except ValueError as exc:
+                if reviews is None or str(exc) not in ("voice_language","voice_review","no_activity"):
+                    raise
+                issue = str(exc)
         run.step("validate")
         if regular_file_generation(window.path, reference=window.path.name,
                                    purpose="original dialogue audio") != window.generation:
@@ -170,6 +179,11 @@ class Recognizer:
                 "The ASR model changed during transcription")
         require(verified_source_hash(self.ffmpeg, self.hashes) == self.decoder_hash,
                 "The audio decoder changed during transcription")
+        if issue is not None and not cached:
+            if key not in reviews and len(reviews) >= 128:
+                reviews.pop(next(iter(reviews)))
+            reviews[key] = issue
+            raise ValueError(issue)
         result = {"text": " ".join(span.text.strip() for span in spans).strip(),
                   "words": _word_windows(spans, window)}
         if job.locale == "auto" and spans:

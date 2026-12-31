@@ -566,7 +566,7 @@ def test_auto_activity_precedes_model_and_keeps_quiet_speech(tmp_path,monkeypatc
     assert calls==[tmp_path]
 
 
-def test_short_recording_reuse_checks_audio_language_and_model(tmp_path,monkeypatch):
+def short_recognizer(tmp_path,monkeypatch):
     import hashlib
     from said.dialogue import asr_backend, spoken_reference as spoken
     model = tmp_path/"model.bin"
@@ -579,12 +579,18 @@ def test_short_recording_reuse_checks_audio_language_and_model(tmp_path,monkeypa
     monkeypatch.setattr(asr_backend,"resolve_faster_whisper_model",lambda p:p)
     monkeypatch.setattr(asr_backend,"faster_whisper_artifact_hashes",
                         lambda p,h:{"model":hashlib.sha256((p/"model.bin").read_bytes()).hexdigest()})
+    return spoken.Recognizer(tmp_path),model,decoder
+
+
+def test_short_recording_reuse_checks_audio_language_and_model(tmp_path,monkeypatch):
+    import hashlib
+    from said.dialogue import spoken_reference as spoken
+    engine,model,decoder=short_recognizer(tmp_path,monkeypatch)
     calls=[]
     def transcribe(path,language,**options):
         calls.append((language,options.get("detect_language")))
         word=SimpleNamespace(text="Wait",start_seconds=0,end_seconds=.5)
         return [SimpleNamespace(text="Wait",words=[word],detected_language="en")]
-    engine=spoken.Recognizer(tmp_path)
     engine.engine=SimpleNamespace(transcribe_window=transcribe)
     def hear(name,raw,locale="auto",detect=True):
         path=tmp_path/name
@@ -609,6 +615,54 @@ def test_short_recording_reuse_checks_audio_language_and_model(tmp_path,monkeypa
     with pytest.raises(ValueError,match="audio decoder changed"):
         hear("copy.wav",raw)
     assert len(calls)==4
+
+
+@pytest.mark.parametrize("reason",["voice_language","voice_review","no_activity"])
+def test_review_reuse_is_verified_and_batch_local(tmp_path,monkeypatch,reason):
+    from said.core import model_setup
+    from said.dialogue import cascade, speech_windows
+    engine,model,decoder=short_recognizer(tmp_path,monkeypatch)
+    monkeypatch.setattr(model_setup,"configured_parakeet",lambda:None)
+    monkeypatch.setattr(model_setup,"configured_faster_whisper_directory",lambda:tmp_path)
+    monkeypatch.setattr(cascade,"recognizer",lambda *a:engine)
+    monkeypatch.setattr(speech_windows,"islands",lambda *a,**kw:[(0,16000)])
+    calls=[]
+    def transcribe(path,language,**options):
+        calls.append(language)
+        raise ValueError("speech_setup" if len(calls)<3 else reason)
+    engine.engine=SimpleNamespace(transcribe_window=transcribe)
+    session=SimpleNamespace()
+    raw=base64.b64decode(clip())
+    def check(error,audio=raw,locale="auto"):
+        with pytest.raises(ValueError,match=error):
+            cascade.recognize_recording(session,audio,locale)
+    with cascade.recording_batch():
+        check("speech_setup")
+        check("speech_setup")
+        check(reason)
+        check(reason)
+        assert calls==["auto"]*3
+        check(reason,locale="en")
+        check(reason,raw[:-2]+b"xx")
+        assert calls==["auto"]*3+["en","auto"]
+        with cascade.recording_batch():
+            check(reason)
+            check(reason)
+        check(reason)
+        assert len(calls)==6
+        model.write_bytes(b"replacement")
+        check("ASR model changed")
+        model.write_bytes(b"fixture")
+        decoder.write_bytes(b"replacement decoder")
+        check("audio decoder changed")
+        decoder.write_bytes(b"test")
+        assert len(calls)==6
+    with cascade.recording_batch():
+        check(reason)
+        check(reason)
+    check(reason)
+    check(reason)
+    assert len(calls)==9
 
 
 def test_language_confidence(monkeypatch):

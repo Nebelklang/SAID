@@ -222,13 +222,15 @@ export function quickAudio(request,t,setupView,inspectGame){
   const rows=el("div",{className:"stack"});
   function clearRows(){
     renderVoices.hidden=true;
-    for(const player of rows.querySelectorAll("audio[src]")){
+    for(const player of panel.querySelectorAll("audio[src]")){
       player.pause();
       URL.revokeObjectURL(player.src);
     }
     rows.replaceChildren();
+    rolePanel.hidden=true;
+    rolePanel.replaceChildren();
   }
-  function seekBeforePlayback(player,offset){
+  function seekBeforePlayback(player,offset,loaded){
     return new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>finish(false),15000);
       function finish(ok){
@@ -244,12 +246,53 @@ export function quickAudio(request,t,setupView,inspectGame){
         if(!player.seeking)finish(true);
       }
       player.onerror=()=>finish(false);
-      // The new blob was assigned in this same task. Wait for its own metadata.
-      player.onloadedmetadata=position;
+      if(loaded)position();
+      else player.onloadedmetadata=position;
     });
   }
+  function playback(item,player,playing,index,sync){
+    return (name,kind,seek,clip=index)=>{
+      const control=button(name,async()=>{
+        if(busy)return;
+        await run(async()=>{
+          const same=player.dataset.clip===String(clip);
+          const offset=seek??(same&&sync?.checked&&!player.ended&&player.dataset.kind!==kind?player.currentTime:0);
+          pauseOthers(null);
+          const {audio}=await api({action:"listen",id:doc.id,index:clip,kind,revision:doc.revision});
+          if(!item.open||!item.isConnected||document.querySelector("dialog:modal"))return;
+          // The server just verified this same take against the stored hash.
+          // Keep the decoded player buffer for consecutive word or pause jumps.
+          const loaded=kind==="take"&&same&&player.dataset.kind===kind&&
+            player.dataset.hash===doc.rows[clip].take_hash&&player.readyState>=1&&!player.error;
+          if(!loaded){
+            if(player.src)URL.revokeObjectURL(player.src);
+            player.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
+            player.dataset.hash=kind==="take"?doc.rows[clip].take_hash:"";
+          }
+          player.dataset.kind=kind;
+          player.dataset.clip=String(clip);
+          playing.hidden=false;
+          playing.replaceChildren(el("bdi",{},name)," · ",el("bdi",{},doc.rows[clip].path));
+          for(const peer of item.querySelectorAll("button[aria-pressed]"))
+            peer.setAttribute("aria-pressed",String(peer===control));
+          if(offset>0||loaded)await seekBeforePlayback(player,offset,loaded);
+          if(item.open&&control.isConnected&&!document.querySelector("dialog:modal")){
+            // A slow audio device must not keep the entire editor disabled.
+            const url=player.src;
+            player.play().catch(error=>{
+              if(!control.isConnected||player.src!==url||error.name==="AbortError")return;
+              control.setAttribute("aria-pressed","false");
+              playing.replaceChildren(el("span",{role:"alert"},label("audio")));
+            });
+          }
+        });
+        if(item.open&&control.isConnected)control.focus({preventScroll:true});
+      },{"aria-pressed":"false"});
+      return control;
+    };
+  }
   function pauseOthers(current){
-    for(const player of rows.querySelectorAll("audio[src]"))if(player!==current)player.pause();
+    for(const player of panel.querySelectorAll("audio[src]"))if(player!==current)player.pause();
   }
   const review=el("select",{"aria-label":label("reviewLines"),hidden:true});
   let heldTitle=label("held");
@@ -334,6 +377,11 @@ export function quickAudio(request,t,setupView,inspectGame){
     });
     return risks;
   }
+  function channelCandidate(row){
+    return !!(row?.channel_hint&&row.source&&!row.source_error&&!row.held&&
+      (!row.effect||row.effect==="none"));
+  }
+  const channelReview=row=>channelCandidate(row)&&row.dry_choice!==row.source_hash;
   function batchReport(){
     const risks=paceRisks(doc.rows);
     const counts=new Map(),languages=new Map(),devices=new Map(),pendingLanguages=new Map();
@@ -361,6 +409,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         source_language:row?.language??null,pending_language:group,take:!!row?.take,take_hash:row?.take?row.take_hash:null,
         transcribed:!!row?.source,needs_review:!!row&&!!needsReview(row),reviewed:!!row&&reviewed(row),source_error:!!row?.source_error,
         reused_from:Number.isInteger(row?.reused_from)?doc.rows[row.reused_from]?.path??null:null,
+        channel_hint:row?.channel_hint??null,check_channel:channelReview(row),
         possible_overrun:risks.has(i),source_ms:row?.source_ms??null,
         tempo:row?.tempo??null,attempts:row?.attempts??null,
         duration_ms:row?.duration_ms??null,window_ms:row?.window_ms??null,
@@ -371,6 +420,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       intake:doc.intake??null,uploaded:doc.rows.length,takes:clips.filter(c=>c.take).length,
       transcripts:clips.filter(c=>c.transcribed).length,review:clips.filter(c=>c.needs_review).length,by_status:Object.fromEntries(counts),
       reused:clips.filter(c=>c.reused_from).length,
+      check_channels:clips.filter(c=>c.check_channel).length,
       possible_overruns:risks.size,
       digit_changes:clips.filter(c=>c.digit_change).length,
       rendered_devices:Object.fromEntries(devices),cpu_fallbacks:clips.filter(c=>c.cpu_fallback).length,
@@ -569,6 +619,8 @@ export function quickAudio(request,t,setupView,inspectGame){
     for(const [key,n] of Object.entries(summary.by_status))
       reportGroup(states[key]||label("failed"),n,groups.get(key));
     // Advisory only. Do not double-count these clips in the processing totals.
+    if(summary.check_channels)reportGroup(label("checkChannel"),summary.check_channels,
+      summary.clips.flatMap((clip,i)=>clip.check_channel?[i]:[]));
     if(summary.reused)reportGroup(label("reused"),summary.reused,
       summary.clips.flatMap((clip,i)=>clip.reused_from?[i]:[]));
     if(summary.possible_overruns)reportGroup(label("possibleOverrun"),summary.possible_overruns,
@@ -668,7 +720,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     if(!languageNames.has(key))languageNames.set(key,languageName(code==="zh"?"zh-Hans":code)||code);
     return languageNames.get(key);
   }
-  let canPreview=false,canSaveEdits=false,canKeepUnknown=false,canGroup=false,canCorrectedHolds=false,canAlternate=false,canEffect=false,canSheet=false;
+  let canPreview=false,canSaveEdits=false,canKeepUnknown=false,canGroup=false,canCorrectedHolds=false,canAlternate=false,canEffect=false,canReviewChannel=false,canSheet=false;
   const scriptPreview=el("div",{role:"status"});
   function sheetRequest(action,fields={}){
     return api({action,id:doc.id,revision:doc.revision,...fields}).catch(error=>{
@@ -923,6 +975,101 @@ export function quickAudio(request,t,setupView,inspectGame){
       !doc.rows.some(row=>!row.held&&!row.take&&!row[field]));
     if(!continueText.hidden)continueText.replaceChildren(el("span",{},label("resume")," · ",
       doc.translate_only?label("translateOnly"):label("transcribe")));
+  }
+  let canLabelRoles=false;
+  const rolePanel=el("details",{className:"role-suggestions",hidden:true});
+  function contrastPair(indices){
+    const measured=indices.filter(i=>{
+      const bands=doc.rows[i].band_balance;
+      return Array.isArray(bands)&&bands.length===7&&bands.every(Number.isFinite);
+    });
+    if(measured.length<3)return [];
+    const center=doc.rows[measured[0]].band_balance.map((_,k)=>{
+      const levels=measured.map(i=>doc.rows[i].band_balance[k]).sort((a,b)=>a-b);
+      return (levels[Math.floor((levels.length-1)/2)]+levels[Math.floor(levels.length/2)])/2;
+    });
+    const distance=(i,base)=>doc.rows[i].band_balance.reduce((sum,v,k)=>sum+Math.abs(v-base[k]),0);
+    const typical=measured.reduce((a,b)=>distance(a,center)<=distance(b,center)?a:b);
+    const base=doc.rows[typical].band_balance;
+    const candidates=measured.filter(i=>{
+      const bands=doc.rows[i].band_balance;
+      const low=base[0]-bands[0],high=base.at(-1)-bands.at(-1);
+      // A filtered line can lose both edges while its middle stays similar.
+      return distance(i,base)>=6*base.length||
+        (low*high>0&&Math.abs(low)>=8&&Math.abs(high)>=3);
+    });
+    if(!candidates.length)return [];
+    const different=candidates.reduce((a,b)=>distance(a,base)>=distance(b,base)?a:b);
+    return [typical,different];
+  }
+  function showRoleGroups(){
+    if(!canLabelRoles||!doc||files.length||dirty||doc.rows.length!==doc.count)return;
+    const groups=new Map();
+    doc.rows.forEach((row,index)=>{
+      if(row.role||row.held||row.source_error)return;
+      const folder=folderOf(row.path);
+      const match=row.path.slice(folder.length).match(/^(.{1,80}?)[ _.-]+[0-9]+\.[^.]+$/u);
+      const name=match?.[1].trim();
+      if(!name||!/[\p{L}]/u.test(name))return;
+      const key=folder+name;
+      if(!groups.has(key))groups.set(key,{name,indices:[]});
+      groups.get(key).indices.push(index);
+    });
+    const options=[...groups].filter(([,group])=>group.indices.length>=2);
+    if(!options.length)return;
+    const select=choice(options.map(([key,group])=>[key,key+" · "+group.indices.length]));
+    const name=el("input",{maxLength:80});
+    const player=el("audio",{controls:true,preload:"none",onplay:()=>pauseOthers(player)});
+    const playing=el("small",{className:"listening-path",role:"status",hidden:true});
+    const play=playback(rolePanel,player,playing);
+    const comparison=el("div",{className:"role-contrast stack",hidden:true});
+    const list=el("div",{className:"stack"});
+    let selected;
+    const count=el("span",{});
+    const apply=button([label("labelRoles"),count],()=>run(async()=>{
+      if(dirty||!selected.size||!name.value.trim())return;
+      pauseOthers(null);
+      try{
+        doc=await api({action:"label_roles",id:doc.id,revision:doc.revision,
+          role:name.value.trim(),indices:[...selected]});
+      }catch(error){throw Error(error.body?.error==="stale"?q("exportStale"):q("failed"));}
+      show();
+      note.prepend(el("span",{},label("labelRoles")," · ",name.value.trim()," · "+selected.size+" "));
+    }));
+    const refresh=()=>{
+      count.textContent=" ("+selected.size+")";
+      apply.disabled=!name.value.trim()||!selected.size;
+    };
+    const choose=()=>{
+      if(player.src){player.pause();URL.revokeObjectURL(player.src);player.removeAttribute("src");}
+      playing.hidden=true;
+      const group=groups.get(select.value);
+      name.value=group.name;
+      selected=new Set(group.indices);
+      const pair=contrastPair(group.indices);
+      comparison.hidden=!pair.length;
+      comparison.replaceChildren();
+      if(pair.length)comparison.append(el("small",{},label("contrastSamples")),
+        ...pair.map(i=>play(doc.rows[i].path,"source",undefined,i)));
+      list.replaceChildren(...group.indices.map(i=>{
+        const row=doc.rows[i],check=el("input",{type:"checkbox",checked:true});
+        check.onchange=()=>{if(check.checked)selected.add(i);else selected.delete(i);refresh();};
+        return el("div",{className:"row"},el("label",{},check," ",el("bdi",{},row.path)),
+          channelReview(row)&&el("small",{},label("checkChannel")),
+          play(label("original"),"source",undefined,i));
+      }));
+      refresh();
+    };
+    select.onchange=choose;
+    name.oninput=refresh;
+    rolePanel.ontoggle=()=>{
+      if(!rolePanel.open)player.pause();
+      else if(!selected)choose();
+    };
+    rolePanel.append(el("summary",{},label("roleSuggestions")," ("+options.length+")"),
+      el("small",{},label("checkSpeaker")),select,field(label("role"),name),comparison,playing,player,apply,list);
+    rolePanel.hidden=false;
+    if(rolePanel.open)choose();
   }
   let canPilot=false;
   const pilotPanel=el("details",{className:"role-pilot",hidden:true});
@@ -1433,6 +1580,8 @@ export function quickAudio(request,t,setupView,inspectGame){
     refreshContinuation();
     groupPanel.hidden=dirty||!groupPanel.childElementCount;
     pilotPanel.hidden=dirty||!pilotPanel.childElementCount;
+    rolePanel.hidden=dirty||!rolePanel.childElementCount;
+    if(dirty)rolePanel.querySelector("audio")?.pause();
     scriptBox.hidden=dirty||!canSheet;
     if(dirty)scriptPreview.replaceChildren();
     for(const menu of rows.querySelectorAll(".repeat-translation"))menu.hidden=dirty;
@@ -1731,6 +1880,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     showPilot();
     resetExport();
     clearRows();
+    showRoleGroups();
     groupPanel.hidden=true;groupPanel.replaceChildren();
     scriptBox.hidden=true;scriptBox.open=false;scriptPreview.replaceChildren();
     heldLines.hidden=true;
@@ -1842,38 +1992,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         const player=el("audio",{controls:true,preload:"auto",onplay:()=>pauseOthers(player)});
         const sync=el("input",{type:"checkbox"});
         const playing=el("small",{className:"listening-path",role:"status",hidden:true});
-        const play=(name,kind,seek,clip=index)=>{
-          const control=button(name,async()=>{
-            if(busy)return;
-            await run(async()=>{
-              const same=player.dataset.clip===String(clip);
-              const offset=seek??(same&&sync.checked&&!player.ended&&player.dataset.kind!==kind?player.currentTime:0);
-              pauseOthers(null);
-              const {audio}=await api({action:"listen",id:doc.id,index:clip,kind,revision:doc.revision});
-              if(!item.open||!item.isConnected||document.querySelector("dialog:modal"))return;
-              if(player.src)URL.revokeObjectURL(player.src);
-              player.dataset.kind=kind;
-              player.dataset.clip=String(clip);
-              playing.hidden=false;
-              playing.replaceChildren(el("bdi",{},name)," · ",el("bdi",{},doc.rows[clip].path));
-              player.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(audio),c=>c.charCodeAt(0))],{type:"audio/wav"}));
-              for(const peer of item.querySelectorAll("button[aria-pressed]"))
-                peer.setAttribute("aria-pressed",String(peer===control));
-              if(offset>0)await seekBeforePlayback(player,offset);
-              if(item.open&&control.isConnected&&!document.querySelector("dialog:modal")){
-                // A slow audio device must not keep the entire editor disabled.
-                const url=player.src;
-                player.play().catch(error=>{
-                  if(!control.isConnected||player.src!==url||error.name==="AbortError")return;
-                  control.setAttribute("aria-pressed","false");
-                  playing.replaceChildren(el("span",{role:"alert"},label("audio")));
-                });
-              }
-            });
-            if(item.open&&control.isConnected)control.focus({preventScroll:true});
-          },{"aria-pressed":"false"});
-          return control;
-        };
+        const play=playback(item,player,playing,index,sync);
         item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
           row.previous_file&&play(label("previous"),"previous"),player,playing,
           (row.take||row.previous_file)&&el("label",{},sync," ",label("samePosition"))));
@@ -2041,6 +2160,18 @@ export function quickAudio(request,t,setupView,inspectGame){
           item.append(neighbour);
         }
         appendTiming(item,row);
+        if(channelCandidate(row)){
+          const pending=channelReview(row);
+          const hint=el("div",{className:"channel-hint row"});
+          if(pending)hint.append(el("small",{},label("checkChannel")," · ",
+            row.channel_hint==="band_path"?label("bandPath"):label("band")));
+          if(canReviewChannel)hint.append(button(pending?label("keepDry"):label("undoDry"),()=>run(async()=>{
+            if(dirty||!item.isConnected||doc.rows[index]!==row)return;
+            await update("review_channel",{index,source_hash:row.source_hash,keep_dry:pending});
+            refreshEdits(index);
+          }),{className:"mark-reviewed",disabled:dirty}));
+          item.append(hint);
+        }
         if(Number.isInteger(row.reused_from)&&doc.rows[row.reused_from])
           item.append(el("small",{},label("reused")," · ",el("bdi",{},doc.rows[row.reused_from].path)));
         if(row.take&&row.cpu_fallback)item.append(el("small",{},label("cpuFallback")));
@@ -2197,7 +2328,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption,reuseOption),note,unmatched,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,pilotResults,pilotPanel,review,heldLines,previewEdits,impact,saveEdited,renderEdited,renderVoices,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption,reuseOption),note,unmatched,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,rolePanel,pilotResults,pilotPanel,review,heldLines,previewEdits,impact,saveEdited,renderEdited,renderVoices,result,skipped,assistance,rows);
   panel.ondragover=e=>{
     e.preventDefault();
     if(busy||dirty)e.dataTransfer.dropEffect="none";
@@ -2243,7 +2374,9 @@ export function quickAudio(request,t,setupView,inspectGame){
     retryOption.hidden=result.retry_pronunciation!==true;
     reuseOption.hidden=result.reuse_exact!==true;
     canAlternate=result.alternate_take===true;
+    canLabelRoles=result.label_roles===true;
     canEffect=result.change_effect===true;
+    canReviewChannel=result.review_channel===true;
     canSheet=result.script_sheet===true;
     canGroup=result.language_holds===true;
     canCorrectedHolds=result.corrected_holds===true;

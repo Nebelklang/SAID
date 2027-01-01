@@ -126,6 +126,51 @@ EFFECTS = {
 }
 
 
+def channel_hint(audio, path, *, balance=None):
+    """Suggest listening only. A narrow spectrum cannot identify a device."""
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    # decode_source supplies canonical 16 kHz mono PCM. Sample at most 64
+    # windows across the whole clip. Ignore pauses, clicks and isolated tones.
+    size = 1024
+    x = np.frombuffer(audio, dtype="<i2", offset=44)
+    n = len(x)//size
+    if n<6:
+        return None
+    frames = x[:n*size].reshape(n,size)[np.linspace(0,n-1,min(n,64),dtype=int)]/32768.
+    energy = np.mean(frames**2,axis=1)
+    frames = frames[energy>max(1e-8,energy.max()*.01)]
+    if len(frames)<6:
+        return None
+    power = np.abs(np.fft.rfft(frames*np.hanning(size)))**2
+    hz = np.fft.rfftfreq(size,1/16000)
+    def level(lo,hi):
+        return 10*np.log10(power[:,(hz>=lo)&(hz<hi)].mean(axis=1)+1e-12)
+    mid = level(450,1250)
+    upper = level(1600,2400)
+    present = (upper>mid-30)&(upper<mid+20)&(mid>-50)
+    if present.sum()<max(6,len(frames)//2):
+        return None
+    if balance is not None:
+        # Coarse relative energy for choosing contrasting listening examples.
+        # No pitch or waveform, and no speaker identity inference.
+        for lo,hi in ((80,250),(250,450),(450,800),(800,1250),(1250,2000),(2000,3200),(3200,5200)):
+            db = np.median((level(lo,hi)-mid)[present])
+            balance.append(round(float(np.clip(db,-45,30))))
+    bass = (level(60,225)-mid)[present]
+    treble = (level(5400,6950)-upper)[present]
+    if np.mean((bass < -10)&(treble < -35))>=.75:
+        return "band"
+    # Softer roll-off needs independent evidence. Avoid substrings like radiator.
+    if (re.search(r"(?:^|[\W_])(?:radio|funk|intercom|walkie|phone|telefon|telephone|comms)(?=$|[\W_]|[0-9])",
+                  path.casefold()) and bass.mean()<7 and treble.mean() < -21
+            and (level(35,105)-mid)[present].mean() < -8):
+        return "band_path"
+    return None
+
+
 def filter_take(raw, effect):
     """Filter only a rendered mono take, before the existing provenance mark."""
     if effect not in EFFECTS:
@@ -599,6 +644,12 @@ def folder_defaults(doc):
             if "voice" not in row and (key := folder_key(row)) in samples}
 
 
+def role_name(role):
+    if not isinstance(role,str) or len(role)>80 or not role.isprintable():
+        raise ValueError("invalid_selection")
+    return role.strip()
+
+
 def edit_fields(doc, i, data):
     row = doc["rows"][i]
     from ..native.runtime import DIRECTIONS
@@ -615,10 +666,7 @@ def edit_fields(doc, i, data):
     if (type(voice) is not int or not 0 <= voice < len(doc["rows"])
             or doc["rows"][voice].get("held") or direction not in DIRECTIONS):
         raise ValueError("invalid_selection")
-    role = data.get("role",row.get("role",""))
-    if not isinstance(role,str) or len(role)>80 or not role.isprintable():
-        raise ValueError("invalid_selection")
-    row["role"] = role.strip()
+    row["role"] = role_name(data.get("role",row.get("role","")))
     for key in ("source","target"):
         text = data.get(key,row.get(key,""))
         if not isinstance(text,str) or len(text)>400:
@@ -795,6 +843,11 @@ def process(server, root, doc, i, data, *, reuse=None):
         try:
             audio = decode_source(raw)
             row["source_ms"] = round((len(audio)-44)/32)
+            if "channel_hint" not in row:
+                balance = []
+                row["channel_hint"] = channel_hint(audio,row["path"],balance=balance)
+                if balance:
+                    row["band_balance"] = balance
         except (ValueError,subprocess.CalledProcessError):
             row["source_error"] = True
             raise
@@ -1180,8 +1233,16 @@ def retry_inputs(doc):
         indices = [doc["resume_line"]]
     # A changed reference transcript can change a take without touching its row.
     refs = {rows[i].get("voice",i) for i in indices}
+    def performance(i):
+        saved = rows[i].copy()
+        # Dismissing a listening hint does not change the audio. Once a voice
+        # is fixed, labels only affect retries scoped to a particular role.
+        saved.pop("dry_choice",None)
+        if not role and "voice" in saved:
+            saved.pop("role",None)
+        return i,saved
     return (doc.get("locale"),doc.get("backend"),role,
-            [(i,rows[i].copy()) for i in indices],
+            [performance(i) for i in indices],
             {i:(rows[i].get("source_hash"),rows[i].get("source")) for i in refs})
 
 
@@ -1260,7 +1321,7 @@ def action(server, data, *, reuse=None):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
@@ -1336,7 +1397,7 @@ def action(server, data, *, reuse=None):
         if op == "export":
             return export_batch(folder,doc)
         retry = None
-        if (op in ("set_review","set_hold","save_edits","apply_script","repair")
+        if (op in ("set_review","set_hold","save_edits","apply_script","repair","label_roles","review_channel")
                 and ("resume_line" in doc or doc.get("pending_voice_role"))):
             retry = retry_inputs(doc)
         if op in ("script_sheet","preview_script","apply_script"):
@@ -1359,6 +1420,18 @@ def action(server, data, *, reuse=None):
                 # The document was read under the project lock. Discard these in-memory edits.
                 return dict(id=key,revision=doc["revision"],
                             affected=[i for i in existing if not rows[i].get("take")])
+        elif op == "label_roles":
+            # A label alone must never retire a take or materialize an implicit voice.
+            indices = data.get("indices")
+            role = role_name(data.get("role"))
+            if (not role or len(rows)!=doc["count"] or not isinstance(indices,list)
+                    or not 1<=len(indices)<=len(rows)
+                    or any(type(i) is not int or not 0<=i<len(rows) or rows[i].get("role")
+                           or rows[i].get("held") or rows[i].get("source_error") for i in indices)
+                    or len(set(indices))!=len(indices)):
+                raise ValueError("invalid_selection")
+            for i in indices:
+                rows[i]["role"] = role
         elif op == "language_holds":
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
@@ -1440,6 +1513,20 @@ def action(server, data, *, reuse=None):
                 if not batch or threading.current_thread() is not batch.worker:
                     raise ValueError("invalid_selection")
                 retry_pronunciation(server,folder,doc,i,data)
+            elif op=="review_channel":
+                row = rows[i]
+                keep = data.get("keep_dry")
+                if (type(keep) is not bool or not row.get("channel_hint") or not row.get("source")
+                        or row.get("held") or row.get("source_error") or row.get("effect","none")!="none"
+                        or keep==(row.get("dry_choice")==row["source_hash"])):
+                    raise ValueError("invalid_selection")
+                if data.get("source_hash")!=row["source_hash"]:
+                    raise ValueError("stale")
+                if keep:
+                    read(folder,row,"source")
+                    row["dry_choice"] = row["source_hash"]
+                else:
+                    row.pop("dry_choice")
             elif op=="change_effect":
                 change_effect(server,folder,doc,i,data)
             elif op in ("alternate_take","swap_take"):
@@ -1472,6 +1559,9 @@ def action(server, data, *, reuse=None):
                 row.setdefault("original_hash",row["source_hash"])
                 row.update(source_file=relative,source_hash=digest,issue="")
                 row.pop("source_ms",None)
+                row.pop("channel_hint",None)
+                row.pop("band_balance",None)
+                row.pop("dry_choice",None)
                 row.pop("source_error")
             elif op == "check_take":
                 row = rows[i]
@@ -1528,7 +1618,7 @@ def action(server, data, *, reuse=None):
         # A concurrent batch listing may briefly hold the receipt on Windows.
         # Retry the atomic replacement only, never the upload or render.
         write_receipt(path,doc,full_snapshot=True,replace_wait=0.25)
-        if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold","set_review","alternate_take","swap_take","change_effect"):
+        if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold","set_review","alternate_take","swap_take","change_effect","review_channel"):
             position = len(rows)-1 if op=="add" else i
             return compact_change(doc,position,linked)
         return doc

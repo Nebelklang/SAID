@@ -1480,6 +1480,36 @@ def test_context_stays_within_folder_and_language():
     rows[1]["path"]="b/2.wav"
     assert quick.previous_cue(rows,1,"en") is None
 
+def band_clip(low,high):
+    import numpy as np
+    # Fixed spectrum and phase seed, no microphone or model.
+    noise=np.random.default_rng(42).standard_normal(16000)
+    spectrum=np.fft.rfft(noise)
+    spectrum[:low]=0
+    spectrum[high:]=0
+    pcm=np.rint(np.fft.irfft(spectrum)*3000).astype("<i2")
+    return base64.b64decode(clip())[:44]+pcm.tobytes()
+
+
+def test_channel_hints_need_audio_evidence(monkeypatch):
+    import sys
+    pytest.importorskip("numpy")
+    narrow=band_clip(450,3100)
+    assert quick.channel_hint(narrow,"lines/1.wav")=="band"
+    for other in (band_clip(0,7600),band_clip(0,3000),band_clip(500,7600),
+                  band_clip(0,0),band_clip(999,1000),base64.b64decode(clip())):
+        assert quick.channel_hint(other,"radio/phone_1.wav") is None
+    # Bass still present. Require a separate file-name cue.
+    mild=band_clip(135,3200)
+    assert quick.channel_hint(mild,"scene/radiator.wav") is None
+    assert quick.channel_hint(mild,"scene/Radio_12.wav")=="band_path"
+    mixed=bytearray(band_clip(0,7500))
+    mixed[44:44+4096]=narrow[44:44+4096]
+    assert quick.channel_hint(bytes(mixed),"scene/1.wav") is None
+    monkeypatch.setitem(sys.modules,"numpy",None)
+    assert quick.channel_hint(narrow,"radio/1.wav") is None
+
+
 @pytest.mark.parametrize("effect",["phone","radio"])
 def test_filter_keeps_samples_and_mark(effect):
     import math
@@ -3132,12 +3162,14 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(take).to_have_attribute("data-seek-test",re.compile(".+"))
             assert abs(float(take.get_attribute("data-seek-test"))-.25)<.03
             pw.expect(take).to_have_attribute("data-kind","take")
+            first_url=take.get_attribute("src")
             take.evaluate("""a=>a.addEventListener("play",()=>{
                 a.dataset.seekNext=String(a.currentTime); a.pause();
             },{once:true})""")
             panel.get_by_role("button",name="Abweichung anhören · Tür · 900 ms",exact=True).click()
             pw.expect(take).to_have_attribute("data-seek-next",re.compile(".+"))
             assert abs(float(take.get_attribute("data-seek-next"))-.5)<.03
+            assert take.get_attribute("src")==first_url
             jump=panel.get_by_role("button",name="Im Zieltext auswählen · 1,5",exact=True)
             second=panel.get_by_role("button",name="Im Zieltext auswählen · Brücke",exact=True)
             extra=panel.get_by_role("button",name="Zusatz im Zieltext verorten · direkt",exact=True)
@@ -3811,6 +3843,28 @@ def test_skip_decision_is_reversible_and_cannot_break_voice_links(tmp_path):
     assert call("open",id=key)["revision"]==7
 
 
+def test_single_resume_survives_channel_and_role_labels(tmp_path,monkeypatch):
+    pytest.importorskip("numpy")
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    key=quick.action(server,dict(action="create",count=2))["id"]
+    def call(op,revision,**fields):
+        return quick.action(server,dict(action=op,id=key,revision=revision,**fields))
+    for i in range(2):
+        call("add",i,path=f"Guard_{i}.wav",audio=base64.b64encode(band_clip(450,3100)).decode())
+    monkeypatch.setattr(quick,"render_preview",lambda *a:(dict(error="model_not_ready"),409))
+    paused=call("process",2,index=0,source="Hello",target="Hallo",locale="en",backend="cpu",single_line=True)
+    assert paused["resume_line"]==0
+    row=paused["rows"][0]
+    with pytest.raises(ValueError,match="stale"):
+        call("review_channel",3,index=0,keep_dry=True,source_hash="other")
+    reviewed=call("review_channel",3,index=0,keep_dry=True,source_hash=row["source_hash"])
+    assert reviewed["resume_line"]==0
+    labeled=call("label_roles",4,indices=[0,1],role="Guard")
+    assert labeled["resume_line"]==0
+    assert labeled["rows"][0]==dict(row,dry_choice=row["source_hash"],role="Guard")
+    assert labeled["rows"][1]==dict(paused["rows"][1],role="Guard")
+
+
 def test_voice_resume_survives_independent_review_and_edits(tmp_path,monkeypatch):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object())
     key=quick.action(server,dict(action="create",count=4,folder_roles=True))["id"]
@@ -4089,6 +4143,82 @@ def test_quick_hardware_thresholds():
         assert variant(minimum)==key and variant(minimum-1)!=key
 
 
+def test_filename_roles_browser(tmp_path,monkeypatch):
+    import os
+    from said.ui.server import make_server
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles","ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        def call(op,**data):
+            return quick.action(server,dict(action=op,**data))
+        paths=["one/Guard_001.wav","one/Guard_002.wav","one/Guard_003.wav","two/Guard_004.wav",
+               "one/守衛_1.wav","one/守衛_2.wav","one/001.wav","one/002.wav","one/Guard_005.wav"]
+        import importlib.util
+        spectrum=importlib.util.find_spec("numpy") is not None
+        key=call("create",count=len(paths),locale="de")["id"]
+        for i,path in enumerate(paths):
+            audio=clip()
+            if spectrum and i<3:
+                audio=base64.b64encode(band_clip(450,3100) if i==1 else band_clip(0,7600)).decode()
+            doc=call("add",id=key,revision=i,path=path,audio=audio)
+        monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Hallo")
+        call("transcribe_batch",id=key,revision=doc["revision"],locale="de",backend="cpu")
+        server.quick_batch.worker.join(10)
+        assert server.quick_batch.snapshot()["state"]=="transcribed"
+        doc=call("open",id=key)
+        monkeypatch.setattr(quick,"render_preview",lambda *a:(
+            dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+        doc=call("process",index=0,id=key,revision=doc["revision"],locale="de",backend="cpu",
+                 source="Hallo",target="Hallo",direction="whisper")
+        doc=call("set_hold",index=8,id=key,revision=doc["revision"],held=True)
+        for indices in ([0,8],[0,True],[0,0],[1,99],[]):
+            with pytest.raises(ValueError,match="invalid_selection"):
+                call("label_roles",id=key,revision=doc["revision"],indices=indices,role="Guard")
+        assert call("open",id=key)==doc
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(locale="en-US",viewport={"width":390,"height":700})
+            page.set_default_timeout(12000)
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            panel.get_by_text("Open unfinished batch",exact=True).click()
+            groups=panel.locator(".role-suggestions")
+            groups.locator("summary").press("Enter")
+            pw.expect(groups.locator("option")).to_have_count(2)
+            assert groups.locator("option").all_text_contents()==["one/Guard · 3","one/守衛 · 2"]
+            if spectrum:
+                contrast=groups.locator(".role-contrast")
+                assert contrast.locator("button").all_text_contents()==paths[:2]
+                pw.expect(groups).to_contain_text("Check radio or phone sound")
+                contrast.locator("button").last.press("Enter")
+            else:
+                groups.get_by_role("button",name="Original",exact=True).nth(1).press("Enter")
+            pw.expect(groups.locator(".listening-path")).to_contain_text(paths[1])
+            groups.get_by_role("checkbox").nth(1).uncheck()
+            groups.get_by_role("textbox",name="Role",exact=True).fill("Wache")
+            groups.get_by_role("button",name="Assign role (2)").press("Enter")
+            pw.expect(groups.locator("option")).to_have_count(1)
+            pw.expect(groups.locator(".role-contrast")).to_be_hidden()
+            saved=call("open",id=key)
+            for i,row in enumerate(doc["rows"]):
+                assert saved["rows"][i]==(dict(row,role="Wache") if i in (0,2) else row)
+            with pytest.raises(ValueError,match="invalid_selection"):
+                call("label_roles",id=key,revision=saved["revision"],indices=[1,2],role="Other")
+            assert call("open",id=key)==saved
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(10)
+
+
 def test_role_pilot_browser(tmp_path,monkeypatch):
     import os
     from said.ui.server import make_server
@@ -4212,8 +4342,11 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
             # sample in this exact folder, even with matching role names elsewhere.
             key=call("create",count=4,locale="en",folder_roles=True,folder_voice=True)["id"]
             names=["A/Guard/1.wav","A/Guard/2.wav","A/Guard/3.wav","B/Guard/4.wav"]
+            import importlib.util
+            spectrum=importlib.util.find_spec("numpy") is not None
             for i,name in enumerate(names):
-                call("add",id=key,revision=i,path=name,audio=clip())
+                audio=base64.b64encode(band_clip(450,3100)).decode() if i==1 and spectrum else clip()
+                call("add",id=key,revision=i,path=name,audio=audio)
             script=iter(lines[:4])
             monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Ready" if a[-1]=="en" else calls[-1])
             monkeypatch.setattr(server.disc,"_prepare_line",lambda audio,source,target,locale,previous:(source,next(script)))
@@ -4245,13 +4378,28 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
             assert "voice" not in changed[3] and changed[3]["target"]==long
             pw.expect(report).not_to_contain_text("Possibly too long based on role samples")
             before_calls=list(calls)
-            results.get_by_text(names[1],exact=True).press("Enter")
+            if spectrum:
+                pw.expect(report).to_contain_text("1 · Check radio or phone sound")
+                report.get_by_role("button",name=names[1],exact=True).press("Enter")
+                pw.expect(panel.locator(".channel-hint")).to_contain_text("Limited frequency range")
+                panel.get_by_role("button",name="Keep without radio or phone effect").press("Enter")
+                pw.expect(report).not_to_contain_text("Check radio or phone sound")
+                choice=call("open",id=key)["rows"][1]
+                assert choice["dry_choice"]==choice["source_hash"] and choice["take_hash"]==changed[1]["take_hash"]
+                page.reload()
+                panel.get_by_text("Open unfinished batch",exact=True).first.click()
+                results.get_by_text(names[1],exact=True).press("Enter")
+                panel.get_by_role("button",name="Show channel hint again").press("Enter")
+                pw.expect(report).to_contain_text("1 · Check radio or phone sound")
+            else:
+                results.get_by_text(names[1],exact=True).press("Enter")
             panel.locator("summary:focus").locator("..").get_by_role("combobox",name="Effect",exact=True).select_option("radio")
             apply=panel.get_by_role("button",name="Apply effect without regenerating speech")
             apply.press("Enter")
             pw.expect(apply).to_have_count(0,timeout=15000)
             row=call("open",id=key)["rows"][1]
             assert row["effect"]=="radio" and row["clean_hash"]==changed[1]["take_hash"]
+            pw.expect(report).not_to_contain_text("Check radio or phone sound")
             assert row["take_hash"]!=row["clean_hash"] and calls==before_calls
             page.reload()
             panel.get_by_text("Open unfinished batch",exact=True).first.click()
@@ -4263,6 +4411,8 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
             pw.expect(apply).to_have_count(0,timeout=15000)
             restored=call("open",id=key)["rows"][1]
             assert restored["take_hash"]==changed[1]["take_hash"] and calls==before_calls
+            if spectrum:
+                pw.expect(report).to_contain_text("1 · Check radio or phone sound")
 
             # Start through the UI. Only the third clip has the same preceding cue.
             setup.lock=threading.Lock()

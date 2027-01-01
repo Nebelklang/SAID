@@ -150,6 +150,18 @@ class Cascade:
 
 
 _batch = ContextVar("said_recording_batch",default=None)
+_word_times = ContextVar("said_word_times",default=None)
+
+
+@contextmanager
+def recording_word_times():
+    """Capture validated word starts for one recognition without retaining audio."""
+    starts = []
+    token = _word_times.set(starts)
+    try:
+        yield starts
+    finally:
+        _word_times.reset(token)
 
 
 @contextmanager
@@ -254,6 +266,10 @@ def recognize_recording(session, raw, locale):
                 if not result.get("language"):
                     raise ValueError("voice_language")
                 return result["text"].strip(), result["language"]
+            starts = _word_times.get()
+            if starts is not None:
+                starts.extend((word["text"],round(1000*(word["start_sample"]-window.start_sample)/window.sample_rate))
+                              for word in result["words"])
             return result["text"].strip()
     except (wave.Error, EOFError, ImportError, OSError, RuntimeError) as error:
         raise ValueError("speech_setup") from error

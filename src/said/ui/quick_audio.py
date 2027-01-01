@@ -19,7 +19,7 @@ import wave
 from ..core.jobs import now, project_lock, read_json, rename_exclusive, write_receipt, JobLockedError
 from ..review.files import read_stable_bytes
 from ..text.print_translation import SOURCES, source_key
-from ..dialogue.cascade import recognize_recording, recording_batch
+from ..dialogue.cascade import recognize_recording, recording_batch, recording_word_times
 from .dialogue_batch import guided_reference, reference
 from .text_editor import render_preview
 from .workspaces import local_path, plain
@@ -295,7 +295,7 @@ def reviewable(row):
             and (row.get("issue") or row.get("timing_review") or row.get("contour")=="unavailable"))
 
 
-TAKE_FIELDS = ("take_file","take_hash","heard","pronunciation_ranges","check_pending","window_ms","duration_ms",
+TAKE_FIELDS = ("take_file","take_hash","heard","pronunciation_ranges","mismatch_jumps","check_pending","window_ms","duration_ms",
                "slot_ms","timing_review","pause_shift_ms","contour","reviewed_hash","take_variant")
 
 
@@ -465,7 +465,7 @@ def pronunciation_tokens(text):
         yield value, match.span()
 
 
-def pronunciation_ranges(target, heard):
+def pronunciation_ranges(target, heard, anchors=None):
     """Code point offsets into both original strings, including missing words."""
     left, right = list(pronunciation_tokens(target)), list(pronunciation_tokens(heard))
     a, b = [v for v,_ in left], [v for v,_ in right]
@@ -476,10 +476,17 @@ def pronunciation_ranges(target, heard):
     ranges = [[], []]
     for tag,i,j,k,l in SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
         if tag != "equal":
+            if anchors is not None and right:
+                # Missing speech has no timestamp. Use the adjacent spoken word.
+                anchors.append(min(k,len(right)-1))
             if i < j:
                 ranges[0].append([left[i][1][0],left[j-1][1][1]])
             if k < l:
-                ranges[1].append([right[k][1][0],right[l-1][1][1]])
+                span = [right[k][1][0],right[l-1][1][1]]
+                if tag == "insert":
+                    # Anchor extra recognized speech before the next word or final punctuation.
+                    span.append(left[i][1][0] if i < len(left) else left[-1][1][1] if left else 0)
+                ranges[1].append(span)
     # Bound receipt growth for two takes per clip in a full 2,000-line project.
     # Group nearby differences without dropping any changed words.
     for spans in ranges:
@@ -489,23 +496,47 @@ def pronunciation_ranges(target, heard):
     return ranges
 
 
+def mismatch_starts(heard, anchors, starts, duration):
+    """Only jump when the recognized words account for the entire transcript."""
+    if not anchors or not starts:
+        return []
+    words = [(token,ms) for word,ms in starts for token,_ in pronunciation_tokens(word)]
+    transcript = list(pronunciation_tokens(heard))
+    if [v for v,_ in words] != [v for v,_ in transcript]:
+        return []
+    jumps = {}
+    for index in anchors:
+        ms = words[index][1]
+        if 0 <= ms < duration and ms not in jumps:
+            jumps[ms] = [ms,*transcript[index][1]]
+            if len(jumps) == 12:
+                break
+    return list(jumps.values())
+
+
 def check_pronunciation(disc, row, raw):
     row.pop("reviewed_hash",None)
     row["check_pending"] = True
     row.pop("heard",None)
     row.pop("pronunciation_ranges",None)
+    row.pop("mismatch_jumps",None)
     try:
-        heard = recognize_recording(disc,decode(raw),"de")
+        with recording_word_times() as starts:
+            heard = recognize_recording(disc,decode(raw),"de")
     except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
         row["issue"] = "speech_setup" if str(error)=="speech_setup" else "check_failed"
         return
     row.pop("check_pending")
     row["heard"] = heard
     row["issue"] = "timing" if row.get("timing_review") else ""
-    ranges = pronunciation_ranges(row["target"],heard)
+    anchors = []
+    ranges = pronunciation_ranges(row["target"],heard,anchors)
     if ranges is not None:
         if ranges:
             row["pronunciation_ranges"] = ranges
+            jumps = mismatch_starts(heard,anchors,starts,row.get("duration_ms",0))
+            if jumps:
+                row["mismatch_jumps"] = jumps
         row["issue"] = "pronunciation_review"
 
 

@@ -1317,11 +1317,28 @@ export function quickAudio(request,t,setupView,inspectGame){
       return indices;
     };
   }
-  function pronunciationLine(title,text,ranges){
+  function pronunciationLine(title,text,ranges,target,expected){
     const chars=Array.from(text),line=el("small",{},label(title)," · ");
     let pos=0;
-    for(const [start,end] of ranges){
-      line.append(chars.slice(pos,start).join(""),el("mark",{},chars.slice(start,end).join("")));
+    for(const [start,end,anchor] of ranges){
+      const word=chars.slice(start,end).join("");
+      const mark=el("mark",{},word);
+      line.append(chars.slice(pos,start).join(""));
+      const extra=title==="heard"&&Number.isInteger(anchor);
+      if(title==="german"||extra){
+        const offset=Array.from(expected).slice(0,extra?anchor:start).join("").length;
+        const action=extra?label("locateExtra"):label("selectMismatch");
+        const jump=el("button",{type:"button",title:action,
+          "aria-label":()=>action()+" · "+word,onclick:()=>{
+            if(busy||target.value!==expected)return;
+            target.focus();
+            target.setSelectionRange(offset,extra?offset:offset+word.length);
+          }},mark);
+        const sync=()=>{jump.disabled=target.value!==expected;};
+        target.addEventListener("input",sync);
+        sync();
+        line.append(jump);
+      }else line.append(mark);
       pos=end;
     }
     line.append(chars.slice(pos).join(""));
@@ -1681,6 +1698,15 @@ export function quickAudio(request,t,setupView,inspectGame){
         item.append(el("div",{className:"row"},play(()=>"A · "+q("original"),"source"),row.take&&play("B · DE","take"),
           row.previous_file&&play(label("previous"),"previous"),player,playing,
           (row.take||row.previous_file)&&el("label",{},sync," ",label("samePosition"))));
+        if(row.take&&row.heard&&row.mismatch_jumps?.length){
+          const chars=Array.from(row.heard);
+          for(const [ms,start,end] of row.mismatch_jumps){
+            if(!Number.isInteger(ms)||ms<0||ms>=row.duration_ms)continue;
+            const word=chars.slice(start,end).join("");
+            item.append(play(()=>q("hearMismatch")+" · "+word+" · "+ms+" ms","take",
+              Math.max(0,ms-400)/1000));
+          }
+        }
         if(row.take&&row.pause_shift_ms){
           const {original,take}=row.pause_shift_ms;
           const from=gap=>Math.max(0,gap[0]-400)/1000;
@@ -1808,8 +1834,8 @@ export function quickAudio(request,t,setupView,inspectGame){
         if(row.take_file)item.append(el("small",{},row.take_file));
         if(row.pronunciation_ranges?.length===2){
           const [expected,heard]=row.pronunciation_ranges;
-          item.append(pronunciationLine("german",row.target,expected),
-            pronunciationLine("heard",row.heard,heard));
+          item.append(pronunciationLine("german",row.target,expected,target,row.target),
+            pronunciationLine("heard",row.heard,heard,target,row.target));
         }else if(row.heard)item.append(el("small",{},label("heard")," · "+row.heard));
         item.append(field(label("clipLanguage"),source_locale),el("small",{},label("keepText")),
           field(label("original"),source),warning,field(label("german"),target),

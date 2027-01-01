@@ -49,7 +49,28 @@ def test_pronunciation_ranges_keep_original_offsets():
     expected,actual=quick.pronunciation_ranges(target,heard)
     assert [target[a:b] for a,b in expected]==["nicht","1,5"]
     assert [heard[a:b] for a,b in actual]==["15"]
-    assert quick.pronunciation_ranges("Tür auf","Tür sofort auf")==[[],[[4,10]]]
+    assert quick.pronunciation_ranges("Tür auf","Tür sofort auf")==[[],[[4,10,4]]]
+    assert quick.pronunciation_ranges("Los!","Jetzt los!")==[[],[[0,5,0]]]
+    assert quick.pronunciation_ranges("Los!","Los jetzt!")==[[],[[4,9,3]]]
+
+
+def test_mismatch_seek_requires_exact_word_evidence():
+    heard="Noch 15 Sekunden."
+    starts=[("Noch",30),("15",650),("Sekunden.",900)]
+    anchors=[]
+    quick.pronunciation_ranges("Noch 1,5 Sekunden.",heard,anchors)
+    assert quick.mismatch_starts(heard,anchors,starts,1300)==[[650,5,7]]
+    assert not quick.mismatch_starts(heard,anchors,starts[:-1],1300)
+    assert not quick.mismatch_starts(heard,[],starts,1300)
+    assert not quick.mismatch_starts(heard,anchors,starts,650)
+
+
+def test_missing_words_anchor_to_neighbours():
+    heard="Geh durch die Tür"
+    starts=[("Geh",50),("durch",540),("die",800),("Tür",1050)]
+    anchors=[]
+    quick.pronunciation_ranges("Bitte Geh nicht durch die Tür jetzt",heard,anchors)
+    assert quick.mismatch_starts(heard,anchors,starts,1500)==[[50,0,3],[540,4,9],[1050,14,17]]
 
 
 def test_fragmented_pronunciation_in_full_project():
@@ -670,6 +691,15 @@ def test_mixed_recordings_share_whisper_until_model_changes(tmp_path,monkeypatch
     for _ in range(3):
         assert cascade.recognize_recording(session,raw,"auto")==("Wait","en")
         assert cascade.recognize_recording(session,raw,"de")=="Warte"
+    with cascade.recording_word_times() as starts:
+        assert cascade.recognize_recording(session,raw,"de")=="Warte"
+    assert starts==[("Warte",0)]
+    row=dict(target="Hallo",duration_ms=1000)
+    quick.check_pronunciation(session,row,raw)
+    assert row["mismatch_jumps"]==[[0,0,5]]
+    row["target"]="Warte"
+    quick.check_pronunciation(session,row,raw)
+    assert "mismatch_jumps" not in row
     assert loaded==["whisper","parakeet"]
     primary.write_bytes(b"new primary")
     assert cascade.recognize_recording(session,raw,"de")=="Warte"
@@ -2781,7 +2811,9 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             flagged["rows"][0]["timing_review"]=True
             mismatch=flagged["rows"][1]
             mismatch["issue"]="pronunciation_review"
-            mismatch["heard"]="Nicht "+mismatch["target"]
+            mismatch["mismatch_jumps"]=[[650,7,9],[900,34,37]]
+            mismatch["target"]="\U00010400 Noch 1,5 Sekunden bis zur Brücke."
+            mismatch["heard"]="\U00010400 Noch 15 Sekunden bis direkt zur Tür."
             mismatch["pronunciation_ranges"]=quick.pronunciation_ranges(mismatch["target"],mismatch["heard"])
             quick.write_receipt(receipt,flagged)
             before_review=list(calls)
@@ -2791,7 +2823,41 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             advance.press("Enter")
             pw.expect(panel.locator("summary").filter(has_text=flagged["rows"][1]["path"]).last).to_be_focused()
             pw.expect(advance).to_have_count(0)
-            pw.expect(panel.locator("mark:visible")).to_have_text("Nicht")
+            listen=panel.get_by_role("button",name="Abweichung anhören · 15 · 650 ms",exact=True)
+            take=listen.locator("..").locator("audio").first
+            take.evaluate("""a=>a.addEventListener("play",()=>{
+                a.dataset.seekTest=String(a.currentTime); a.pause();
+            },{once:true})""")
+            listen.press("Enter")
+            pw.expect(take).to_have_attribute("data-seek-test",re.compile(".+"))
+            assert abs(float(take.get_attribute("data-seek-test"))-.25)<.03
+            pw.expect(take).to_have_attribute("data-kind","take")
+            take.evaluate("""a=>a.addEventListener("play",()=>{
+                a.dataset.seekNext=String(a.currentTime); a.pause();
+            },{once:true})""")
+            panel.get_by_role("button",name="Abweichung anhören · Tür · 900 ms",exact=True).click()
+            pw.expect(take).to_have_attribute("data-seek-next",re.compile(".+"))
+            assert abs(float(take.get_attribute("data-seek-next"))-.5)<.03
+            jump=panel.get_by_role("button",name="Im Zieltext auswählen · 1,5",exact=True)
+            second=panel.get_by_role("button",name="Im Zieltext auswählen · Brücke",exact=True)
+            extra=panel.get_by_role("button",name="Zusatz im Zieltext verorten · direkt",exact=True)
+            extra.press("Enter")
+            field=panel.locator("textarea:focus")
+            pw.expect(field).to_have_value(mismatch["target"])
+            assert field.evaluate("e=>e.selectionStart===e.selectionEnd && e.value.slice(e.selectionStart)==='zur Brücke.'")
+            jump.click()
+            pw.expect(field).to_have_value(mismatch["target"])
+            assert field.evaluate("e=>e.value.slice(e.selectionStart,e.selectionEnd)")=="1,5"
+            field.fill("Entwurf")
+            pw.expect(second).to_be_disabled()
+            pw.expect(extra).to_be_disabled()
+            pw.expect(jump).to_be_disabled()
+            field.fill(mismatch["target"])
+            pw.expect(jump).to_be_enabled()
+            second.press("Enter")
+            pw.expect(field).to_have_value(mismatch["target"])
+            assert field.evaluate("e=>e.value.slice(e.selectionStart,e.selectionEnd)")=="Brücke"
+            pw.expect(panel.locator("mark:visible").last).to_have_text("Tür")
             flagged=quick.read_json(receipt)
             assert flagged["rows"][0]["reviewed_hash"]==flagged["rows"][0]["take_hash"]
             assert not flagged["rows"][1].get("reviewed_hash")

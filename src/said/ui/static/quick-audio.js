@@ -1274,7 +1274,12 @@ export function quickAudio(request,t,setupView,inspectGame){
     }
   }),{hidden:true});
   async function renderEdit(index,edit,editedOnly=false){
-    await process(index,{...edit,voice:Number(edit.voice),single_line:true,edited_only:editedOnly});
+    try{
+      await process(index,{...edit,voice:Number(edit.voice),single_line:true,edited_only:editedOnly});
+    }catch(error){
+      // The batch path rebuilds the edited rows before run() handles the error.
+      throw Object.assign(Error(error.message||q("failed")),{renderIndex:index});
+    }
     drafts.delete(index);
   }
   function syncDrafts(){
@@ -1308,6 +1313,8 @@ export function quickAudio(request,t,setupView,inspectGame){
     try{await update("process",{index,backend:device.value,locale:language.value,noncommercial,...edit});}
     catch(error){
       if(error.body?.error==="voice_review")throw sampleError(error);
+      const code=error.body?.error;
+      if(edit.single_line&&Object.hasOwn(problems,code))throw Error(problems[code]());
       throw error;
     }
   }
@@ -1807,7 +1814,11 @@ export function quickAudio(request,t,setupView,inspectGame){
             const display=current&&current!=="auto"?sourceName(current):q("undetected");
             const automatic=selected==="auto"?q("auto")+" · ":"";
             const correction=detected&&detected!==current?" · "+q("auto")+" · "+sourceName(detected):"";
-            return automatic+display+" → "+sourceName("de")+correction;
+            const target=sourceName("de");
+            const next=automatic+display+" → "+target+correction;
+            if(!row.take||!row.language||row.language===current)return next;
+            const used=row.language==="auto"?q("undetected"):sourceName(row.language);
+            return q("existingTake")+" · "+used+" → "+target+" / "+q("nextRender")+" · "+next;
           }));
         }
         languageStatus.addEventListener("localechange",refreshLanguage);
@@ -1827,6 +1838,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         }));
         const discard=button(label("discard"),()=>{drafts.delete(index);refreshEdits(index);},{hidden:!draft});
         for(const node of Object.values(fields))node.oninput=()=>{
+          item.firstElementChild.querySelector(".render-error")?.remove();
           const edit=values();
           warning.hidden=!linked||edit.source.trim()===initial.source;
           const changed=Object.keys(fields).some(key=>edit[key]!==initial[key]);
@@ -1894,7 +1906,22 @@ export function quickAudio(request,t,setupView,inspectGame){
         if(files.length)showSelection();
         else note.replaceChildren();
         note.prepend(el("div",{},label("folderReadError")," · ",error.message));
-      }else note.textContent=error.message||q("failed");
+      }else{
+        note.textContent=error.message||q("failed");
+        if(Number.isInteger(error.renderIndex)){
+          const item=rows.children[error.renderIndex];
+          if(item){
+            item.open=true;
+            const summary=item.firstElementChild;
+            summary.querySelector(".render-error")?.remove();
+            const message=el("span",{className:"render-error",role:"alert"},
+              " · ",note.textContent);
+            summary.append(message);
+            summary.focus();
+            message.scrollIntoView({block:"nearest"});
+          }
+        }
+      }
     }
     finally{
       recent.hidden=!hasRecent||!!doc||!!files.length||dirty||!offer.hidden;

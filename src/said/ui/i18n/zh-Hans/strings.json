@@ -824,6 +824,8 @@
   "quick.extraFiles": "批次中多出",
   "quick.saveReport": "将报告保存为 JSON",
   "quick.noSpeech": "未检测到语音",
+  "quick.existingTake": "当前录音",
+  "quick.nextRender": "下次配音",
   "quick.clipLanguage": "此句的原始语言",
   "quick.inherit": "使用批处理设置",
   "quick.previewTranslation": "预览翻译",

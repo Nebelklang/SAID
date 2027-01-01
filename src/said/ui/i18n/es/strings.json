@@ -824,6 +824,8 @@
   "quick.extraFiles": "Adicionales en el lote",
   "quick.saveReport": "Guardar informe en JSON",
   "quick.noSpeech": "No se detectó voz",
+  "quick.existingTake": "Toma actual",
+  "quick.nextRender": "Próximo doblaje",
   "quick.clipLanguage": "Idioma original de esta línea",
   "quick.inherit": "Usar el ajuste del lote",
   "quick.previewTranslation": "Vista previa de la traducción",

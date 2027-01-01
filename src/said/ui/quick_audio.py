@@ -607,7 +607,7 @@ def edit_fields(doc, i, data):
                     and sibling.get("issue") != "voice_pending"):
                 sibling["language"] = sibling.get("detected_language", "auto")
     previous_locale = row.get("source_locale", doc["locale"])
-    if (locale == "auto" and previous_locale != "auto" and row.get("source")
+    if (locale == "auto" and (previous_locale != "auto" or row.get("take")) and row.get("source")
             and ("source_locale" in data or row.get("issue") != "voice_pending")):
         row["language"] = row.get("detected_language", "auto")
     doc.update(locale=batch_locale,backend=selected)
@@ -618,9 +618,15 @@ def edit_fields(doc, i, data):
     return locale,selected,voice,effect,direction
 
 
-def same_take_inputs(row, before, i, voice, effect, direction):
+def same_take_inputs(row, before, i, locale, voice, effect, direction):
+    # Compare the language actually used by the take, including inherited choices.
+    if before.get("take"):
+        resolved = row.get("detected_language") if locale=="auto" else locale
+        same_language = bool(resolved and resolved!="auto" and resolved==before.get("language"))
+    else:
+        same_language = row.get("source_locale")==before.get("source_locale")
     return (row["source"]==before.get("source","") and row["target"]==before.get("target","")
-                and row.get("source_locale")==before.get("source_locale")
+                and same_language
                 and voice==before.get("voice",i) and effect==before.get("effect","none")
                 and direction==before.get("direction","auto"))
 
@@ -645,7 +651,7 @@ def save_edits(folder, doc, data):
         locale,_,voice,effect,direction = edit_fields(doc,i,dict(change,locale=data["locale"],backend=data["backend"]))
         if row["source"]!=before.get("source",""):
             prompts.add(i)
-        if same_take_inputs(row,before,i,voice,effect,direction):
+        if same_take_inputs(row,before,i,locale,voice,effect,direction):
             continue  # Role labels alone do not change the audio.
         if voice!=i:
             samples.add(voice)
@@ -683,11 +689,22 @@ def queue_prompt_changes(rows,prompts):
 def process(server, root, doc, i, data):
     row = doc["rows"][i]
     disc = server.disc
-    before = row.copy() if data.get("edited_only") is True and row.get("take") else None
+    replacing = (data.get("action")=="process" and data.get("single_line") is True
+                 and row.get("take"))
+    before = row.copy() if replacing and data.get("edited_only") is True else None
+    # Alternatives compare performances of the same line, even after another
+    # clip changed the batch default. Preserve the inherited setting for edits.
+    take_language = row.get("language") if data.get("action")=="alternate_take" else None
     locale,selected,voice,effect,direction = edit_fields(doc,i,data)
-    if (before and data.get("action")=="process" and data.get("single_line") is True
-            and same_take_inputs(row,before,i,voice,effect,direction)):
+    if take_language:
+        locale = take_language
+    if before and same_take_inputs(row,before,i,locale,voice,effect,direction):
         return
+    # Keep the reviewed take and its A/B history if fresh detection confirms
+    # the original language and none of the other performance inputs changed.
+    recognizing = replacing and (not row.get("source") or
+                                 (locale=="auto" and not row.get("detected_language")))
+    pending_take = row.copy() if before and recognizing and row.get("source") else None
     # Validate an explicit choice before retiring a take. Batch failures stay per clip.
     prompt = voice_sample(root,doc["rows"],voice) if voice!=i and "voice" in data else None
     backend = speech_backend(server, selected)
@@ -725,6 +742,11 @@ def process(server, root, doc, i, data):
                 _, detected = recognize_recording(disc,audio,"auto")
                 row["detected_language"] = locale = recording_locale(detected)
         row["language"] = locale
+        if pending_take and same_take_inputs(row,before,i,locale,voice,effect,direction):
+            row.clear()
+            row.update(pending_take,language=locale,detected_language=locale)
+            return
+        recognizing = False
         if scan:
             return
         if not row["target"]:
@@ -779,8 +801,12 @@ def process(server, root, doc, i, data):
             "unsupported_source",
             "model_not_ready","vulkan_unavailable","invalid_reference","invalid_spoken_text",
             "native_render_timeout","preview_unavailable","stale"} else "audio_error"
-        if row["issue"]=="voice_review" and not row.get("source"):
+        if row["issue"]=="voice_review" and (recognizing or not row.get("source")):
             row["issue"]="transcript_review"
+        if replacing and not row.get("take"):
+            # No replacement audio was produced. Preserve the active take and
+            # its A/B history on disk and let the client retry the same draft.
+            raise ValueError(row["issue"]) from error
 
 
 def change_take(server, folder, doc, i, data):
@@ -1374,4 +1400,7 @@ def handle(handler, data):
 
 def error_code(exc):
     return str(exc) if str(exc) in {"voice_review","translation","translation_consent","voice_language","translation_length","translation_input","unsupported_source","duplicate","stale","invalid_sheet","voice_length","digital_silence","invalid_path","incomplete",
+        "speech_setup","transcript_review","no_activity","no_speech","audio_error",
+        "model_not_ready","vulkan_unavailable","invalid_reference","invalid_spoken_text",
+        "native_render_timeout","preview_unavailable",
         "selection_changed","voice_in_use","alternative_failed","batch_busy","export_changed","export_space","export_collision"} else "audio_unavailable"

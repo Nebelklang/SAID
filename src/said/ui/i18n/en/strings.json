@@ -824,6 +824,8 @@
   "quick.extraFiles": "Extra in batch",
   "quick.saveReport": "Save report as JSON",
   "quick.noSpeech": "No speech detected",
+  "quick.existingTake": "Existing take",
+  "quick.nextRender": "Next render",
   "quick.clipLanguage": "Source language for this line",
   "quick.inherit": "Use batch setting",
   "quick.previewTranslation": "Preview translation",

@@ -824,6 +824,8 @@
   "quick.extraFiles": "Extras no lote",
   "quick.saveReport": "Salvar relatório em JSON",
   "quick.noSpeech": "Nenhuma fala detectada",
+  "quick.existingTake": "Gravação atual",
+  "quick.nextRender": "Próxima dublagem",
   "quick.clipLanguage": "Idioma original desta fala",
   "quick.inherit": "Usar configuração do lote",
   "quick.previewTranslation": "Prévia da tradução",

@@ -824,6 +824,8 @@
   "quick.extraFiles": "일괄 작업에 추가됨",
   "quick.saveReport": "보고서를 JSON으로 저장",
   "quick.noSpeech": "음성이 감지되지 않음",
+  "quick.existingTake": "현재 녹음",
+  "quick.nextRender": "다음 더빙",
   "quick.clipLanguage": "이 대사의 원본 언어",
   "quick.inherit": "일괄 설정 사용",
   "quick.previewTranslation": "번역 미리보기",

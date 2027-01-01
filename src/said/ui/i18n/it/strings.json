@@ -824,6 +824,8 @@
   "quick.extraFiles": "In più nel lotto",
   "quick.saveReport": "Salva rapporto in JSON",
   "quick.noSpeech": "Nessuna voce rilevata",
+  "quick.existingTake": "Registrazione attuale",
+  "quick.nextRender": "Prossimo doppiaggio",
   "quick.clipLanguage": "Lingua originale della battuta",
   "quick.inherit": "Usa la lingua del lotto",
   "quick.previewTranslation": "Anteprima della traduzione",

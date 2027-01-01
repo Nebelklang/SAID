@@ -824,6 +824,8 @@
   "quick.extraFiles": "Zusätzlich im Stapel",
   "quick.saveReport": "Bericht als JSON speichern",
   "quick.noSpeech": "Keine Sprache erkannt",
+  "quick.existingTake": "Bisherige Aufnahme",
+  "quick.nextRender": "Nächste Vertonung",
   "quick.clipLanguage": "Originalsprache dieser Zeile",
   "quick.inherit": "Wie im Stapel",
   "quick.previewTranslation": "Übersetzung vorschlagen",

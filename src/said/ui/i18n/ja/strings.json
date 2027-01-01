@@ -824,6 +824,8 @@
   "quick.extraFiles": "バッチ内の余分なファイル",
   "quick.saveReport": "レポートを JSON で保存",
   "quick.noSpeech": "音声が検出されませんでした",
+  "quick.existingTake": "現在のテイク",
+  "quick.nextRender": "次の吹き替え",
   "quick.clipLanguage": "このセリフの原語",
   "quick.inherit": "バッチ設定に従う",
   "quick.previewTranslation": "翻訳をプレビュー",

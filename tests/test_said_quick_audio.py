@@ -195,6 +195,74 @@ def test_role_to_native_command_and_marked_effect(tmp_path,monkeypatch,direction
         assert result.getnframes()==22*2048 and result.readframes(22*2048)!=signal
 
 
+@pytest.mark.parametrize("op",["alternate_take","retry_pronunciation"])
+def test_alternative_keeps_rendered_language_after_batch_change(tmp_path,monkeypatch,op):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    def call(action,**kw):
+        return quick.action(server,dict(action=action,**kw))
+    key=call("create",count=2)["id"]
+    for i in range(2):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    refs=[]
+    def render(*args):
+        ref=args[-1]
+        refs.append((ref.get("source_locale"),ref.get("direction")))
+        raw=base64.b64decode(clip())
+        if ref.get("take_variant"):
+            raw=raw[:-2]+b"xx"
+        return dict(audio=base64.b64encode(raw).decode(),reached_limit=False,
+                    window_ms=1000,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"render_preview",render)
+    heard=iter(["Anders","Hallo","Hallo"])
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:next(heard))
+    first=call("process",index=0,id=key,revision=2,locale="ja",backend="cpu",
+               source="こんにちは",target="Hallo",direction="whisper")["rows"][0]
+    doc=call("process",index=1,id=key,revision=3,locale="en",backend="cpu",
+             source="Hello",target="Hallo")
+    if op=="alternate_take":
+        result=call(op,id=key,revision=4,index=0,take_hash=first["take_hash"])
+    else:
+        server.quick_batch=quick.QuickBatch()
+        call("run_batch",id=key,revision=4,locale="en",backend="cpu",retry_pronunciation=True)
+        server.quick_batch.worker.join(10)
+        result=call("open",id=key)
+        assert result["rows"][0]["retry_outcome"]=="selected"
+    assert refs==[("ja","whisper"),("en","auto"),("ja","whisper")]
+    assert result["locale"]=="en" and result["rows"][1]==doc["rows"][1]
+    other=result["rows"][0]
+    assert other["language"]=="ja" and "source_locale" not in other
+    swapped=call("swap_take",id=key,revision=result["revision"],index=0,take_hash=other["take_hash"])
+    assert swapped["rows"][0]["language"]=="ja"
+    assert swapped["rows"][0]["take_hash"]==first["take_hash"]
+    for reason,expected in [("speech_setup","speech_setup"),("voice_review","transcript_review")]:
+        def fail(*args):
+            raise ValueError(reason)
+        monkeypatch.setattr(quick,"recognize_recording",fail)
+        for selective in (True,False):
+            with pytest.raises(ValueError) as error:
+                call("process",id=key,index=0,revision=swapped["revision"],locale="en",
+                     backend="cpu",source_locale="auto",edited_only=selective,single_line=True)
+            assert quick.error_code(error.value)==expected
+            assert call("open",id=key)==swapped
+    for selective in (True,False):
+        for target,reason in [("","translation_consent"),("Neu","model_not_ready")]:
+            with monkeypatch.context() as missing:
+                missing.setattr(quick,"render_preview",lambda *a:({"error":"model_not_ready"},409))
+                with pytest.raises(ValueError) as error:
+                    call("process",id=key,index=0,revision=swapped["revision"],locale="ja",
+                         backend="cpu",target=target,edited_only=selective,single_line=True)
+                assert quick.error_code(error.value)==reason
+                assert call("open",id=key)==swapped
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:("raw","ja"))
+    confirmed=call("process",id=key,index=0,revision=swapped["revision"],locale="en",
+                   backend="cpu",source_locale="auto",edited_only=True,single_line=True)
+    assert len(refs)==3
+    assert confirmed["rows"][0]["previous_take"]==swapped["rows"][0]["previous_take"]
+    restored=call("swap_take",id=key,index=0,revision=confirmed["revision"],take_hash=first["take_hash"])
+    assert restored["rows"][0]["take_hash"]==other["take_hash"]
+    assert restored["rows"][0]["detected_language"]=="ja"
+
+
 def test_alternate_take_preserves_review_and_voice_on_swap(tmp_path,monkeypatch):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
     def call(op,**kw):
@@ -1003,6 +1071,48 @@ def test_batch_switch_to_auto_survives_pause(tmp_path,monkeypatch,detected_pair,
     assert [r.get("detected_language") for r in rows]==[*expected_pair,None]
 
 
+@pytest.mark.parametrize("detected",["en","ja"])
+def test_selective_auto_detects_before_rerender(tmp_path,monkeypatch,detected):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    def call(action,**kw):
+        return quick.action(server,dict(action=action,**kw))
+    key=call("create",count=1)["id"]
+    call("add",id=key,revision=0,path="one.wav",audio=clip())
+    refs=[]
+    def render(*args):
+        refs.append(args[-1]["source_locale"])
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"render_preview",render)
+    calls=[]
+    def recognize(disc,audio,language):
+        calls.append(language)
+        return ("raw",detected) if language=="auto" else "Anders"
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    options=dict(id=key,index=0,locale="en",backend="cpu")
+    first=call("process",**options,revision=1,source="edited",target="Hallo")["rows"][0]
+    saved=call("set_review",id=key,index=0,revision=2,reviewed=True,take_hash=first["take_hash"])["rows"][0]
+    call("process",**options,revision=3,role="Guard",source_locale="auto",edited_only=True,single_line=True)
+    row=call("open",id=key)["rows"][0]
+    assert row["language"]==row["detected_language"]==detected
+    assert (row["source"],row["target"],row["role"],row["source_locale"])==("edited","Hallo","Guard","auto")
+    if detected=="en":
+        assert refs==["en"] and calls==["de","auto"]
+        assert quick.take_state(row)==quick.take_state(saved) and "previous_file" not in row
+        def unavailable(*args):
+            raise ValueError("speech_setup")
+        with monkeypatch.context() as missing:
+            missing.setattr(quick,"recognize_recording",unavailable)
+            with pytest.raises(ValueError,match="speech_setup"):
+                call("process",**options,revision=4,source="",source_locale="en",single_line=True)
+            assert call("open",id=key)["rows"][0]==row
+        forced=call("process",**options,revision=4,single_line=True,edited_only=False)["rows"][0]
+        assert refs==["en","en"] and forced["previous_file"]==row["take_file"]
+        assert forced["take_file"]!=row["take_file"]
+    else:
+        assert refs==["en","ja"] and calls==["de","auto","de"]
+        assert row["previous_file"]==first["take_file"] and "reviewed_hash" not in row
+
+
 def test_saved_auto_retries_detection_after_reopen(tmp_path,monkeypatch):
     disc = DiscSession(None,tmp_path)
     server = SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
@@ -1165,6 +1275,13 @@ def test_save_edits_atomic_linked_and_selective(tmp_path,monkeypatch):
         assert call("open",id=key)==before
     assert call("preview_edits",**args)==dict(id=key,revision=8,affected=[0,1,3])
     assert call("preview_edits",**(args|dict(edits=[edits[1]])))["affected"]==[]
+    # A pinned language with the same resolved value leaves the take valid.
+    pinned=line(2,source_locale="de")
+    assert call("preview_edits",**(args|dict(edits=[pinned])))["affected"]==[]
+    # Only the edited, inheriting line changes when the batch language changes.
+    mixed=[line(0,role="Guard"),pinned]
+    assert call("preview_edits",**(args|dict(locale="ja",edits=mixed)))["affected"]==[0]
+    assert call("preview_edits",**(args|dict(locale="auto",edits=mixed)))["affected"]==[0]
     with pytest.raises(ValueError,match="stale"):
         call("preview_edits",**(args|dict(revision=7)))
     assert call("open",id=key)==before and len(calls)==4
@@ -1184,6 +1301,16 @@ def test_save_edits_atomic_linked_and_selective(tmp_path,monkeypatch):
     assert again["rows"][1:]==saved["rows"][1:]
     detached=call("save_edits",**(args|dict(revision=10,edits=[line(0,source=""),line(1)])))
     assert not detached["rows"][0]["source"] and detached["rows"][1]["voice"]==1
+    pinned_doc=call("save_edits",**(args|dict(revision=11,edits=[pinned])))
+    assert pinned_doc["rows"][2]==before["rows"][2]|{"source_locale":"de","role":""}
+    inherited=call("process",id=key,index=2,revision=12,locale="de",backend="cpu",
+                   source_locale="batch",single_line=True,edited_only=True)
+    assert inherited["rows"][2]["take"] and "source_locale" not in inherited["rows"][2]
+    assert len(calls)==5
+    changed=call("process",id=key,index=2,revision=13,locale="ja",backend="cpu",
+                 source_locale="batch",single_line=True,edited_only=True)
+    assert len(calls)==6 and changed["rows"][2]["language"]=="ja"
+    assert changed["rows"][:2]==inherited["rows"][:2] and changed["rows"][3]==inherited["rows"][3]
 
 
 def test_translation_preview_keeps_receipt_and_respects_boundaries(tmp_path,monkeypatch):
@@ -2633,12 +2760,22 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(per_clip).to_be_visible()
             pw.expect(line.get_by_text("Sprechfenster 1000 ms · DE 1000 ms (0 ms) · Original 1000 ms",exact=True)).to_be_visible()
             pw.expect(per_clip.locator("option")).to_have_count(100)
+            info=line.locator(".clip-language-status")
+            batch_language=panel.get_by_role("combobox",name="Original",exact=True)
+            prior_language=batch_language.input_value()
+            pw.expect(per_clip).to_have_value("batch")
+            batch_language.select_option("ja")
+            pw.expect(info).to_contain_text("Nächste Vertonung · Japanisch → Deutsch")
+            pw.expect(info).to_contain_text("Bisherige Aufnahme · Deutsch → Deutsch")
+            batch_language.select_option(prior_language)
+            pw.expect(info).not_to_contain_text("Nächste Vertonung")
             per_clip.select_option("auto")
             pw.expect(per_clip).to_have_value("auto")
-            info=line.locator(".clip-language-status")
             pw.expect(info).to_contain_text("Deutsch → Deutsch")
+            pw.expect(info).not_to_contain_text("Bisherige Aufnahme")
             per_clip.select_option("fr")
-            pw.expect(info).to_contain_text("Französisch → Deutsch")
+            pw.expect(info).to_contain_text("Bisherige Aufnahme · Deutsch → Deutsch")
+            pw.expect(info).to_contain_text("Nächste Vertonung · Französisch → Deutsch")
             pw.expect(info).to_contain_text("· Deutsch")
             pw.expect(target).to_have_value("Korrektur A")
             def missing_check(*args):
@@ -2647,6 +2784,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             line.get_by_text("Diese Zeile neu rendern",exact=True).press("Enter")
             pw.expect(line.locator("summary")).to_contain_text("Aussprache ungeprüft")
             pw.expect(per_clip).to_have_value("fr")
+            pw.expect(info).not_to_contain_text("Bisherige Aufnahme")
+            pw.expect(info).to_contain_text("Französisch → Deutsch")
             pw.expect(panel.get_by_text("Einrichten und nach dem Speichern fortsetzen",exact=True)).to_be_visible()
             partial = quick.action(server,dict(action="open",id=projects.input_value()))
             assert partial["locale"]=="auto" and partial["rows"][0]["language"]=="fr"
@@ -3829,6 +3968,90 @@ def test_quick_hardware_thresholds():
     for key in ("q4","q3","q2"):
         minimum=(sizes[key]*4+3*1024**2-1)//(3*1024**2)
         assert variant(minimum)==key and variant(minimum-1)!=key
+
+
+@pytest.mark.parametrize("single",[False,True])
+def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
+    import os
+    from said.ui.server import make_server
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles","ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        def call(op,**data):
+            return quick.action(server,dict(action=op,**data))
+        key=call("create",count=2)["id"]
+        for i in range(2):
+            call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+        monkeypatch.setattr(quick,"render_preview",lambda *a:(
+            dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+        def recognize(*args):
+            if args[-1]=="auto":
+                raise ValueError("speech_setup")
+            return "Hallo"
+        monkeypatch.setattr(quick,"recognize_recording",recognize)
+        saved=call("process",index=0,id=key,revision=2,locale="en",backend="cpu",
+                   source="Hello",target="Hallo")
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(locale="en-US",viewport={"width":390 if single else 1280,"height":700})
+            page.set_default_timeout(12000)
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            panel.get_by_text("Open unfinished batch",exact=True).click()
+            line=panel.locator("details").filter(has=page.locator("summary").filter(has_text="0.wav"))
+            line.locator(":scope > summary").press("Enter")
+            language=line.get_by_label("Source language for this line")
+            language.select_option("auto")
+            target=line.locator("textarea").last
+            target.fill("Guten Tag")
+            edited=panel.get_by_role("button",name="Render edited lines",exact=True)
+            render=line.get_by_role("button",name="Render this line",exact=True) if single else edited
+            render.press("Enter")
+            error=line.locator(".render-error")
+            pw.expect(error).to_contain_text("Set up transcription")
+            heading=line.locator(":scope > summary")
+            pw.expect(heading).to_be_focused()
+            pw.expect(error).to_be_in_viewport()
+            heading.press("Enter")
+            pw.expect(target).to_be_hidden()
+            heading.press("Enter")
+            pw.expect(target).to_have_value("Guten Tag")
+            pw.expect(language).to_have_value("auto")
+            pw.expect(render).to_be_enabled()
+            assert call("open",id=key)==saved
+            target.fill("Guten Tag!")
+            pw.expect(error).to_have_count(0)
+            target.fill("Guten Tag")
+            monkeypatch.setattr(quick,"recognize_recording",
+                lambda *args:("Hello","en") if args[-1]=="auto" else "Guten Tag")
+            with monkeypatch.context() as missing:
+                missing.setattr(quick,"render_preview",lambda *a:({"error":"model_not_ready"},409))
+                render.click()
+                pw.expect(error).to_have_count(1)
+                pw.expect(error).to_contain_text("Set up Drama 3")
+                pw.expect(heading).to_be_focused()
+                pw.expect(render).to_be_enabled()
+                pw.expect(target).to_have_value("Guten Tag")
+                assert call("open",id=key)==saved
+            render.click()
+            pw.expect(edited).to_be_hidden()
+            pw.expect(error).to_have_count(0)
+            after=call("open",id=key)
+            assert after["rows"][0]["target"]=="Guten Tag"
+            assert after["rows"][0]["previous_file"]==saved["rows"][0]["take_file"]
+            assert after["rows"][1]==saved["rows"][1]
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(10)
 
 
 @pytest.mark.parametrize("queued_count,scope",[(1,"queued"),(2,"queued"),(2,"role"),(3,"queued")])

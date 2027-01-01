@@ -21,6 +21,47 @@ def test_lexical_pitch(locale):
     assert plan == dict(delivery="whisper", window_ms=1000, contour="lexical_pitch")
 
 
+@pytest.mark.parametrize("target,heard,flag",[
+    ("Nicht öffnen!", "Öffnen!", True),
+    ("Noch 1,5 Sekunden.", "Noch 15 Sekunden.", True),
+    ("Temperatur −3 Grad", "Temperatur 3 Grad", True),
+    ("Ladung 50 %", "Ladung 50", True),
+    ("Code 1 23", "Code 123", True),
+    ("Um 12:30 Uhr", "Um 1230 Uhr", True),
+    ("Die Maße stimmen.", "Die Masse stimmen.", True),
+    ("Wir fahren um.", "Wir fahrenum.", True),
+    ("Geh weg!", "geh, weg.", False),
+    ("Temperatur −3 Grad", "Temperatur -3 Grad.", False),
+    ("Ladung 50 %", "ladung 50%.", False),
+    ("Öffne die Tür!", "O\u0308ffne die Tür.", False),
+])
+def test_pronunciation_preserves_meaning(monkeypatch,target,heard,flag):
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:heard)
+    row=dict(target=target)
+    quick.check_pronunciation(None,row,base64.b64decode(clip()))
+    assert row["heard"]==heard
+    assert row["issue"]==("pronunciation_review" if flag else "")
+
+
+def test_pronunciation_ranges_keep_original_offsets():
+    target="\U00010400 O\u0308ffne nicht Tor 1,5 jetzt!"
+    heard="\U00010400 Öffne Tor 15 jetzt."
+    expected,actual=quick.pronunciation_ranges(target,heard)
+    assert [target[a:b] for a,b in expected]==["nicht","1,5"]
+    assert [heard[a:b] for a,b in actual]==["15"]
+    assert quick.pronunciation_ranges("Tür auf","Tür sofort auf")==[[],[[4,10]]]
+
+
+def test_fragmented_pronunciation_in_full_project():
+    import json
+    target,heard="A b "*100,"A c "*100
+    ranges=quick.pronunciation_ranges(target,heard)
+    for spans in ranges:
+        assert len(spans)<=12
+        assert all(any(a<=i<b for a,b in spans) for i in range(2,400,4))
+    assert len(json.dumps(ranges))*2*quick.MAX_CLIPS < quick.MAX_LIST_RECEIPT_BYTES//10
+
+
 def test_lexical_pitch_control():
     from said.ui.dialogue_batch import reference
     from said.native.runtime import _reference_pcm, guide_delivery
@@ -199,7 +240,7 @@ def test_native_variants_use_new_seed_for_both_attempts(monkeypatch):
 
 
 @pytest.mark.parametrize("candidate,outcome",[
-    ("clean","selected"),("mismatch","retained"),("timing","retained"),
+    ("clean","selected"),("mismatch","retained"),("decimal","retained"),("timing","retained"),
     ("contour","retained"),("ending","retained"),("failed","failed")])
 def test_one_batch_retry_and_no_repeat(tmp_path,monkeypatch,candidate,outcome):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),
@@ -212,6 +253,8 @@ def test_one_batch_retry_and_no_repeat(tmp_path,monkeypatch,candidate,outcome):
     folder=tmp_path/"QuickAudio"/key
     for row in doc["rows"]:
         row.update(source="Hallo",target="Hallo",language="de")
+    if candidate=="decimal":
+        doc["rows"][0]["target"]="Noch 1,5 Sekunden."
     quick.write_receipt(folder/"project.json",doc)
     variants=[]
     def render(*args):
@@ -228,6 +271,8 @@ def test_one_batch_retry_and_no_repeat(tmp_path,monkeypatch,candidate,outcome):
                     window_ms=800 if variant and candidate=="timing" else 1000),200
     monkeypatch.setattr(quick,"render_preview",render)
     def heard(*args):
+        if variants[-1] and candidate=="decimal":
+            return "Noch 15 Sekunden."
         if len(variants)==1 or (variants[-1] and candidate=="mismatch"):
             return "Anders"
         return "Hallo"
@@ -241,6 +286,10 @@ def test_one_batch_retry_and_no_repeat(tmp_path,monkeypatch,candidate,outcome):
     first,output=batch(2,True)
     result=first["rows"][0]
     assert variants==[None,3,None] and result["retry_outcome"]==outcome
+    if candidate=="decimal":
+        assert result["previous_take"]["heard"]=="Noch 15 Sekunden."
+        assert result["previous_take"]["pronunciation_ranges"]==[[[5,8]],[[5,7]]]
+        assert result["previous_take"]["issue"]=="pronunciation_review"
     assert (output/"0.wav").read_bytes()==quick.read(folder,result,"take")
     assert result["issue"]==("" if outcome=="selected" else "pronunciation_review")
     assert (quick.read(folder,result,"take")==base64.b64decode(clip()))==(outcome!="selected")
@@ -356,6 +405,7 @@ def test_window_and_pronunciation_are_independent(tmp_path,monkeypatch):
                  source="Hello",target="Hallo",noncommercial="true")["rows"][0]
         assert row["issue"]==issue and row["timing_review"]==(rev>1)
         assert row["heard"]==("Falsch" if rev==2 else "Hallo")
+        assert ("pronunciation_ranges" in row)==(rev==2)
 
 
 @pytest.mark.parametrize("reason,issue",[("no_speech","no_speech"),("voice_review","transcript_review"),
@@ -2729,7 +2779,10 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             for row in flagged["rows"]:
                 row.update(issue="",timing_review=False,contour="line")
             flagged["rows"][0]["timing_review"]=True
-            flagged["rows"][1]["issue"]="pronunciation_review"
+            mismatch=flagged["rows"][1]
+            mismatch["issue"]="pronunciation_review"
+            mismatch["heard"]="Nicht "+mismatch["target"]
+            mismatch["pronunciation_ranges"]=quick.pronunciation_ranges(mismatch["target"],mismatch["heard"])
             quick.write_receipt(receipt,flagged)
             before_review=list(calls)
             page.reload()
@@ -2738,6 +2791,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             advance.press("Enter")
             pw.expect(panel.locator("summary").filter(has_text=flagged["rows"][1]["path"]).last).to_be_focused()
             pw.expect(advance).to_have_count(0)
+            pw.expect(panel.locator("mark:visible")).to_have_text("Nicht")
             flagged=quick.read_json(receipt)
             assert flagged["rows"][0]["reviewed_hash"]==flagged["rows"][0]["take_hash"]
             assert not flagged["rows"][1].get("reviewed_hash")

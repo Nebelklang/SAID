@@ -1317,6 +1317,16 @@ export function quickAudio(request,t,setupView,inspectGame){
       return indices;
     };
   }
+  function pronunciationLine(title,text,ranges){
+    const chars=Array.from(text),line=el("small",{},label(title)," · ");
+    let pos=0;
+    for(const [start,end] of ranges){
+      line.append(chars.slice(pos,start).join(""),el("mark",{},chars.slice(start,end).join("")));
+      pos=end;
+    }
+    line.append(chars.slice(pos).join(""));
+    return line;
+  }
   function repeatTranslation(index,examplesFor){
     const row=doc.rows[index];
     if(!canSaveEdits||!row.role||!row.source||!row.target||row.source_error||
@@ -1796,7 +1806,11 @@ export function quickAudio(request,t,setupView,inspectGame){
             " ms ("+(delta>0?"+":"")+delta+" ms) · ",label("original")," "+row.slot_ms+" ms"));
         }
         if(row.take_file)item.append(el("small",{},row.take_file));
-        if(row.heard)item.append(el("small",{},label("heard")," · "+row.heard));
+        if(row.pronunciation_ranges?.length===2){
+          const [expected,heard]=row.pronunciation_ranges;
+          item.append(pronunciationLine("german",row.target,expected),
+            pronunciationLine("heard",row.heard,heard));
+        }else if(row.heard)item.append(el("small",{},label("heard")," · "+row.heard));
         item.append(field(label("clipLanguage"),source_locale),el("small",{},label("keepText")),
           field(label("original"),source),warning,field(label("german"),target),
           repeatTranslation(index,examplesFor),

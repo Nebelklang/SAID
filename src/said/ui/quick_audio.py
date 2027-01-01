@@ -1,6 +1,7 @@
 """Local, restartable voice clip projects. The client never supplies a filesystem root."""
 import base64
 import csv
+from difflib import SequenceMatcher
 import hashlib
 import io
 import json
@@ -11,6 +12,7 @@ import subprocess
 import shutil
 import tempfile
 import threading
+import unicodedata
 import uuid
 import wave
 
@@ -293,7 +295,7 @@ def reviewable(row):
             and (row.get("issue") or row.get("timing_review") or row.get("contour")=="unavailable"))
 
 
-TAKE_FIELDS = ("take_file","take_hash","heard","check_pending","window_ms","duration_ms",
+TAKE_FIELDS = ("take_file","take_hash","heard","pronunciation_ranges","check_pending","window_ms","duration_ms",
                "slot_ms","timing_review","pause_shift_ms","contour","reviewed_hash","take_variant")
 
 
@@ -456,10 +458,42 @@ def assign_role_voice(folder, rows, index, role):
             queue_voice(row,index)
 
 
+def pronunciation_tokens(text):
+    """Keep word boundaries, sharp s and meaningful numeric punctuation."""
+    for match in re.finditer(r"\w[\w\u0300-\u036f]*|(?<=\d)[.,:/](?=\d)|[+−\-](?=\s*\d)|[%‰€$£°]", text):
+        value = unicodedata.normalize("NFC", match.group()).lower().replace("−", "-")
+        yield value, match.span()
+
+
+def pronunciation_ranges(target, heard):
+    """Code point offsets into both original strings, including missing words."""
+    left, right = list(pronunciation_tokens(target)), list(pronunciation_tokens(heard))
+    a, b = [v for v,_ in left], [v for v,_ in right]
+    if a == b:
+        return None
+    if len(heard) > 1600:
+        return []  # Still flag the take, without aligning an oversized transcript.
+    ranges = [[], []]
+    for tag,i,j,k,l in SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+        if tag != "equal":
+            if i < j:
+                ranges[0].append([left[i][1][0],left[j-1][1][1]])
+            if k < l:
+                ranges[1].append([right[k][1][0],right[l-1][1][1]])
+    # Bound receipt growth for two takes per clip in a full 2,000-line project.
+    # Group nearby differences without dropping any changed words.
+    for spans in ranges:
+        while len(spans) > 12:
+            i = min(range(1,len(spans)), key=lambda n: spans[n][0]-spans[n-1][1])
+            spans[i-1:i+1] = [[spans[i-1][0],spans[i][1]]]
+    return ranges
+
+
 def check_pronunciation(disc, row, raw):
     row.pop("reviewed_hash",None)
     row["check_pending"] = True
     row.pop("heard",None)
+    row.pop("pronunciation_ranges",None)
     try:
         heard = recognize_recording(disc,decode(raw),"de")
     except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
@@ -468,7 +502,10 @@ def check_pronunciation(disc, row, raw):
     row.pop("check_pending")
     row["heard"] = heard
     row["issue"] = "timing" if row.get("timing_review") else ""
-    if re.sub(r"\W","",heard.casefold()) != re.sub(r"\W","",row["target"].casefold()):
+    ranges = pronunciation_ranges(row["target"],heard)
+    if ranges is not None:
+        if ranges:
+            row["pronunciation_ranges"] = ranges
         row["issue"] = "pronunciation_review"
 
 

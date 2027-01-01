@@ -777,6 +777,7 @@
   "quick.applyRole": "Usa la voce originale per {role} e rigenera le battute ({count})",
   "quick.holdLine": "Salta nel lotto",
   "quick.restoreLine": "Reinserisci nel lotto",
+  "quick.correctedLanguage": "Battute in sospeso per lingua con correzioni",
   "quick.pendingLanguage": "Battute in sospeso per lingua rilevata",
   "quick.chooseDetected": "Scegli una lingua",
   "quick.inspectHolds": "Controlla prima di sospendere",

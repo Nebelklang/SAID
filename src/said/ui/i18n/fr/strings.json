@@ -777,6 +777,7 @@
   "quick.applyRole": "Utiliser la voix originale pour {role} et régénérer les répliques ({count})",
   "quick.holdLine": "Ignorer dans le lot",
   "quick.restoreLine": "Réintégrer au lot",
+  "quick.correctedLanguage": "Répliques en attente par langue avec corrections",
   "quick.pendingLanguage": "Répliques en attente par langue détectée",
   "quick.chooseDetected": "Choisir une langue",
   "quick.inspectHolds": "Vérifier avant de mettre de côté",

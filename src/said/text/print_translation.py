@@ -57,7 +57,9 @@ _RESERVED_TOKENS = frozenset((*SOURCES.values(), "deu_Latn", "</s>", "<s>"))
 def source_key(locale):
     """Match regional source locales to the translation model's script tags."""
     code, *tags = locale.lower().replace("_", "-").split("-")
-    if code == "zh":
+    if code == "zh" and tags and tags[0] in ("cmn","yue"):
+        code = tags.pop(0)
+    if code in ("zh","cmn"):
         if "hant" in tags or ("hans" not in tags and set(tags) & {"tw", "hk", "mo"}):
             return "zh-Hant"
         return "zh-Hans"

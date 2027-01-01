@@ -777,6 +777,7 @@
   "quick.applyRole": "이 원본 목소리를 {role}에 적용하고 다시 생성({count}개)",
   "quick.holdLine": "일괄 작업에서 건너뛰기",
   "quick.restoreLine": "일괄 작업에 다시 포함",
+  "quick.correctedLanguage": "수정 사항을 반영한 언어별 미처리 대사",
   "quick.pendingLanguage": "감지된 언어별 미처리 대사",
   "quick.chooseDetected": "언어 선택",
   "quick.inspectHolds": "보류 전 확인",

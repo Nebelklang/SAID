@@ -777,6 +777,7 @@
   "quick.applyRole": "この元音声を「{role}」の声にして再生成（{count} 件）",
   "quick.holdLine": "バッチ処理から除外",
   "quick.restoreLine": "バッチ処理に戻す",
+  "quick.correctedLanguage": "修正を反映した言語別の未処理のセリフ",
   "quick.pendingLanguage": "検出言語別の未処理のセリフ",
   "quick.chooseDetected": "言語を選択",
   "quick.inspectHolds": "保留する前に確認",

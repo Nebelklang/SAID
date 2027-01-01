@@ -280,8 +280,18 @@ def translated_line(disc, rows, index, audio, source, locale, data, *, context=T
 SOURCE_LANGUAGES = ("de", *("zh" if key=="zh-Hans" else key for key in SOURCES))
 
 
+def recording_locale(locale):
+    # Keep recognizer, saved project and language selector on the same codes.
+    if isinstance(locale,str) and re.fullmatch(
+            r"(?:zh(?:[-_](?:cmn|yue))?|cmn|yue)(?:[-_]Han[st])?(?:[-_][a-z]{2})?",
+            locale,re.IGNORECASE | re.ASCII):
+        key = source_key(locale)
+        return "zh" if key=="zh-Hans" else key
+    return locale
+
+
 def batch_options(data):
-    locale = data.get("locale","auto")
+    locale = recording_locale(data.get("locale","auto"))
     backend = data.get("backend","cpu")
     if (backend not in ("auto","cpu","vulkan")
             or locale not in ("auto",*SOURCE_LANGUAGES)):
@@ -316,16 +326,25 @@ def queue_voice(row, index):
     row.update(voice=index,issue="voice_pending")
 
 
-def set_language_holds(rows, language, count, *, keep_unknown=False):
+def set_language_holds(rows, language, count, *, keep_unknown=False, selection=None):
     """Change one group atomically, retaining individual holds and all renders."""
     if type(count) is not int or count<1 or not isinstance(language,str) or type(keep_unknown) is not bool:
         raise ValueError("invalid_selection")
     marked = [row for row in rows if row.get("held_for_language")]
     if language:
         pending = [i for i,row in enumerate(rows) if not row.get("take") and not row.get("held")]
-        detected = {i:rows[i].get("detected_language") for i in pending}
-        excluded = {i for i,code in detected.items() if code != language and (code or not keep_unknown)}
-        if marked or language not in detected.values() or len(excluded)!=count:
+        effective = {}
+        for i in pending:
+            override = rows[i].get("source_locale")
+            effective[i] = (override if override and override not in ("auto","batch")
+                            else rows[i].get("detected_language"))
+        excluded = {i for i,code in effective.items() if code != language and (code or not keep_unknown)}
+        corrected = any(code != rows[i].get("detected_language") for i,code in effective.items())
+        if corrected or selection is not None:
+            if (not isinstance(selection,list) or any(type(i) is not int for i in selection)
+                    or selection != sorted(excluded)):
+                raise ValueError("invalid_selection")
+        if marked or language not in effective.values() or len(excluded)!=count:
             raise ValueError("invalid_selection")
         if any(row.get("voice",i)!=i and row["voice"] in excluded for i,row in enumerate(rows)):
             raise ValueError("voice_in_use")
@@ -595,7 +614,7 @@ def edit_fields(doc, i, data):
     if override=="batch":
         row.pop("source_locale",None)
     else:
-        row["source_locale"] = override
+        row["source_locale"] = locale
     return locale,selected,voice,effect,direction
 
 
@@ -695,16 +714,16 @@ def process(server, root, doc, i, data):
             row.pop("detected_language",None)
             row.pop("language",None)
             if locale == "auto":
-                row["source"],locale = recognize_recording(disc,audio,locale)
-                row["detected_language"] = locale
+                row["source"],detected = recognize_recording(disc,audio,locale)
+                row["detected_language"] = locale = recording_locale(detected)
             else:
                 row["source"] = recognize_recording(disc,audio,locale)
         elif locale == "auto":
             locale = row.get("detected_language",row.get("language","auto"))
             if locale == "auto" and row.get("language") == "auto":
                 # Returning from a manual choice. Keep the edited transcript even on retry.
-                _, locale = recognize_recording(disc,audio,"auto")
-                row["detected_language"] = locale
+                _, detected = recognize_recording(disc,audio,"auto")
+                row["detected_language"] = locale = recording_locale(detected)
         row["language"] = locale
         if scan:
             return
@@ -1080,7 +1099,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
@@ -1182,7 +1201,8 @@ def action(server, data):
         elif op == "language_holds":
             if len(rows)!=doc["count"]:
                 raise ValueError("incomplete")
-            set_language_holds(rows,data["language"],data["count"],keep_unknown=data.get("keep_unknown",False))
+            set_language_holds(rows,data["language"],data["count"],keep_unknown=data.get("keep_unknown",False),
+                               selection=data.get("selection"))
         elif op == "add":
             name = clip_path(data["path"])
             if len(rows)>=doc["count"] or any(x["path"].casefold()==name.casefold() for x in rows):

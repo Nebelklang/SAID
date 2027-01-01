@@ -777,6 +777,7 @@
   "quick.applyRole": "Usar a voz original para {role} e gerar as falas novamente ({count})",
   "quick.holdLine": "Ignorar no lote",
   "quick.restoreLine": "Incluir novamente no lote",
+  "quick.correctedLanguage": "Falas pendentes por idioma com correções",
   "quick.pendingLanguage": "Falas pendentes por idioma detectado",
   "quick.chooseDetected": "Escolher idioma",
   "quick.inspectHolds": "Revisar antes de separar",

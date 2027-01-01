@@ -777,6 +777,7 @@
   "quick.applyRole": "Originalstimme für {role} einsetzen und neu rendern ({count})",
   "quick.holdLine": "Im Stapel überspringen",
   "quick.restoreLine": "Wieder in den Stapel aufnehmen",
+  "quick.correctedLanguage": "Offene Zeilen nach Sprache einschließlich Korrekturen",
   "quick.pendingLanguage": "Offene Zeilen nach erkannter Sprache",
   "quick.chooseDetected": "Sprache wählen",
   "quick.inspectHolds": "Vor dem Zurückstellen prüfen",

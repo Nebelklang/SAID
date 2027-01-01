@@ -777,6 +777,7 @@
   "quick.applyRole": "Usar la voz original para {role} y generar las líneas ({count})",
   "quick.holdLine": "Omitir en el lote",
   "quick.restoreLine": "Volver a incluir en el lote",
+  "quick.correctedLanguage": "Líneas pendientes por idioma con correcciones",
   "quick.pendingLanguage": "Líneas pendientes por idioma detectado",
   "quick.chooseDetected": "Elegir idioma",
   "quick.inspectHolds": "Revisar antes de apartar",

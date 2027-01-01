@@ -777,6 +777,7 @@
   "quick.applyRole": "Use original voice for {role} and render ({count})",
   "quick.holdLine": "Skip in batch",
   "quick.restoreLine": "Include in batch again",
+  "quick.correctedLanguage": "Pending lines by language including corrections",
   "quick.pendingLanguage": "Pending lines by detected language",
   "quick.chooseDetected": "Choose a language",
   "quick.inspectHolds": "Review before holding",

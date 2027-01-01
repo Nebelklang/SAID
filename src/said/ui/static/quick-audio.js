@@ -287,8 +287,10 @@ export function quickAudio(request,t,setupView,inspectGame){
     pendingCheck(row)||(flaggedTake(row)&&!reviewed(row)));
   // Report only the saved batch. Local paths, transcripts and voice data stay out.
   const report=el("details",{hidden:true,className:"batch-report"});
+  const filterLanguage=row=>canCorrectedHolds&&row.source_locale&&!["auto","batch"].includes(row.source_locale)
+      ?row.source_locale:row.detected_language;
   function batchReport(){
-    const counts=new Map(),languages=new Map(),devices=new Map();
+    const counts=new Map(),languages=new Map(),devices=new Map(),pendingLanguages=new Map();
     const add=(map,key)=>map.set(key,(map.get(key)||0)+1);
     const clips=Array.from({length:doc.count},(_,i)=>{
       const row=doc.rows[i];
@@ -297,6 +299,9 @@ export function quickAudio(request,t,setupView,inspectGame){
         row.contour==="unavailable"?"no_contour":"rendered");
       add(counts,status);
       if(row?.detected_language)add(languages,row.detected_language);
+      const pending=!!row&&!row.held&&!row.take;
+      const group=pending?filterLanguage(row)||"unknown":null;
+      if(pending)add(pendingLanguages,group);
       const backend=row?.take&&["cpu","vulkan"].includes(row.backend)?row.backend:null;
       if(backend)add(devices,backend);
       return {path:row?.path??doc.selection?.[i]?.path??null,status,
@@ -306,7 +311,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         exported_path:verifiedExport?.paths.get(row)??null,
         backend,cpu_fallback:backend==="cpu"&&row.cpu_fallback===true,
         original_hash:row?.original_hash,detected_language:row?.detected_language??null,
-        source_language:row?.language??null,take:!!row?.take,take_hash:row?.take?row.take_hash:null,
+        source_language:row?.language??null,pending_language:group,take:!!row?.take,take_hash:row?.take?row.take_hash:null,
         transcribed:!!row?.source,needs_review:!!row&&!!needsReview(row),reviewed:!!row&&reviewed(row),source_error:!!row?.source_error,
         timing_review:!!row?.timing_review,pause_shift_ms:row?.pause_shift_ms??null,check_pending:!!row&&!!pendingCheck(row),
         contour_unavailable:row?.contour==="unavailable"};
@@ -315,7 +320,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       intake:doc.intake??null,uploaded:doc.rows.length,takes:clips.filter(c=>c.take).length,
       transcripts:clips.filter(c=>c.transcribed).length,review:clips.filter(c=>c.needs_review).length,by_status:Object.fromEntries(counts),
       rendered_devices:Object.fromEntries(devices),cpu_fallbacks:clips.filter(c=>c.cpu_fallback).length,
-      detected_languages:Object.fromEntries(languages),
+      detected_languages:Object.fromEntries(languages),pending_languages:Object.fromEntries(pendingLanguages),
       verified_export:verifiedExport?.receipt.count===doc.count?verifiedExport.receipt:null,
       verified_partial_export:verifiedExport?.receipt.count<doc.count?verifiedExport.receipt:null,clips};
   }
@@ -519,6 +524,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       selection.append(reasons);
     }
     const languages=Object.entries(summary.detected_languages);
+    const pending=Object.entries(summary.pending_languages);
     const devices=Object.entries(summary.rendered_devices);
     const checking=el("span",{role:"status"});
     report.replaceChildren(el("summary",{},label("batchReport")," · "+summary.total),selection,list,
@@ -527,6 +533,8 @@ export function quickAudio(request,t,setupView,inspectGame){
         summary.cpu_fallbacks?[" · ",label("cpuFallback")," × "+summary.cpu_fallbacks]:null):null,
       languages.length?el("p",{},label("detected")," · ",
         ()=>languages.map(([code,n])=>sourceName(code)+" × "+n).join(", ")):null,
+      pending.length?el("p",{className:"pending-languages"},label("correctedLanguage")," · ",
+        ()=>pending.map(([code,n])=>(code==="unknown"?q("undetected"):sourceName(code))+" × "+n).join(", ")):null,
       button(label("saveReport"),()=>run(async()=>{
         if(!unchanged())throw Error(q("exportStale"));
         const takes=doc.rows.filter(row=>row.take);
@@ -589,7 +597,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     if(!languageNames.has(key))languageNames.set(key,languageName(code==="zh"?"zh-Hans":code)||code);
     return languageNames.get(key);
   }
-  let canPreview=false,canSaveEdits=false,canKeepUnknown=false,canGroup=false,canAlternate=false,canSheet=false;
+  let canPreview=false,canSaveEdits=false,canKeepUnknown=false,canGroup=false,canCorrectedHolds=false,canAlternate=false,canSheet=false;
   const scriptPreview=el("div",{role:"status"});
   function sheetRequest(action,fields={}){
     return api({action,id:doc.id,revision:doc.revision,...fields}).catch(error=>{
@@ -646,23 +654,27 @@ export function quickAudio(request,t,setupView,inspectGame){
     const marked=doc.rows.filter(row=>row.held_for_language);
     const pending=doc.rows.filter(row=>!row.held&&!row.take);
     const counts=new Map();
-    for(const {detected_language:code} of pending)
+    const effective=filterLanguage;
+    const corrected=pending.some(row=>effective(row)!==row.detected_language);
+    for(const row of pending){
+      const code=effective(row);
       if(code)counts.set(code,(counts.get(code)||0)+1);
+    }
     if(!marked.length&&(!counts.size||[...counts.values()].includes(pending.length)))return;
     const select=choice([["",label("chooseDetected")],...[...counts].map(([code,n])=>
       [code,()=>sourceName(code)+" · "+n+" / "+pending.length])]);
-    const unknown=pending.filter(row=>!row.detected_language).length;
+    const unknown=pending.filter(row=>!effective(row)).length;
     const include=el("input",{type:"checkbox"});
     const optional=canKeepUnknown&&!marked.length&&unknown>0;
     const keepUnknown=()=>optional&&!include.checked;
     const toggle=el("label",{hidden:true},include," ",label("holdUnknown")," · "+unknown);
-    let count=marked.length;
+    let count=marked.length,selection;
     const apply=button(marked.length?()=>q("restoreGroup")+" · "+marked.length:
       (canKeepUnknown?label("holdSelection"):label("holdOthers")),()=>run(async()=>{
       if(dirty||!apply.isConnected||groupPanel.hidden||(!marked.length&&!select.value))return;
       try{
         doc=await api({action:"language_holds",id:doc.id,revision:doc.revision,
-          language:marked.length?"":select.value,count,...(keepUnknown()?{keep_unknown:true}:{})});
+          language:marked.length?"":select.value,count,selection,...(keepUnknown()?{keep_unknown:true}:{})});
       }catch(error){
         if(error.body?.error==="voice_in_use")throw Error(q("voiceInUse"));
         throw Error(q("exportStale"));
@@ -686,12 +698,13 @@ export function quickAudio(request,t,setupView,inspectGame){
       toggle.hidden=!optional||!select.value;
       const excluded=new Set();
       if(select.value)doc.rows.forEach((row,index)=>{
-        if(!row.held&&!row.take&&row.detected_language!==select.value&&
-          (row.detected_language||!keepUnknown()))excluded.add(index);
+        if(!row.held&&!row.take&&effective(row)!==select.value&&
+          (effective(row)||!keepUnknown()))excluded.add(index);
       });
       const links=doc.rows.flatMap((row,index)=>
         row.voice!==index&&excluded.has(row.voice)?[index]:[]);
       count=excluded.size;
+      selection=canCorrectedHolds?[...excluded]:undefined;
       warning.hidden=!links.length;
       affected.hidden=!excluded.size;
       apply.disabled=!excluded.size||!!links.length;
@@ -702,7 +715,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         ...Array.from(excluded,index=>{
           const row=doc.rows[index];
           return el("option",{value:String(index),dir:"auto"},()=>
-            [row.path,row.detected_language?sourceName(row.detected_language):q("undetected"),
+            [row.path,effective(row)?sourceName(effective(row)):q("undetected"),
               row.issue&&(problems[row.issue]?.()||q("failed"))].filter(Boolean).join(" · "));
         }));
     };
@@ -710,7 +723,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     apply.append(preview);
     groupPanel.replaceChildren(marked.length?
       el("span",{},label("languageHold")," · ",()=>sourceName(marked[0].held_for_language)):
-      field(label("pendingLanguage"),select),toggle,affected,warning,apply);
+      field(corrected?label("correctedLanguage"):label("pendingLanguage"),select),toggle,affected,warning,apply);
     groupPanel.hidden=false;
   }
   const language=choice([["auto",label("auto")]]);
@@ -1300,7 +1313,7 @@ export function quickAudio(request,t,setupView,inspectGame){
   }
   language.addEventListener("change",()=>{
     for(const result of rows.querySelectorAll(".translation-suggestion"))result.replaceChildren();
-    for(const menu of rows.querySelectorAll(".saved-translations,.translation-preview"))menu.dispatchEvent(new Event("localechange"));
+    for(const menu of rows.querySelectorAll(".saved-translations,.translation-preview,.clip-language-status"))menu.dispatchEvent(new Event("localechange"));
   });
   const folderOf=path=>path.slice(0,path.lastIndexOf("/")+1);
   function useTranslation(target,text){
@@ -1785,11 +1798,26 @@ export function quickAudio(request,t,setupView,inspectGame){
           }),{className:"role-voice",hidden:!affected,disabled:dirty});
         const source_locale=choice([["batch",label("inherit")],["auto",label("auto")],...sourceLanguages]);
         source_locale.value=row.source_locale||"batch";
+        const languageStatus=el("small",{className:"clip-language-status",role:"status"});
+        function refreshLanguage(){
+          languageStatus.replaceChildren(el("span",{},()=>{
+            const selected=source_locale.value==="batch"?language.value:source_locale.value;
+            const detected=row.detected_language;
+            const current=selected==="auto"?detected:selected;
+            const display=current&&current!=="auto"?sourceName(current):q("undetected");
+            const automatic=selected==="auto"?q("auto")+" · ":"";
+            const correction=detected&&detected!==current?" · "+q("auto")+" · "+sourceName(detected):"";
+            return automatic+display+" → "+sourceName("de")+correction;
+          }));
+        }
+        languageStatus.addEventListener("localechange",refreshLanguage);
+        source_locale.addEventListener("input",refreshLanguage);
         const fields={source,target,role,voice,effect,direction,source_locale};
         const values=()=>Object.fromEntries(Object.entries(fields).map(([key,node])=>[key,node.value]));
         const initial=values();
         const draft=drafts.get(index);
         if(draft)for(const [key,value] of Object.entries(draft))fields[key].value=value;
+        refreshLanguage();
         const linked=doc.rows.filter((other,pos)=>pos!==index&&other.take&&other.voice===index).length;
         const warning=el("strong",{hidden:!linked||source.value.trim()===initial.source},
           ()=>q("linked",{count:linked}));
@@ -1846,7 +1874,7 @@ export function quickAudio(request,t,setupView,inspectGame){
           item.append(pronunciationLine("german",row.target,expected,target,row.target),
             pronunciationLine("heard",row.heard,heard,target,row.target));
         }else if(row.heard)item.append(el("small",{},label("heard")," · "+row.heard));
-        item.append(field(label("clipLanguage"),source_locale),el("small",{},label("keepText")),
+        item.append(field(label("clipLanguage"),source_locale),languageStatus,el("small",{},label("keepText")),
           field(label("original"),source),warning,field(label("german"),target),
           repeatTranslation(index,examplesFor),
           !row.source_error&&savedTranslations(index,source,target,source_locale,role,examplesFor),
@@ -2025,6 +2053,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     canAlternate=result.alternate_take===true;
     canSheet=result.script_sheet===true;
     canGroup=result.language_holds===true;
+    canCorrectedHolds=result.corrected_holds===true;
     canPreview=result.translation_preview===true;
     canSaveEdits=result.save_edits===true;
     canPreviewEdits=result.preview_edits===true;

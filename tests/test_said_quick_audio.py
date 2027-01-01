@@ -577,6 +577,20 @@ def test_quick_source_catalog(tmp_path):
         quick.batch_options(dict(locale="la"))
 
 
+@pytest.mark.parametrize("tag,expected,model",[
+    ("cmn","zh","zho_Hans"), ("cmn_TW","zh-Hant","zho_Hant"),
+    ("zh-cmn-Hans-HK","zh","zho_Hans"), ("ZH-Hant-CN","zh-Hant","zho_Hant"),
+    ("zh-yue-HK","yue","yue_Hant"), ("yue_Hant","yue","yue_Hant")])
+def test_mandarin_cantonese_source_tags(tag,expected,model):
+    from said.text.print_translation import SOURCES,source_key
+    locale,_=quick.batch_options(dict(locale=tag))
+    assert locale==expected and locale in quick.SOURCE_LANGUAGES
+    assert SOURCES[source_key(tag)]==SOURCES[source_key(locale)]==model
+    test_lexical_pitch(locale)
+    with pytest.raises(ValueError,match="invalid_selection"):
+        quick.batch_options(dict(locale=tag+"-invalid"))
+
+
 def test_translation_tokens_in_both_directions():
     from said.text.print_translation import CpuTranslator,SOURCES
     model=CpuTranslator.__new__(CpuTranslator)
@@ -947,7 +961,10 @@ def test_per_line_language_and_take_verification(tmp_path,monkeypatch):
     assert cleared["rows"][0]["target"]=="Hallo"
 
 
-def test_batch_switch_to_auto_survives_pause(tmp_path,monkeypatch):
+@pytest.mark.parametrize("detected_pair,expected_pair",[
+    (["sv","en"],["sv","en"]),
+    (["cmn-TW","zh-yue-HK"],["zh-Hant","yue"])])
+def test_batch_switch_to_auto_survives_pause(tmp_path,monkeypatch,detected_pair,expected_pair):
     disc = DiscSession(None,tmp_path)
     server = SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
     def call(op,**kw):
@@ -960,7 +977,7 @@ def test_batch_switch_to_auto_survives_pause(tmp_path,monkeypatch):
                 effect="none",direction="auto",source_locale="ja" if i==2 else "batch")
            for i in range(3)]
     call("save_edits",id=key,revision=3,locale="fr",backend="cpu",edits=edits)
-    detected=iter([None,"sv","en"])
+    detected=iter([None,*detected_pair])
     def recognize(disc,audio,language):
         if language=="de":
             return "Hallo"
@@ -981,9 +998,9 @@ def test_batch_switch_to_auto_survives_pause(tmp_path,monkeypatch):
         server.quick_batch.worker.join(10)
         assert server.quick_batch.snapshot()["state"]==expected
     rows=call("open",id=key)["rows"]
-    assert rendered==["sv","en","ja"]
+    assert rendered==[*expected_pair,"ja"]
     assert [r["source"] for r in rows]==[e["source"] for e in edits]
-    assert [r.get("detected_language") for r in rows]==["sv","en",None]
+    assert [r.get("detected_language") for r in rows]==[*expected_pair,None]
 
 
 def test_saved_auto_retries_detection_after_reopen(tmp_path,monkeypatch):
@@ -1033,10 +1050,17 @@ def test_auto_after_manual_language_keeps_edits(tmp_path,monkeypatch):
         row=call("process",**options,revision=rev,source_locale=override)["rows"][0]
         assert (row["language"],row["source"],row["target"])==(expected,"edited","Hallo")
         assert row["detected_language"]=="ja"
+    for rev,tag,expected in [(5,"cmn-TW","zh-Hant"),(6,"zh-yue-HK","yue")]:
+        call("process",**options,revision=rev,source_locale=tag)
+        reopened=call("open",id=key)
+        row=reopened["rows"][0]
+        assert reopened["locale"]=="en" and row["source_locale"]==row["language"]==expected
+        assert (row["source"],row["target"])==("edited","Hallo")
     assert calls==["auto"]
 
 
-def test_translation_consent_preserves_transcript(tmp_path,monkeypatch):
+@pytest.mark.parametrize("detected,expected",[("en","en"),("cmn_TW","zh-Hant"),("zh-yue-HK","yue")])
+def test_translation_consent_preserves_transcript(tmp_path,monkeypatch,detected,expected):
     disc = DiscSession(None,tmp_path)
     server = SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
     key = quick.action(server,dict(action="create",count=1))["id"]
@@ -1044,8 +1068,9 @@ def test_translation_consent_preserves_transcript(tmp_path,monkeypatch):
     calls = []
     def recognize(*args):
         calls.append("asr")
-        return "Hello","en"
+        return "Hello",detected
     def translate(*args):
+        assert args[3]==expected
         calls.append("mt")
         return "Hello","Hallo"
     monkeypatch.setattr(quick,"recognize_recording",recognize)
@@ -1055,7 +1080,8 @@ def test_translation_consent_preserves_transcript(tmp_path,monkeypatch):
     for value in (False,"true"):
         row = quick.action(server,dict(data,noncommercial=value))["rows"][0]
         data["revision"] += 1
-        assert (row["issue"],row["source"],row["language"]) == ("translation_consent","Hello","en")
+        assert (row["issue"],row["source"],row["language"]) == ("translation_consent","Hello",expected)
+        assert row["detected_language"]==expected
     assert calls == ["asr"]
     row = quick.action(server,dict(data,noncommercial=True))["rows"][0]
     assert calls == ["asr","mt"]
@@ -2609,7 +2635,11 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             pw.expect(per_clip.locator("option")).to_have_count(100)
             per_clip.select_option("auto")
             pw.expect(per_clip).to_have_value("auto")
+            info=line.locator(".clip-language-status")
+            pw.expect(info).to_contain_text("Deutsch → Deutsch")
             per_clip.select_option("fr")
+            pw.expect(info).to_contain_text("Französisch → Deutsch")
+            pw.expect(info).to_contain_text("· Deutsch")
             pw.expect(target).to_have_value("Korrektur A")
             def missing_check(*args):
                 raise ValueError("speech_setup")
@@ -2780,6 +2810,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             complete = download_report()
             assert complete["verified_export"]=={"count":3,"revision":after["revision"]}
             assert complete["takes"]==3 and complete["detected_languages"]=={"de":3}
+            assert complete["pending_languages"]=={}
+            assert all(c["pending_language"] is None for c in complete["clips"])
             pw.expect(part_button).to_be_hidden()
             assert complete["verified_partial_export"] is None
             assert [r["exported_path"] for r in complete["clips"]]==["a.wav","bad.wav","c.wav"]
@@ -3092,6 +3124,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert analysis["takes"]==0 and analysis["verified_export"] is None
             assert "Bridge" not in json.dumps(analysis)
             assert calls==before_scan and analysis["detected_languages"]=={"en":1,"de":1}
+            assert analysis["pending_languages"]=={"en":1,"de":1,"unknown":1}
+            assert sorted(c["pending_language"] for c in analysis["clips"])==["de","en","unknown"]
             # Two identical inputs have conflicting detection results. One
             # matching reference cannot establish which result to count.
             (reference/"empty.wav").unlink()
@@ -3416,6 +3450,22 @@ def test_dialogue_sheet_existing_template_cannot_overwrite(tmp_path):
     assert updated["rows"][0]["target"]=="Hallo" and not updated["rows"][0]["take"]
     with pytest.raises(ValueError,match="stale"):
         call("preview_script",id=key,revision=2,sheet=sheet+"!")
+
+
+def test_language_holds_respect_corrections_and_reject_stale_preview():
+    rows=[dict(detected_language="de",source_locale="fr"),
+          dict(detected_language="fr",source_locale="de"),
+          dict(source_locale="de"),dict(source_locale="auto",detected_language="de"),{}]
+    for selection in (None,[1,4],[False,4],[0,0]):
+        with pytest.raises(ValueError,match="invalid_selection"):
+            quick.set_language_holds(rows,"de",2,selection=selection)
+        assert not any(row.get("held") for row in rows)
+    quick.set_language_holds(rows,"de",2,selection=[0,4])
+    assert [i for i,row in enumerate(rows) if row.get("held")]==[0,4]
+    quick.set_language_holds(rows,"",2)
+    quick.set_language_holds(rows,"de",1,keep_unknown=True,selection=[0])
+    assert [i for i,row in enumerate(rows) if row.get("held")]==[0]
+    assert rows[0]["detected_language"]=="de" and rows[1]["detected_language"]=="fr"
 
 
 def test_language_holds_are_atomic_and_only_apply_to_pending_lines(tmp_path,monkeypatch):
@@ -3825,6 +3875,37 @@ def test_saved_translation_choices(tmp_path,monkeypatch,queued_count,scope):
             page.goto(server.url+"/?boot="+server.boot)
             panel=page.locator(".quick-audio")
             panel.get_by_text("Open unfinished batch",exact=True).click()
+            group=panel.get_by_label("Pending lines by language including corrections")
+            group.select_option("en")
+            affected=panel.get_by_label("Review before holding")
+            pw.expect(affected.locator("option")).to_have_count(3)
+            pw.expect(affected).to_contain_text("room/d.wav")
+            pw.expect(affected).to_contain_text("room/j.wav")
+            if queued_count==1:
+                panel.get_by_role("button",name="Hold selection").press("Enter")
+                undo=panel.get_by_role("button",name="Undo language selection")
+                pw.expect(undo).to_be_visible()
+                held=call("open",id=key)["rows"]
+                assert [i for i,r in enumerate(held) if r.get("held")]==[3,6,9]
+                import json
+                report=panel.locator(".batch-report")
+                report.locator(":scope > summary").press("Enter")
+                pw.expect(report.locator(".pending-languages")).to_contain_text("English × 10")
+                with page.expect_download() as downloaded:
+                    report.get_by_text("Save report as JSON",exact=True).click()
+                snapshot=json.loads(downloaded.value.path().read_bytes())
+                assert snapshot["pending_languages"]=={"en":10}
+                assert snapshot["detected_languages"]=={}
+                assert [i for i,c in enumerate(snapshot["clips"]) if c["pending_language"] is None]==[3,6,9]
+                assert "Bank." not in json.dumps(snapshot)
+                report.locator(":scope > summary").press("Enter")
+                undo.click()
+                pw.expect(group).to_be_visible()
+                restored=call("open",id=key)
+                assert restored["rows"]==before["rows"]
+                before=restored
+            else:
+                group.select_option("")
             line=panel.locator("details").filter(has=page.locator("summary").filter(has_text="room/f.wav"))
             line.locator(":scope > summary").press("Enter")
             source,target=line.locator("textarea").first,line.locator("textarea").last
@@ -3834,12 +3915,17 @@ def test_saved_translation_choices(tmp_path,monkeypatch,queued_count,scope):
             language=line.get_by_label("Source language for this line")
             preview=line.get_by_role("button",name="Preview translation",exact=True)
             choose=line.get_by_role("button",name="Choose source language",exact=True)
+            status=line.locator(".clip-language-status")
+            pw.expect(status).to_contain_text("English → German")
             language.select_option("auto")
+            pw.expect(status).to_contain_text("Auto")
+            pw.expect(status).not_to_contain_text("English")
             pw.expect(matches).to_be_hidden()
             pw.expect(preview).to_be_disabled()
             choose.press("Enter")
             pw.expect(language).to_be_focused()
             language.select_option("fr")
+            pw.expect(status).to_contain_text("French → German")
             pw.expect(preview).to_be_enabled()
             pw.expect(choose).to_be_hidden()
             matches.locator("summary").press("Enter")

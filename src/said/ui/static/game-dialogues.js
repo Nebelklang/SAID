@@ -215,9 +215,8 @@ export function gameDialogues(request,revision,l,modelSetup=true){
     if(!ids.length)return;
     const id=ids[(ids.indexOf(active.id)+1)%ids.length];
     const issue=issues.get(id);
-    await load(issue.offset);
-    if(![...list.options].some(o=>o.value===String(id)))return;
-    list.value=String(id);choose();
+    if(!await load(issue.offset,id))return;
+    list.focus();
   },{hidden:true});
   let active,sequence=0,offset=0,total=0;
   const list=el("select",{"aria-label":l("Dialog","Dialogue")});
@@ -335,7 +334,7 @@ export function gameDialogues(request,revision,l,modelSetup=true){
     });
   };
   list.onchange=choose;
-  const prev=button("‹",()=>load(offset-50),{title:l("Zurück","Previous")});
+  const prev=button("‹",()=>load(Math.max(0,offset-50)),{title:l("Zurück","Previous")});
   const next=button("›",()=>load(offset+50),{title:l("Weiter","Next")});
   let following=false;
   const messages={
@@ -370,6 +369,11 @@ export function gameDialogues(request,revision,l,modelSetup=true){
       if(failed)return;
       let job=await ask(op);
       if(job.state==="idle")return;
+      if(op==="status"){
+        for(const [field,value] of [[locale,job.locale],[backend,job.backend]]){
+          if([...field.options].some(option=>option.value===value))field.value=value;
+        }
+      }
       cancel.disabled=false;cancel.hidden=false;reviewNext.hidden=true;
       while(job.state==="running"){
         note.textContent=job.done+" / "+job.total+l(" bearbeitet. Läuft im Hintergrund."," processed. Running in background.");
@@ -384,6 +388,8 @@ export function gameDialogues(request,revision,l,modelSetup=true){
       note.textContent=(job.state==="failed"?(messages[job.error]||l("Auftrag gestoppt. Diagnose prüfen.","Stopped. Check diagnostics.")):
         job.state==="stopped"?l("Gestoppt.","Stopped."):job.operation==="render"?l("Aufnahmen unter disc-imports/Takes.","Recordings in disc-imports/Takes."):"")+
         " "+job.done+" / "+job.total+l(" bearbeitet. Prüfen: "," processed. Review: ")+job.review;
+      if(issues.size<job.review)note.textContent+=l(" · Direkt anwählbar: "," · Direct links: ")+issues.size+" / "+job.review;
+      if(job.historical)note.textContent=l("Letzter Lauf · ","Last run · ")+note.textContent;
       if(job.last_device)note.textContent+=" · "+job.last_device.toUpperCase();
       if(job.cpu_fallback)note.textContent+=" "+fallbackNote;
     }catch(e){note.textContent=messages[e.body?.error]||l("Status nicht verfügbar. Spiel erneut öffnen.","Status unavailable. Reopen the game.");}
@@ -401,7 +407,7 @@ export function gameDialogues(request,revision,l,modelSetup=true){
     el("div",{className:"row"},prev,list,next),preview,player,mouth.panel,referencePanel,
     ...(modelSetup?[field(l("Original","Original"),src),field(l("Deutsch","German"),dst),
       el("div",{className:"row"},render,save),result,all]:[]));
-  async function load(start){
+  async function load(start,selected=null){
     const id=++sequence;
     try{
       const data=await api({voices:start});
@@ -416,7 +422,14 @@ export function gameDialogues(request,revision,l,modelSetup=true){
       for(const row of data.rows)if(!edits.has(row.id))edits.set(row.id,row);
       list.replaceChildren(...data.rows.map(r=>el("option",{value:String(r.id)},[r.speaker,r.name].filter(Boolean).join(" · "))));
       prev.disabled=!start;next.disabled=start+data.rows.length>=total;
-      root.append(controls,cancel,note,reviewNext,more);choose();
+      root.append(controls,cancel,note,reviewNext,more);
+      if(selected!==null&&data.rows.some(row=>row.id===selected))list.value=String(selected);
+      choose();
+      if(selected!==null&&active.id!==selected){
+        note.textContent=l("Prüfstelle nicht gefunden. Spiel erneut öffnen.","Review line missing. Reopen the game.");
+        return false;
+      }
+      return true;
     }catch{hint.textContent=l("Spiel erneut auswählen","Select the game again");}
   }
   const more=button(l("Weitere Projektoptionen","More project options"),()=>{

@@ -51,10 +51,16 @@ def guided_reference(disc, audio, source, target, locale):
     return ref
 
 
+LOCALES = ("en","fr","de","ja","it","ko","zh","es","pt","nl","pl")
+DEVICES = ("cpu","vulkan","auto")
+MAX_REVIEW_LINKS = 10_000
+
+
 class DialogueBatch:
     def __init__(self):
         self.lock = threading.Lock()
         self.status = {"state":"idle"}
+        self.previous = None
         self.stop = threading.Event()
 
     worker = None
@@ -85,19 +91,35 @@ class DialogueBatch:
         if not self.checkpoint.exists():
             return
         try:
-            if self.checkpoint.stat().st_size > 131072:
+            if self.checkpoint.stat().st_size > 1024 * 1024:
                 raise ValueError("invalid checkpoint")
             doc = json.loads(self.checkpoint.read_bytes())
-            if not isinstance(doc,dict) or doc.get("state")!="running":
+            if not isinstance(doc,dict) or doc.get("state") not in ("running","done","stopped"):
                 return
             if (doc.get("schema")!=1 or doc.get("operation") not in ("prepare","render")
                     or type(doc.get("done")) is not int or doc["done"]<0
                     or type(doc.get("total")) is not int or doc["done"]>doc["total"]
                     or type(doc.get("review")) is not int or not 0<=doc["review"]<=doc["done"]
-                    or not isinstance(doc.get("issues"),list) or len(doc["issues"])>500):
+                    or doc.get("locale") not in LOCALES or doc.get("backend","cpu") not in DEVICES
+                    or not isinstance(doc.get("issues"),list) or len(doc["issues"])>min(MAX_REVIEW_LINKS,doc["review"])
+                    or any(not isinstance(issue,list) or len(issue)!=3 or type(issue[0]) is not int
+                           or type(issue[1]) is not int or not 0<=issue[1]<doc["done"]
+                           or issue[2] not in ("translation","ending","timing","invalid_reference",
+                               "voice_length","voice_language","voice_review","no_speech","invalid_spoken_text")
+                           for issue in doc["issues"])):
                 raise ValueError("invalid checkpoint")
             if not isinstance(doc.get("path"),str) or not Path(doc["path"]).is_absolute():
                 raise ValueError("invalid origin")
+            if doc["state"]!="running":
+                # Never reopen a finished game's path or run its worker on startup.
+                report={k:doc[k] for k in ("state","operation","done","total","review","issues","locale")}
+                report.update(backend=doc.get("backend","cpu"),historical=True)
+                if doc.get("last_device") in ("cpu","vulkan"):
+                    report["last_device"]=doc["last_device"]
+                if doc.get("cpu_fallback") is True:
+                    report["cpu_fallback"]=True
+                self.previous=(doc["inventory"],report)
+                return
             path = Path(_local_path(doc["path"]))
             if not path.is_dir() or path.parent==path:
                 raise ValueError("folder unavailable")
@@ -114,27 +136,31 @@ class DialogueBatch:
 
     def save(self, state):
         if self.checkpoint:
-            write_receipt(self.checkpoint,dict(self.status, state=state, **self.binding))
+            write_receipt(self.checkpoint,dict(self.status, state=state, **self.binding), full_snapshot=True)
 
     def action(self, server, data, *, resume=None):
         op = data["dialogue_batch"]
         revision = data.get("revision")
         disc = server.disc
         backend = (resume or data).get("backend","cpu")
-        if (backend not in ("cpu","vulkan","auto") or set(data)-{"backend"} != {"dialogue_batch","revision","locale"} or not disc.picker
+        if (backend not in DEVICES or set(data)-{"backend"} != {"dialogue_batch","revision","locale"} or not disc.picker
                 or not disc.current or not disc.current.folder or disc.current.revision != revision
-                or data["locale"] not in ("en","fr","de","ja","it","ko","zh","es","pt","nl","pl")):
+                or data["locale"] not in LOCALES):
             raise ValueError("disc_changed")
         with self.lock:
             same = self.status.get("revision") == revision
             busy = self.status["state"] == "running"
             if op in ("status","stop"):
                 if not same:
+                    if (op=="status" and not busy and self.previous
+                            and self.previous[0]==self.fingerprint(disc.current)):
+                        return dict(self.previous[1],revision=revision)
                     return {"state":"idle"}
                 if busy and op == "stop":
                     self.stop.set()
                     self.save("stopped")
             elif op in ("prepare","render") and not busy and not server.retiring.is_set():
+                self.previous = None
                 self.stop.clear()
                 self.status = dict(state="running",revision=revision,operation=op,done=0,total=0,
                                    review=0,issues=[],locale=data["locale"],backend=backend)
@@ -246,8 +272,10 @@ class DialogueBatch:
                         self.status["done"] += 1
                         if reason:
                             self.status["review"] += 1
-                            if len(self.status["issues"]) < 500:
-                                self.status["issues"].append([key,offset,reason])
+                            if len(self.status["issues"]) < MAX_REVIEW_LINKS:
+                                # Resume may begin mid-page. Store the UI page containing this line.
+                                position = self.status["done"] - 1
+                                self.status["issues"].append([key,position-position%50,reason])
                         self.save("stopped" if self.stop.is_set() else "running")
                 offset += len(page["rows"])
                 if offset >= page["total"] or not page["rows"]:

@@ -18,7 +18,7 @@ def test_missing_first_release_never_installs_or_changes_keys(monkeypatch):
         assert not updates.enabled()
 
 
-@pytest.mark.parametrize("event",["restart","stop","changed"])
+@pytest.mark.parametrize("event",["restart","stop","changed","review"])
 def test_resume_at_line_boundary(tmp_path,event):
     from said.ui import disc_session
     import wave
@@ -41,27 +41,71 @@ def test_resume_at_line_boundary(tmp_path,event):
     def action(data):
         result=old(data)
         if "line" in data:
+            if event=="review":
+                first.retiring.set()
+                raise ValueError("voice_review")
             if event=="stop":
                 batch.stop.set()
             else:
                 first.retiring.set()
         return result
     first.disc.action=action
-    batch.action(first,dict(dialogue_batch="prepare",revision=first.disc.current.revision,locale="de"))
+    batch.action(first,dict(dialogue_batch="prepare",revision=first.disc.current.revision,locale="de",backend="vulkan"))
     batch.worker.join(10)
     assert batch.status["done"]==1
     if event=="changed":
         (root/"0.txt").write_text("Anders")
     second=server(None)
     resumed=DialogueBatch()
+    if event=="review":
+        second_action=second.disc.action
+        def second_review(data):
+            result=second_action(data)
+            if "line" in data:
+                raise ValueError("no_speech")
+            return result
+        second.disc.action=second_review
     resumed.attach(second,tmp_path)
-    if event!="restart":
+    def check_report(instance,job,state,count):
+        assert instance.disc.current is None and job.worker is None
+        def status():
+            instance.disc.current=instance.disc.open(root.parent.parent)
+            return job.action(instance,dict(dialogue_batch="status",
+                revision=instance.disc.current.revision,locale="en"))
+        report=status()
+        assert report["historical"] and report["state"]==state and report["done"]==count
+        assert report["locale"]=="de" and report["backend"]=="vulkan"
+        assert not {"path","inventory","model"}.intersection(report)
+        if event=="review":
+            assert [issue[1:] for issue in report["issues"]]==[[0,"voice_review"],[0,"no_speech"]]
+        (root/"0.txt").write_text("Geändert")
+        assert status()=={"state":"idle"}
+        assert job.worker is None
+    if event=="stop":
+        check_report(second,resumed,"stopped",1)
+        return
+    if event=="changed":
         assert resumed.worker is None
         return
     resumed.worker.join(10)
     assert resumed.status["state"]=="done"
+    assert (resumed.status["backend"],resumed.status["locale"],resumed.status["done"])==("vulkan","de",2)
     rows=second.disc.action(dict(revision=second.disc.current.revision,voices=0))["rows"]
-    assert [r["version"] for r in rows]==[1,1]
+    if event=="restart":
+        assert [r["version"] for r in rows]==[1,1]
+    third=server(None)
+    history=DialogueBatch()
+    history.attach(third,tmp_path)
+    check_report(third,history,"done",2)
+    if event=="review":
+        import json
+        doc=json.loads(history.checkpoint.read_bytes())
+        doc["issues"][0][2]="untrusted diagnostic"
+        history.checkpoint.write_text(json.dumps(doc),encoding="utf-8")
+        invalid=DialogueBatch()
+        invalid.attach(server(None),tmp_path)
+        assert invalid.status=={"state":"blocked"}
+        assert invalid.previous is None and invalid.worker is None
 
 
 @pytest.mark.parametrize("selected,expected,state",[
@@ -106,7 +150,40 @@ def test_game_batch_device_policy(monkeypatch,selected,expected,state):
         assert batch.status["error"]=="vulkan_unavailable" and batch.status["done"]==0
 
 
-def test_game_preview_device_and_late_reply(tmp_path,monkeypatch):
+def test_large_review_roundtrip(tmp_path):
+    import json
+    from said.ui.dialogue_batch import MAX_REVIEW_LINKS
+    total=MAX_REVIEW_LINKS+1
+    def action(data):
+        start=data["voices"]
+        return dict(total=total,rows=[dict(id=i) for i in range(start,min(start+50,total))])
+    current=SimpleNamespace(path=tmp_path,groups={},revision="test",folder=True)
+    server=SimpleNamespace(retiring=threading.Event(),model_setup=SimpleNamespace(read_only=False),
+        disc=SimpleNamespace(picker=True,current=current,action=action))
+    batch=DialogueBatch()
+    batch.attach(server,tmp_path)
+    checkpoint=batch.checkpoint
+    # Exercise all pages in memory, then publish the final snapshot once.
+    batch.checkpoint=None
+    batch.action(server,dict(revision="test",dialogue_batch="render",locale="en"))
+    batch.worker.join(10)
+    assert batch.status["state"]=="done"
+    batch.checkpoint=checkpoint
+    batch.binding=dict(schema=1,path=str(tmp_path),inventory=batch.fingerprint(current),model=None)
+    checkpoint.parent.mkdir(exist_ok=True,parents=True)
+    checkpoint.write_text('{"cpu_fallback":true}',encoding="utf-8")
+    batch.save("done")
+    assert "cpu_fallback" not in json.loads(checkpoint.read_bytes())
+    reopened=DialogueBatch()
+    reopened.attach(server,tmp_path)
+    report=reopened.action(server,dict(revision="test",dialogue_batch="status",locale="de"))
+    assert report["review"]==total and len(report["issues"])==MAX_REVIEW_LINKS
+    assert report["issues"][1547]==[1547,1500,"translation"]
+    assert report["issues"][-1][0]==MAX_REVIEW_LINKS-1
+
+
+@pytest.mark.parametrize("reopened",[True,False])
+def test_game_preview_device_and_late_reply(tmp_path,monkeypatch,reopened):
     import base64, io, os, wave
     from pathlib import Path
     from said.native import runtime
@@ -141,14 +218,17 @@ def test_game_preview_device_and_late_reply(tmp_path,monkeypatch):
         try:
             page=browser.new_page(locale="de-DE")
             page.goto(server.url+"/?boot="+server.boot)
-            page.evaluate("""async wav=>{
+            page.evaluate("""async ([wav,reopened])=>{
               const {gameDialogues}=await import('/game-dialogues.js');
               const {token}=await (await fetch('/api/session')).json();
               const request=async (url,data)=>{
                 if(url==='/api/disc'){
-                  if(data.dialogue_batch)return {state:'idle'};
+                  if(data.dialogue_batch)return reopened?{historical:true,state:'done',operation:'prepare',locale:'ja',
+                    backend:'cpu',done:52,total:52,issues:[[52,50,'voice_review'],[2,1,'no_speech']],review:3}:{state:'idle'};
                   if(data.voice)return {wav};
-                  return {total:1,rows:[{id:1,name:'line.wav',source:'Text',target:'Hallo'}]};
+                  if(data.voices<0)throw Error('negative offset');
+                  return {total:52,rows:Array.from({length:Math.min(50,52-data.voices)},
+                    (_,i)=>({id:data.voices+i+1,name:'line.wav',source:'Text',target:'Hallo'}))};
                 }
                 const r=await fetch(url,{method:'POST',headers:{'X-SAID-Token':token,
                   'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -157,14 +237,33 @@ def test_game_preview_device_and_late_reply(tmp_path,monkeypatch):
                 return body;
               };
               document.body.append(gameDialogues(request,'test',(de,en)=>de));
-            }""",audio)
+            }""",[audio,reopened])
             panel=page.locator(".game-dialogues").last
             locale=panel.get_by_label("Originalsprache",exact=True)
             device=panel.get_by_label("Gerät",exact=True)
             save=panel.get_by_text("WAV speichern",exact=True)
             render=panel.get_by_text("Vertonen",exact=True)
-            pw.expect(device).to_have_value("auto")
-            locale.select_option("ja")
+            if reopened:
+                pw.expect(panel).to_contain_text("Letzter Lauf")
+                pw.expect(panel).to_contain_text("52 / 52 bearbeitet")
+                pw.expect(panel).to_contain_text("Direkt anwählbar: 2 / 3")
+                review=panel.get_by_text("Nächste offene Zeile",exact=True)
+                lines=panel.get_by_label("Dialog",exact=True)
+                review.click()
+                pw.expect(lines).to_have_value("52")
+                pw.expect(lines).to_be_focused()
+                pw.expect(panel).to_contain_text("Wortzeiten")
+                review.press("Enter")
+                pw.expect(lines).to_have_value("2")
+                pw.expect(panel).to_contain_text("Keine klare Sprache")
+                lines.locator("..").get_by_title("Zurück",exact=True).press("Enter")
+                pw.expect(lines).to_have_value("1")
+                pw.expect(device).to_have_value("cpu")
+                pw.expect(locale).to_have_value("ja")
+                device.select_option("auto")
+            else:
+                pw.expect(device).to_have_value("auto")
+                locale.select_option("ja")
             with page.expect_response("**/api/drama-preview") as response:
                 render.press("Enter")
                 assert entered.wait(10)

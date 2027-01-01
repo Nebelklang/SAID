@@ -204,6 +204,8 @@ def test_alternate_take_preserves_review_and_voice_on_swap(tmp_path,monkeypatch)
         call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
     variants=[]
     def render(*args):
+        if args[3]=="vulkan":
+            return {"error":"vulkan_unavailable"},409
         variants.append(args[-1].get("take_variant"))
         audio=base64.b64decode(clip())
         if variants[-1]:
@@ -213,7 +215,8 @@ def test_alternate_take_preserves_review_and_voice_on_swap(tmp_path,monkeypatch)
     monkeypatch.setattr(quick,"render_preview",render)
     heard=iter(["Anders","Hallo","Hallo"])
     monkeypatch.setattr(quick,"recognize_recording",lambda *a:next(heard))
-    doc=call("process",id=key,revision=2,index=0,locale="en",backend="cpu",source="Hello",target="Hallo")
+    server.last_speech_backend="vulkan"
+    doc=call("process",id=key,revision=2,index=0,locale="en",backend="auto",source="Hello",target="Hallo")
     first=doc["rows"][0]
     doc=call("set_review",id=key,revision=3,index=0,reviewed=True,take_hash=first["take_hash"])
     first=doc["rows"][0]
@@ -222,6 +225,7 @@ def test_alternate_take_preserves_review_and_voice_on_swap(tmp_path,monkeypatch)
     assert variants==[None,4] and other["take_hash"]!=first["take_hash"]
     assert other["target"]=="Hallo" and other["voice"]==0 and alt["rows"][1]==doc["rows"][1]
     assert not other["issue"] and "reviewed_hash" not in other
+    assert first["cpu_fallback"] and "cpu_fallback" not in other
     assert other["previous_take"]==quick.take_state(first)
     with pytest.raises(ValueError,match="stale"):
         call("swap_take",id=key,revision=5,index=0,take_hash=first["take_hash"])
@@ -2352,7 +2356,12 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             resume.press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("3 Aufnahmen",timeout=15000)
             assert calls == ["vulkan","vulkan","cpu","cpu"]
-            assert download_report()["intake"]==initial_report["intake"]
+            mixed=download_report()
+            assert mixed["intake"]==initial_report["intake"]
+            assert mixed["rendered_devices"]=={"cpu":2,"vulkan":1}
+            assert [c["backend"] for c in mixed["clips"]]==["vulkan","cpu","cpu"]
+            assert mixed["cpu_fallbacks"]==0  # Explicit CPU resume.
+            pw.expect(report.locator(".rendered-devices")).to_contain_text("VULKAN × 1, CPU × 2")
             report.locator("summary").press("Enter")
             pw.expect(device).to_have_value("cpu")
             output = panel.locator("code")
@@ -2811,6 +2820,7 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             flagged["rows"][0]["timing_review"]=True
             mismatch=flagged["rows"][1]
             mismatch["issue"]="pronunciation_review"
+            mismatch.update(backend="cpu",cpu_fallback=True)
             mismatch["mismatch_jumps"]=[[650,7,9],[900,34,37]]
             mismatch["target"]="\U00010400 Noch 1,5 Sekunden bis zur Brücke."
             mismatch["heard"]="\U00010400 Noch 15 Sekunden bis direkt zur Tür."
@@ -2871,6 +2881,8 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             reviewed=download_report()
             assert reviewed["review"]==0 and reviewed["clips"][1]["reviewed"]
             assert reviewed["clips"][1]["issue"]=="pronunciation_review"
+            assert reviewed["clips"][1]["cpu_fallback"] and reviewed["cpu_fallbacks"]==1
+            pw.expect(report.locator(".rendered-devices")).to_contain_text("Automatisch von Vulkan auf CPU gewechselt × 1")
             page.reload()
             panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
             projects.select_option(shared_id)
@@ -3343,6 +3355,7 @@ def test_auto_backend_after_native_preview(tmp_path,monkeypatch,failure,expected
             break
         assert job["rows"][i]["take"]
         assert job["rows"][i]["backend"]==expected[-1]
+        assert bool(job["rows"][i].get("cpu_fallback"))==(failure=="vulkan_unavailable" and i==0)
     assert calls==expected
 
 

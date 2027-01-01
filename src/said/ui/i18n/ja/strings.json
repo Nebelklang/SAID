@@ -734,6 +734,7 @@
   "quick.terms": "NLLB · CC BY-NC 4.0 · この一括処理では非商用利用に限ります。セリフを開いてドイツ語を直接入力することもできます。",
   "quick.path": "既存のモデルを選択するかダウンロードし、確認済みのパスを保存してください。",
   "quick.setup": "設定を保存して再開",
+  "quick.cpuFallback": "Vulkan から CPU に自動切り替え",
   "quick.autoDevice": "自動 · 前回の音声合成に成功したデバイス、または CPU",
   "quick.auto": "自動",
   "quick.new": "新しい一括処理",

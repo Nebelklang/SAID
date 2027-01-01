@@ -254,6 +254,7 @@ export function gameDialogues(request,revision,l,modelSetup=true){
   }
   const preview=button(l("Original hören","Play original"),async()=>{
     const row=active,id=++sequence;
+    sync();
     try{
       const data=await api({voice:row.id});
       if(id!==sequence||!root.isConnected)return;
@@ -271,15 +272,22 @@ export function gameDialogues(request,revision,l,modelSetup=true){
       const voice=await voiceReference(new Blob([Uint8Array.from(atob(data.wav),c=>c.charCodeAt(0))]),src.value.trim(),true,null);
       if(id!==sequence||!root.isConnected)return;
       voice.reference.target_locale="de";
+      voice.reference.source_locale=locale.value;
       const take=await request("/api/drama-preview",{...voice,text:dst.value.trim(),backend:backend.value});
       if(id!==sequence||!root.isConnected)return;
       player.pause();saved=wav(take.audio);listen(result,saved);
       note.textContent=take.reached_limit||take.samples*1000>take.rate*take.window_ms?
         l("Satzende und Länge prüfen","Check ending and duration"):l("Probe anhören","Listen to the result");
+      if(take.cpu_fallback)note.textContent+=" "+fallbackNote;
       render.textContent=l("Neu vertonen","Render again");
       save.hidden=false;
-    }catch(e){if(id===sequence)note.textContent=e.message==="invalid_reference"?l("Die Probe braucht 1 bis 15 Sekunden Sprache.","Use 1 to 15 seconds of speech."):l("Modell und Aufnahme prüfen.","Check model and recording.");}
-    finally{sync();}
+    }catch(e){
+      const error=e.body?.error||e.message;
+      if(id===sequence)note.textContent=error==="invalid_reference"?
+        l("Die Probe braucht 1 bis 15 Sekunden Sprache.","Use 1 to 15 seconds of speech."):
+        messages[error]||l("Modell und Aufnahme prüfen.","Check model and recording.");
+    }
+    finally{if(id===sequence)sync();}
   });
   const save=button(l("WAV speichern","Save WAV"),()=>downloadBlob("SAID-"+active.name.replace(/\.[^.]+$/,".wav"),saved),{hidden:true});
   const sync=()=>{render.disabled=!active||!src.value.trim()||!dst.value.trim();};
@@ -345,9 +353,13 @@ export function gameDialogues(request,revision,l,modelSetup=true){
     disc_changed:l("Spielordner geändert. Öffne das Spiel erneut.","Game folder changed. Reopen the game."),
     disc_busy:l("Spiel wird gerade gelesen. Versuche es gleich erneut.","Game is busy. Try again shortly."),
     stale:l("Text oder Aufnahme geändert. Prüfe die Zeile vor dem Neustart.","Text or audio changed. Review the line before restarting."),
+    vulkan_unavailable:l("Vulkan nicht verfügbar. CPU auswählen.","Vulkan unavailable. Select CPU."),
     model_not_ready:l("Sprachmodell einrichten.","Set up the voice model.")
   };
   const backend=speechDevice(l);
+  for(const field of [locale,backend])field.addEventListener("change",reset);
+  backend.prepend(el("option",{value:"auto",selected:true},l("Auto · zuletzt erfolgreich, sonst CPU","Auto · last successful device, otherwise CPU")));
+  const fallbackNote=l("Vulkan nicht verfügbar. Automatisch auf CPU gewechselt.","Vulkan unavailable. Automatically switched to CPU.");
   const ask=dialogue_batch=>api({dialogue_batch,locale:locale.value,backend:backend.value});
   async function follow(op){
     if(following)return;
@@ -372,6 +384,8 @@ export function gameDialogues(request,revision,l,modelSetup=true){
       note.textContent=(job.state==="failed"?(messages[job.error]||l("Auftrag gestoppt. Diagnose prüfen.","Stopped. Check diagnostics.")):
         job.state==="stopped"?l("Gestoppt.","Stopped."):job.operation==="render"?l("Aufnahmen unter disc-imports/Takes.","Recordings in disc-imports/Takes."):"")+
         " "+job.done+" / "+job.total+l(" bearbeitet. Prüfen: "," processed. Review: ")+job.review;
+      if(job.last_device)note.textContent+=" · "+job.last_device.toUpperCase();
+      if(job.cpu_fallback)note.textContent+=" "+fallbackNote;
     }catch(e){note.textContent=messages[e.body?.error]||l("Status nicht verfügbar. Spiel erneut öffnen.","Status unavailable. Reopen the game.");}
     finally{following=false;controls.disabled=failed;cancel.hidden=true;reviewNext.hidden=!issues.size;}
   }

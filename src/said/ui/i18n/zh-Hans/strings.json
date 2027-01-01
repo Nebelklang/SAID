@@ -734,6 +734,7 @@
   "quick.terms": "NLLB · CC BY-NC 4.0 · 此批次仅限非商业用途。也可以打开台词并手动输入德语。",
   "quick.path": "选择已有模型或下载模型，然后保存已验证的路径。",
   "quick.setup": "配置并在保存后继续",
+  "quick.cpuFallback": "已自动从 Vulkan 切换到 CPU",
   "quick.autoDevice": "自动 · 上次成功合成语音的设备或 CPU",
   "quick.auto": "自动",
   "quick.new": "新建批次",

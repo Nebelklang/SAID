@@ -288,7 +288,7 @@ export function quickAudio(request,t,setupView,inspectGame){
   // Report only the saved batch. Local paths, transcripts and voice data stay out.
   const report=el("details",{hidden:true,className:"batch-report"});
   function batchReport(){
-    const counts=new Map(),languages=new Map();
+    const counts=new Map(),languages=new Map(),devices=new Map();
     const add=(map,key)=>map.set(key,(map.get(key)||0)+1);
     const clips=Array.from({length:doc.count},(_,i)=>{
       const row=doc.rows[i];
@@ -297,11 +297,14 @@ export function quickAudio(request,t,setupView,inspectGame){
         row.contour==="unavailable"?"no_contour":"rendered");
       add(counts,status);
       if(row?.detected_language)add(languages,row.detected_language);
+      const backend=row?.take&&["cpu","vulkan"].includes(row.backend)?row.backend:null;
+      if(backend)add(devices,backend);
       return {path:row?.path??doc.selection?.[i]?.path??null,status,
         retry_outcome:row?.retry_outcome||null,
         held:!!row?.held,held_for_language:row?.held_for_language||null,issue:row?.issue||null,
         source_hash:row?.source_hash??doc.selection?.[i]?.source_hash??null,
         exported_path:verifiedExport?.paths.get(row)??null,
+        backend,cpu_fallback:backend==="cpu"&&row.cpu_fallback===true,
         original_hash:row?.original_hash,detected_language:row?.detected_language??null,
         source_language:row?.language??null,take:!!row?.take,take_hash:row?.take?row.take_hash:null,
         transcribed:!!row?.source,needs_review:!!row&&!!needsReview(row),reviewed:!!row&&reviewed(row),source_error:!!row?.source_error,
@@ -311,6 +314,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     return {schema:"said.quick_audio.batch.v1",revision:doc.revision,total:doc.count,
       intake:doc.intake??null,uploaded:doc.rows.length,takes:clips.filter(c=>c.take).length,
       transcripts:clips.filter(c=>c.transcribed).length,review:clips.filter(c=>c.needs_review).length,by_status:Object.fromEntries(counts),
+      rendered_devices:Object.fromEntries(devices),cpu_fallbacks:clips.filter(c=>c.cpu_fallback).length,
       detected_languages:Object.fromEntries(languages),
       verified_export:verifiedExport?.receipt.count===doc.count?verifiedExport.receipt:null,
       verified_partial_export:verifiedExport?.receipt.count<doc.count?verifiedExport.receipt:null,clips};
@@ -515,8 +519,12 @@ export function quickAudio(request,t,setupView,inspectGame){
       selection.append(reasons);
     }
     const languages=Object.entries(summary.detected_languages);
+    const devices=Object.entries(summary.rendered_devices);
     const checking=el("span",{role:"status"});
     report.replaceChildren(el("summary",{},label("batchReport")," · "+summary.total),selection,list,
+      devices.length?el("p",{className:"rendered-devices"},label("device")," · ",
+        devices.map(([code,n])=>code.toUpperCase()+" × "+n).join(", "),
+        summary.cpu_fallbacks?[" · ",label("cpuFallback")," × "+summary.cpu_fallbacks]:null):null,
       languages.length?el("p",{},label("detected")," · ",
         ()=>languages.map(([code,n])=>sourceName(code)+" × "+n).join(", ")):null,
       button(label("saveReport"),()=>run(async()=>{
@@ -1831,6 +1839,7 @@ export function quickAudio(request,t,setupView,inspectGame){
           item.append(el("small",{},label("window")," "+row.window_ms+" ms · DE "+row.duration_ms+
             " ms ("+(delta>0?"+":"")+delta+" ms) · ",label("original")," "+row.slot_ms+" ms"));
         }
+        if(row.take&&row.cpu_fallback)item.append(el("small",{},label("cpuFallback")));
         if(row.take_file)item.append(el("small",{},row.take_file));
         if(row.pronunciation_ranges?.length===2){
           const [expected,heard]=row.pronunciation_ranges;

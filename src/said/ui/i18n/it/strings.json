@@ -734,6 +734,7 @@
   "quick.terms": "NLLB · CC BY-NC 4.0 · Solo per uso non commerciale in questo lotto. In alternativa apri la battuta e inserisci il testo tedesco.",
   "quick.path": "Scegli un modello esistente o scaricalo e salva il percorso verificato.",
   "quick.setup": "Configura e riprendi dopo il salvataggio",
+  "quick.cpuFallback": "Passaggio automatico da Vulkan a CPU",
   "quick.autoDevice": "Automatico · ultima sintesi riuscita o CPU",
   "quick.auto": "Automatico",
   "quick.new": "Nuovo lotto",

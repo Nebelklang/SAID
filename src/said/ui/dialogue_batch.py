@@ -121,7 +121,7 @@ class DialogueBatch:
         revision = data.get("revision")
         disc = server.disc
         backend = (resume or data).get("backend","cpu")
-        if (backend not in ("cpu","vulkan") or set(data)-{"backend"} != {"dialogue_batch","revision","locale"} or not disc.picker
+        if (backend not in ("cpu","vulkan","auto") or set(data)-{"backend"} != {"dialogue_batch","revision","locale"} or not disc.picker
                 or not disc.current or not disc.current.folder or disc.current.revision != revision
                 or data["locale"] not in ("en","fr","de","ja","it","ko","zh","es","pt","nl","pl")):
             raise ValueError("disc_changed")
@@ -141,6 +141,10 @@ class DialogueBatch:
                 if resume:
                     for field in ("done","total","review","issues"):
                         self.status[field]=resume[field]
+                    if resume.get("last_device") in ("cpu","vulkan"):
+                        self.status["last_device"]=resume["last_device"]
+                    if resume.get("cpu_fallback") is True:
+                        self.status["cpu_fallback"]=True
                 if self.checkpoint:
                     selected = (resume["model"] if resume else self.model_id(server.model_setup)) if op=="render" else None
                     self.binding=dict(schema=1,path=str(disc.current.path),
@@ -180,7 +184,7 @@ class DialogueBatch:
                 self.status.update(state="failed",error="storage_error")
 
     def process(self, server, revision, op, locale):
-        from .text_editor import render_preview
+        from .text_editor import render_preview, render_with_device
         def call(**kw):
             return server.disc.action(dict(revision=revision, **kw))
         def stopping():
@@ -216,9 +220,18 @@ class DialogueBatch:
                                 return any(r["id"]==key and r.get("version",0)==row.get("version",0)
                                            and r.get("source")==source and r.get("target")==target
                                            for r in fresh)
-                            take, code = render_preview(server,server.model_setup,target,self.status.get("backend","cpu"),
-                                current,guided_reference(server.disc,audio,source,target,locale),str(key))
+                            ref = guided_reference(server.disc,audio,source,target,locale)
+                            take, code, device, fallback = render_with_device(server,self.status.get("backend","cpu"),
+                                lambda selected: render_preview(server,server.model_setup,target,selected,
+                                    current,ref,str(key)),stopping)
+                            if code == 200:
+                                with self.lock:
+                                    self.status["last_device"] = device
+                                    if fallback:
+                                        self.status["cpu_fallback"] = True
                             if code != 200:
+                                if stopping() and take.get("error")=="vulkan_unavailable":
+                                    break
                                 raise ValueError(take["error"])
                             if take["reached_limit"]:
                                 reason="ending"
@@ -244,7 +257,7 @@ class DialogueBatch:
             with self.lock:
                 self.status["error"] = str(exc) if str(exc) in (
                     "disc_changed","line_conflict","speech_setup","model_not_ready",
-                    "storage_error","stale","disc_busy") else "batch_failed"
+                    "storage_error","stale","disc_busy","vulkan_unavailable") else "batch_failed"
         finally:
             if op == "prepare":
                 try:

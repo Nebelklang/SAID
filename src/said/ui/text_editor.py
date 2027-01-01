@@ -115,8 +115,32 @@ def _local_draft(handler, root, data):
     return handler.json({**result, **answers[0]})
 
 
+def speech_backend(server, selected):
+    if selected != "auto":
+        return selected
+    return "vulkan" if getattr(server,"last_speech_backend",None) == "vulkan" else "cpu"
+
+
+def render_with_device(server, selected, render, stopping):
+    backend = speech_backend(server, selected)
+    take, status = render(backend)
+    fallback = False
+    if backend == "vulkan" and status == 409 and take.get("error") == "vulkan_unavailable":
+        server.last_speech_backend = None
+        if selected == "auto" and not stopping():
+            backend = "cpu"
+            take, status = render(backend)
+            fallback = status == 200
+    return take, status, backend, fallback
+
+
 def speech_preview(handler, setup, text, backend, check=None, reference=None, batch=None):
-    result, status = render_preview(handler.server, setup, text, backend, check, reference, batch)
+    server = handler.server
+    result, status, _, fallback = render_with_device(server, backend,
+        lambda device: render_preview(server, setup, text, device, check, reference, batch),
+        lambda: server.retiring.is_set())
+    if fallback:
+        result["cpu_fallback"] = True
     return handler.json(result, status)
 
 

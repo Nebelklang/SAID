@@ -734,6 +734,7 @@
   "quick.terms": "NLLB · CC BY-NC 4.0 · 이 일괄 작업은 비상업적 용도로만 사용할 수 있습니다. 대사를 열어 독일어를 직접 입력할 수도 있습니다.",
   "quick.path": "기존 모델을 선택하거나 다운로드한 후 확인된 경로를 저장하세요.",
   "quick.setup": "설정 저장 후 계속",
+  "quick.cpuFallback": "Vulkan에서 CPU로 자동 전환",
   "quick.autoDevice": "자동 · 마지막으로 음성 합성에 성공한 장치 또는 CPU",
   "quick.auto": "자동",
   "quick.new": "새 일괄 작업",

@@ -1467,7 +1467,7 @@ class Handler(BaseHTTPRequestHandler):
                 if batch is not None and (not self.server.disc or not isinstance(batch,str)
                         or not batch.isascii() or not batch.isdigit() or len(batch)>9 or not data.get("reference")):
                     return self.json({"error":"invalid_preview"},400)
-                if set(data) - {"text","backend","reference","batch"} or "text" not in data or backend not in ("cpu","vulkan"):
+                if set(data) - {"text","backend","reference","batch"} or "text" not in data or backend not in ("cpu","vulkan","auto"):
                     return self.json({"error": "invalid_preview"}, 400)
                 from .text_editor import speech_preview
                 return speech_preview(self, setup, data["text"], backend, reference=data.get("reference"), batch=batch)

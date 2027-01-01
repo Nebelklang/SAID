@@ -21,7 +21,7 @@ from ..review.files import read_stable_bytes
 from ..text.print_translation import SOURCES, source_key
 from ..dialogue.cascade import recognize_recording, recording_batch, recording_word_times
 from .dialogue_batch import guided_reference, reference
-from .text_editor import render_preview
+from .text_editor import render_preview, render_with_device, speech_backend
 from .workspaces import local_path, plain
 
 
@@ -296,7 +296,7 @@ def reviewable(row):
 
 
 TAKE_FIELDS = ("take_file","take_hash","heard","pronunciation_ranges","mismatch_jumps","check_pending","window_ms","duration_ms",
-               "slot_ms","timing_review","pause_shift_ms","contour","reviewed_hash","take_variant")
+               "slot_ms","timing_review","pause_shift_ms","contour","reviewed_hash","take_variant","cpu_fallback")
 
 
 def take_state(row):
@@ -671,9 +671,7 @@ def process(server, root, doc, i, data):
         return
     # Validate an explicit choice before retiring a take. Batch failures stay per clip.
     prompt = voice_sample(root,doc["rows"],voice) if voice!=i and "voice" in data else None
-    backend = selected
-    if selected == "auto":
-        backend = "vulkan" if getattr(server,"last_speech_backend",None) == "vulkan" else "cpu"
+    backend = speech_backend(server, selected)
     scan = data.get("action")=="transcribe"
     translate = data.get("action")=="translate"
     doc.pop("translate_only",None)
@@ -732,12 +730,9 @@ def process(server, root, doc, i, data):
         def render(device):
             return render_preview(server,server.model_setup,row["target"],device,
                                   lambda: not server.retiring.is_set(),ref)
-        take,status = render(backend)
-        if (backend == "vulkan" and status == 409 and take.get("error") == "vulkan_unavailable"):
-            server.last_speech_backend = None
-            if selected == "auto" and not server.retiring.is_set():
-                row["backend"] = "cpu"
-                take,status = render("cpu")
+        take,status,row["backend"],fallback = render_with_device(server,selected,render,lambda: server.retiring.is_set())
+        if fallback:
+            row["cpu_fallback"] = True
         if status != 200:
             raise ValueError(take["error"])
         raw = base64.b64decode(take["audio"],validate=True)

@@ -1954,6 +1954,57 @@ def test_translation_pass_preserves_edits_and_uses_previous_text_without_render(
     assert not (tmp_path/"QuickAudio"/key/"Output").exists()
 
 
+def test_fullscreen_pause_stops_between_saved_clips(tmp_path,monkeypatch):
+    batch=quick.QuickBatch()
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
+                           quick_batch=batch,model_setup=object())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    key=call("create",count=2)["id"]
+    for i in range(2):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    calls=[]
+    def recognize(*args):
+        calls.append(1)
+        return "Door closed","en"
+    waiting=threading.Event()
+    def busy():
+        if calls:
+            waiting.set()
+        return bool(calls)
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(quick,"fullscreen_active",busy)
+    assert call("list")["fullscreen_pause"]
+    monkeypatch.setattr(quick,"fullscreen_active",lambda:None)
+    job=call("transcribe_batch",id=key,revision=2,fullscreen_pause=True)
+    try:
+        import time
+        for _ in range(100):
+            if batch.snapshot().get("desktop_unknown"):
+                break
+            time.sleep(.02)
+        assert batch.snapshot()["desktop_unknown"] and not calls
+        call("stop_batch",id=key,run=job["run"])
+    finally:
+        batch.close()
+    monkeypatch.setattr(quick,"fullscreen_active",busy)
+    job=call("transcribe_batch",id=key,revision=2,fullscreen_pause=True)
+    try:
+        assert waiting.wait(10)
+        assert call("list")["active"]["fullscreen_pause"]
+        with pytest.raises(ValueError,match="stale"):
+            call("disable_fullscreen_pause",id=key,run="older")
+        call("stop_batch",id=key,run=job["run"])
+    finally:
+        batch.close()
+    assert batch.snapshot()["state"]=="stopped" and len(calls)==1
+    saved=call("open",id=key)
+    assert saved["rows"][0]["source"]=="Door closed"
+    call("transcribe_batch",id=key,revision=saved["revision"])
+    batch.worker.join(10)
+    assert batch.snapshot()["state"]=="transcribed" and len(calls)==2
+
+
 def test_transcribe_mixed_batch_then_dub_without_repeating_asr(tmp_path,monkeypatch):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),retiring=threading.Event(),
                            quick_batch=quick.QuickBatch(),model_setup=object())
@@ -4427,16 +4478,47 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
                 result,code=measured(*args)
                 return dict(result,model_sha256="b"*64),code
             monkeypatch.setattr(quick,"render_preview",reusable)
+            fullscreen=threading.Event()
+            fullscreen.set()
+            monkeypatch.setattr(quick,"fullscreen_active",fullscreen.is_set)
             page.reload()
             panel.get_by_text("Open unfinished batch",exact=True).first.click()
             reuse=panel.get_by_label("Reuse identical takes with matching context in this batch")
             reuse.locator("xpath=ancestor::details[1]").locator("summary").press("Enter")
             pw.expect(reuse).not_to_be_checked()
             reuse.check()
+            pause=panel.get_by_label("Pause between clips during full-screen games or presentations (Windows)")
+            pw.expect(pause).not_to_be_checked()
+            pause.check()
             panel.get_by_text("Start batch",exact=True).press("Enter")
+            try:
+                pw.expect(panel).to_contain_text("Full-screen pause",timeout=15000)
+                assert calls==before_calls
+            finally:
+                fullscreen.clear()
             pw.expect(report).to_contain_text("1 · Reused take",timeout=15000)
             assert calls==before_calls+["Hallo","Hallo"]
             assert call("open",id=key)["rows"][2]["reused_from"]==1
+
+            # A presentation can keep Windows busy indefinitely. Recover after a reload.
+            fullscreen.set()
+            key=call("create",count=1,locale="de")["id"]
+            call("add",id=key,revision=0,path="again.wav",audio=clip())
+            call("save_edits",id=key,revision=1,locale="de",backend="cpu",edits=edits[:1])
+            job=call("run_batch",id=key,revision=2,locale="de",backend="cpu",fullscreen_pause=True)
+            try:
+                page.reload()
+                resume=page.get_by_role("button",name="Continue this batch without full-screen pauses")
+                pw.expect(resume).to_be_visible(timeout=15000)
+                assert calls==before_calls+["Hallo","Hallo"]
+                resume.click()
+                pw.expect(resume).to_be_hidden(timeout=15000)
+                server.quick_batch.worker.join(15)
+                assert server.quick_batch.snapshot()["state"]=="finished"
+                assert calls==before_calls+["Hallo"]*3 and fullscreen.is_set()
+            finally:
+                fullscreen.clear()
+                call("stop_batch",id=key,run=job["run"])
         finally:
             browser.close()
             server.shutdown()

@@ -1052,6 +1052,20 @@ def store_input(folder,raw):
 SETUP_ISSUES = ("vulkan_unavailable","speech_setup","model_not_ready","translation","translation_consent")
 
 
+def fullscreen_active():
+    # Windows notification state covers full-screen applications and presentations.
+    if os.name!="nt":
+        return None
+    import ctypes
+    state = ctypes.c_int()
+    try:
+        if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))==0:
+            return state.value in (2,3,4) if 1<=state.value<=7 else None
+    except (AttributeError,OSError):
+        pass
+    return None
+
+
 class QuickBatch:
     """One explicit local run. The browser observes it without owning its lifetime."""
     def __init__(self):
@@ -1081,6 +1095,11 @@ class QuickBatch:
             if op not in ("run_batch","pilot_batch","transcribe_batch","translate_batch"):
                 if not self.status or data.get("run")!=self.status["run"] or data.get("id")!=self.status["id"]:
                     raise ValueError("stale")
+                if op=="disable_fullscreen_pause":
+                    if (self.status["state"]!="running" or self.stop.is_set()
+                            or not self.status.get("waiting_desktop")):
+                        raise ValueError("stale")
+                    self.status.update(fullscreen_pause=False,waiting_desktop=False,desktop_unknown=False)
                 if op=="stop_batch":
                     self.stop.set()
                 return dict(self.status)
@@ -1116,6 +1135,7 @@ class QuickBatch:
             self.status = dict(id=doc["id"],run=uuid.uuid4().hex,state="running",
                                revision=doc["revision"],total=doc["count"],index=0,transcribe_only=scan,
                                translate_only=translate,
+                               fullscreen_pause=data.get("fullscreen_pause") is True,
                                reuse_exact=op=="run_batch" and data.get("reuse_exact") is True,
                                retry_pronunciation=not (scan or translate or pilot) and data.get("retry_pronunciation") is True)
             if pilot:
@@ -1141,6 +1161,20 @@ class QuickBatch:
     def _run(self,server,doc,options,owner,model_check=None):
         def stopping():
             return self.stop.is_set() or server.retiring.is_set() or (owner and owner.closing)
+        def wait_for_desktop():
+            if self.status["fullscreen_pause"]:
+                while not stopping():
+                    busy = fullscreen_active()
+                    with self.lock:
+                        if not self.status["fullscreen_pause"]:
+                            break
+                        self.status["waiting_desktop"] = busy is not False
+                        self.status["desktop_unknown"] = busy is None
+                    if busy is False:
+                        break
+                    self.stop.wait(2)
+            return not stopping()
+
         result = {"state":"failed"}
         try:
             if model_check:
@@ -1172,6 +1206,9 @@ class QuickBatch:
                             self.status.update(index=position,path=row["path"],retrying=False)
                         op = ("transcribe" if scan else "translate" if translate else
                               "check_take" if check else "process")
+                        if not wait_for_desktop():
+                            result = {"state":"stopped"}
+                            return
                         doc = action(server,dict(action=op,
                             id=doc["id"],revision=doc["revision"],index=index,single_line=bool(pilot),**options),reuse=reuse)
                         with self.lock:
@@ -1182,6 +1219,9 @@ class QuickBatch:
                     if retry and retryable(row) and not stopping():
                         with self.lock:
                             self.status.update(index=index,path=row["path"],retrying=True)
+                        if not wait_for_desktop():
+                            result = {"state":"stopped"}
+                            return
                         doc = action(server,dict(action="retry_take",id=doc["id"],index=index,
                             revision=doc["revision"],take_hash=row["take_hash"],**options))
                         with self.lock:
@@ -1196,6 +1236,9 @@ class QuickBatch:
             elif scan or translate:
                 result = {"state":"translated" if translate else "transcribed"}
             elif all(row.get("take") for row in doc["rows"]):
+                if not wait_for_desktop():
+                    result = {"state":"stopped"}
+                    return
                 with self.lock:
                     self.status["exporting"] = True
                 result = dict(state="finished",export=action(server,dict(
@@ -1206,7 +1249,7 @@ class QuickBatch:
             result = dict(state="failed",error=error_code(exc))
         finally:
             with self.lock:
-                self.status.update(result)
+                self.status.update(result,waiting_desktop=False,desktop_unknown=False)
             if owner:
                 owner.leave()
 
@@ -1260,7 +1303,7 @@ def action(server, data, *, reuse=None):
     root = plain(Path(server.disc.output)/"QuickAudio")
     op = data["action"]
     batch = getattr(server,"quick_batch",None)
-    if batch and op in ("run_batch","pilot_batch","transcribe_batch","translate_batch","batch_status","stop_batch"):
+    if batch and op in ("run_batch","pilot_batch","transcribe_batch","translate_batch","batch_status","stop_batch","disable_fullscreen_pause"):
         return batch.control(server,data)
     if op == "list":
         projects = []
@@ -1321,7 +1364,7 @@ def action(server, data, *, reuse=None):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,

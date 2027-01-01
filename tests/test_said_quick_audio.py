@@ -1071,6 +1071,43 @@ def test_batch_switch_to_auto_survives_pause(tmp_path,monkeypatch,detected_pair,
     assert [r.get("detected_language") for r in rows]==[*expected_pair,None]
 
 
+@pytest.mark.parametrize("pause",[False,True])
+def test_role_pilot_language_is_local(tmp_path,monkeypatch,pause):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),
+                           retiring=threading.Event(),quick_batch=quick.QuickBatch())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    key=call("create",count=3,locale="fr")["id"]
+    for i in range(3):
+        call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    edits=[dict(index=i,source=f"edited {i}",target="Hallo",role="Guide" if i==1 else "Guard",
+                voice=i,effect="none",direction="auto",source_locale="batch") for i in range(3)]
+    call("save_edits",id=key,revision=3,locale="fr",backend="cpu",edits=edits)
+    before=call("open",id=key)
+    def recognize(disc,audio,language):
+        if language=="de":
+            return "Hallo"
+        assert language=="auto"
+        if pause:
+            raise ValueError("speech_setup")
+        return "raw","ja"
+    def render(*args):
+        assert args[-1]["source_locale"]=="ja"
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    monkeypatch.setattr(quick,"render_preview",render)
+    call("pilot_batch",id=key,revision=before["revision"],locale="auto",backend="cpu",indices=[1])
+    server.quick_batch.worker.join(10)
+    assert server.quick_batch.snapshot()["state"]==("paused" if pause else "sampled")
+    after=call("open",id=key)
+    assert after["locale"]==before["locale"]=="fr"
+    assert after["rows"][::2]==before["rows"][::2]
+    selected=after["rows"][1]
+    assert selected["source"]=="edited 1" and selected["source_locale"]=="auto"
+    assert selected["language"]==("auto" if pause else "ja")
+    assert bool(selected.get("take"))== (not pause)
+
+
 @pytest.mark.parametrize("detected",["en","ja"])
 def test_selective_auto_detects_before_rerender(tmp_path,monkeypatch,detected):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
@@ -3970,6 +4007,88 @@ def test_quick_hardware_thresholds():
         assert variant(minimum)==key and variant(minimum-1)!=key
 
 
+def test_role_pilot_browser(tmp_path,monkeypatch):
+    import os
+    from said.ui.server import make_server
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles","ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        def call(op,**data):
+            return quick.action(server,dict(action=op,**data))
+        key=call("create",count=6)["id"]
+        edits=[]
+        texts=["Hallo","Ja","Guten Tag","Bitte warten","Bleiben Sie bitte hier","Nein"]
+        for i,text in enumerate(texts):
+            call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+            edits.append(dict(index=i,source=text,target=text,role="Guard" if i else "Guide",
+                         voice=i,direction="whisper" if i==3 else "auto",effect="none",source_locale="de"))
+        saved=call("save_edits",id=key,revision=6,locale="de",backend="cpu",edits=edits)
+        calls=[]
+        def render(*args):
+            calls.append(args[2])
+            return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000,
+                        window_ms=850 if args[2]==texts[3] else 1000),200
+        monkeypatch.setattr(quick,"render_preview",render)
+        monkeypatch.setattr(quick,"recognize_recording",lambda *a:calls[-1])
+        for indices in ([],[0,1],[1,1],[True],[1,2,3,4],[6]):
+            with pytest.raises(ValueError,match="invalid_selection"):
+                call("pilot_batch",id=key,revision=7,indices=indices)
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(locale="en-US",viewport={"width":390,"height":700})
+            page.set_default_timeout(12000)
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            panel.get_by_text("Open unfinished batch",exact=True).click()
+            pilot=panel.locator(".role-pilot")
+            pilot.locator("summary").press("Enter")
+            pilot.locator("select").select_option("Guard")
+            assert pilot.locator("li").all_text_contents()==["1.wav","3.wav","4.wav"]
+            pilot.get_by_role("button",name="Render selected samples").click()
+            results=panel.locator(".pilot-results")
+            pw.expect(results.locator("button")).to_have_count(3,timeout=15000)
+            page.reload()
+            panel.get_by_text("Open unfinished batch",exact=True).click()
+            pw.expect(results.locator("button")).to_have_count(3)
+            assert results.locator("button").all_text_contents()==["1.wav","3.wav","4.wav"]
+            pw.expect(results).to_contain_text("Speech window 850 ms · DE 1000 ms (+150 ms)")
+            results.get_by_text("3.wav",exact=True).press("Enter")
+            pw.expect(panel.locator("summary:focus")).to_contain_text("3.wav")
+            assert calls==[texts[i] for i in [1,3,4]]
+            doc=call("open",id=key)
+            assert all(doc["rows"][i]==saved["rows"][i] for i in [0,2,5])
+            assert "export" not in server.quick_batch.snapshot()
+            assert [i for i,row in enumerate(doc["rows"]) if row.get("take")]==[1,3,4]
+            with monkeypatch.context() as missing:
+                missing.setattr(quick,"render_preview",lambda *a:({"error":"model_not_ready"},409))
+                call("pilot_batch",id=key,revision=doc["revision"],indices=[2,5],locale="de")
+                server.quick_batch.worker.join(10)
+                paused=call("open",id=key)
+                assert server.quick_batch.snapshot()["state"]=="paused"
+                assert paused["resume_line"]==2 and paused["rows"][5]==saved["rows"][5]
+                assert paused["last_pilot"]==[2,5]
+                page.reload()
+                panel.get_by_text("Open unfinished batch",exact=True).click()
+                pw.expect(results).to_contain_text("Set up Drama 3")
+                assert results.locator("button").all_text_contents()==["2.wav","5.wav"]
+            call("run_batch",id=key,revision=paused["revision"],locale="de")
+            server.quick_batch.worker.join(10)
+            assert server.quick_batch.snapshot()["state"]=="finished"
+            assert calls==[texts[i] for i in [1,3,4,0,2,5]]
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(10)
+
+
 @pytest.mark.parametrize("single",[False,True])
 def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
     import os
@@ -3996,7 +4115,11 @@ def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
             return "Hallo"
         monkeypatch.setattr(quick,"recognize_recording",recognize)
         saved=call("process",index=0,id=key,revision=2,locale="en",backend="cpu",
-                   source="Hello",target="Hallo")
+                   source="Hello 15",target="Hallo 50")
+        if not single:
+            saved=call("save_edits",id=key,revision=saved["revision"],locale="en",backend="cpu",
+                       edits=[dict(index=1,source="Alpha 1-1",target="Alpha 1",role="",voice=1,
+                                   effect="none",direction="auto",source_locale="batch")])
         browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
         worker=threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
@@ -4007,10 +4130,39 @@ def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
             panel=page.locator(".quick-audio")
             panel.get_by_text("Open unfinished batch",exact=True).click()
             line=panel.locator("details").filter(has=page.locator("summary").filter(has_text="0.wav"))
-            line.locator(":scope > summary").press("Enter")
+            import json
+            report=panel.locator(".batch-report")
+            report.locator(":scope > summary").press("Enter")
+            digits=report.locator("li").filter(has_text="Check digits")
+            count=1 if single else 2
+            pw.expect(digits).to_contain_text(f"{count} · Check digits")
+            with page.expect_download() as downloaded:
+                report.get_by_text("Save report as JSON",exact=True).click()
+            data=json.loads(downloaded.value.path().read_bytes())
+            assert data["digit_changes"]==count and sum(data["by_status"].values())==2
+            assert [c["digit_change"] for c in data["clips"]]==[True,not single]
+            assert "Hello 15" not in json.dumps(data) and "Hallo 50" not in json.dumps(data)
+            if single:
+                digits.get_by_role("button",name="0.wav").press("Enter")
+            else:
+                digits.get_by_role("combobox").select_option("0")
+            pw.expect(line.locator(":scope > summary")).to_be_focused()
             language=line.get_by_label("Source language for this line")
             language.select_option("auto")
             target=line.locator("textarea").last
+            source=line.locator("textarea").first
+            hint=line.locator(".digit-change")
+            source.fill("Alpha 1-1, wait 15 seconds")
+            target.fill("Alpha 1-1, warte 50 Sekunden")
+            pw.expect(hint).to_contain_text("Check digits · 1 · 1 · 15 → 1 · 1 · 50")
+            target.fill("Alpha 1-1, warte １５ Sekunden")
+            pw.expect(hint).to_be_hidden()
+            source.fill("Alpha 1, wait 15 seconds")
+            pw.expect(hint).to_be_visible()
+            target.fill("Fünfzehn Sekunden")
+            pw.expect(hint).to_contain_text("1 · 15 → ∅")
+            source.fill("Hello")
+            pw.expect(hint).to_be_hidden()
             target.fill("Guten Tag")
             edited=panel.get_by_role("button",name="Render edited lines",exact=True)
             render=line.get_by_role("button",name="Render this line",exact=True) if single else edited
@@ -4044,6 +4196,11 @@ def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
             render.click()
             pw.expect(edited).to_be_hidden()
             pw.expect(error).to_have_count(0)
+            if single:
+                pw.expect(digits).to_have_count(0)
+            else:
+                pw.expect(digits).to_contain_text("1 · Check digits")
+                pw.expect(digits).to_contain_text("1.wav")
             after=call("open",id=key)
             assert after["rows"][0]["target"]=="Guten Tag"
             assert after["rows"][0]["previous_file"]==saved["rows"][0]["take_file"]

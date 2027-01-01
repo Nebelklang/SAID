@@ -285,6 +285,13 @@ export function quickAudio(request,t,setupView,inspectGame){
   const reviewed=row=>!!reviewable(row)&&row.reviewed_hash===row.take_hash;
   const needsReview=row=>!row.held&&(!row.take?(doc.translate_only?!row.target||!!row.issue:!doc.transcribe_only||!row.source||!!row.issue):
     pendingCheck(row)||(flaggedTake(row)&&!reviewed(row)));
+  // Compare written digits only. Spelled numbers and unit conversions need human review.
+  function digitChange(source,target){
+    if(!source?.trim()||!target?.trim())return null;
+    const groups=text=>text.normalize("NFKC").match(/\p{Nd}+/gu)||[];
+    const a=groups(source),b=groups(target);
+    return a.join(" ")===b.join(" ")?null:[a.join(" · ")||"∅",b.join(" · ")||"∅"];
+  }
   // Report only the saved batch. Local paths, transcripts and voice data stay out.
   const report=el("details",{hidden:true,className:"batch-report"});
   const filterLanguage=row=>canCorrectedHolds&&row.source_locale&&!["auto","batch"].includes(row.source_locale)
@@ -305,6 +312,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       const backend=row?.take&&["cpu","vulkan"].includes(row.backend)?row.backend:null;
       if(backend)add(devices,backend);
       return {path:row?.path??doc.selection?.[i]?.path??null,status,
+        digit_change:!!digitChange(row?.source,row?.target),
         retry_outcome:row?.retry_outcome||null,
         held:!!row?.held,held_for_language:row?.held_for_language||null,issue:row?.issue||null,
         source_hash:row?.source_hash??doc.selection?.[i]?.source_hash??null,
@@ -319,6 +327,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     return {schema:"said.quick_audio.batch.v1",revision:doc.revision,total:doc.count,
       intake:doc.intake??null,uploaded:doc.rows.length,takes:clips.filter(c=>c.take).length,
       transcripts:clips.filter(c=>c.transcribed).length,review:clips.filter(c=>c.needs_review).length,by_status:Object.fromEntries(counts),
+      digit_changes:clips.filter(c=>c.digit_change).length,
       rendered_devices:Object.fromEntries(devices),cpu_fallbacks:clips.filter(c=>c.cpu_fallback).length,
       detected_languages:Object.fromEntries(languages),pending_languages:Object.fromEntries(pendingLanguages),
       verified_export:verifiedExport?.receipt.count===doc.count?verifiedExport.receipt:null,
@@ -494,10 +503,8 @@ export function quickAudio(request,t,setupView,inspectGame){
       if(!groups.has(clip.status))groups.set(clip.status,[]);
       groups.get(clip.status).push(index);
     });
-    for(const [key,n] of Object.entries(summary.by_status)){
-      const state=states[key]||label("failed");
+    function reportGroup(state,n,indices){
       const entry=el("li",{},n+" · ",state);
-      const indices=groups.get(key);
       const jump=index=>{
         if(!busy&&unchanged()&&entry.isConnected)openLine(index);
       };
@@ -514,6 +521,11 @@ export function quickAudio(request,t,setupView,inspectGame){
       }
       list.append(entry);
     }
+    for(const [key,n] of Object.entries(summary.by_status))
+      reportGroup(states[key]||label("failed"),n,groups.get(key));
+    // Advisory only. Do not double-count these clips in the processing totals.
+    if(summary.digit_changes)reportGroup(label("checkDigits"),summary.digit_changes,
+      summary.clips.flatMap((clip,i)=>clip.digit_change?[i]:[]));
     const intake=summary.intake;
     const selection=el("div",{className:"intake"},intake?
       ()=>q("selectionCount",{count:intake.selected,total:intake.presented}):label("selectionUnknown"));
@@ -561,6 +573,12 @@ export function quickAudio(request,t,setupView,inspectGame){
     if(summary.uploaded===summary.total&&summary.clips.every(c=>c.original_hash||c.source_hash))
       report.append(referenceCheck(summary,states,isCurrent));
     report.hidden=false;
+  }
+  function appendTiming(item,row){
+    if(!Number.isFinite(row.duration_ms)||!Number.isFinite(row.window_ms))return;
+    const delta=row.duration_ms-row.window_ms;
+    item.append(el("small",{},label("window")," "+row.window_ms+" ms · DE "+row.duration_ms+
+      " ms ("+(delta>0?"+":"")+delta+" ms) · ",label("original")," "+row.slot_ms+" ms"));
   }
   function rowStatus(row){
     const warnings=[];
@@ -850,7 +868,55 @@ export function quickAudio(request,t,setupView,inspectGame){
     if(!continueText.hidden)continueText.replaceChildren(el("span",{},label("resume")," · ",
       doc.translate_only?label("translateOnly"):label("transcribe")));
   }
-  const begin=(scan,textOnly=false)=>run(async()=>{
+  let canPilot=false;
+  const pilotPanel=el("details",{className:"role-pilot",hidden:true});
+  const pilotResults=el("div",{className:"pilot-results stack",hidden:true});
+  function showPilot(){
+    pilotResults.hidden=true;
+    pilotResults.replaceChildren();
+    pilotPanel.hidden=true;
+    pilotPanel.replaceChildren();
+    if(!canPilot||!doc||files.length||doc.rows.length!==doc.count)return;
+    const last=doc.last_pilot;
+    if(Array.isArray(last)&&last.length&&last.length<=3&&new Set(last).size===last.length&&
+       last.every(i=>Number.isInteger(i)&&i>=0&&i<doc.rows.length)){
+      pilotResults.append(el("strong",{},label("lastPilot")),...last.map(i=>{
+        const row=doc.rows[i];
+        const result=el("div",{className:"row"},button(row.path,()=>openLine(i),{dir:"auto"}),
+          el("small",{},()=>rowStatus(row)));
+        appendTiming(result,row);
+        return result;
+      }));
+      pilotResults.hidden=false;
+    }
+    if(dirty)return;
+    const groups=new Map();
+    doc.rows.forEach((row,i)=>{
+      if(row.held||row.take||row.source_error||!row.source?.trim()||!row.target?.trim())return;
+      const role=row.role||"";
+      if(!groups.has(role))groups.set(role,[]);
+      groups.get(role).push(i);
+    });
+    if(!groups.size)return;
+    const role=choice([...groups].map(([key,indices])=>[key,()=> (key||q("unassigned"))+" · "+indices.length]));
+    const samples=el("ol",{});
+    const pick=()=>{
+      const sorted=groups.get(role.value).slice().sort((a,b)=>doc.rows[a].target.length-doc.rows[b].target.length);
+      const middle=sorted.slice(1,-1);
+      const expressive=middle.find(i=>doc.rows[i].direction&&doc.rows[i].direction!=="auto");
+      return [...new Set([sorted[0],sorted.at(-1),expressive??middle[Math.floor(middle.length/2)]])]
+        .filter(Number.isInteger).sort((a,b)=>a-b);
+    };
+    const preview=()=>samples.replaceChildren(...pick().map(i=>
+      el("li",{},button(doc.rows[i].path,()=>openLine(i),{dir:"auto"}))));
+    role.onchange=preview;
+    preview();
+    const startPilot=button(label("pilotStart"),()=>begin(false,false,pick()));
+    pilotPanel.append(el("summary",{},label("pilot")),field(label("role"),role),samples,startPilot);
+    pilotPanel.hidden=false;
+  }
+  const begin=(scan,textOnly=false,pilot=null)=>run(async()=>{
+    if(pilot&&(!canPilot||dirty||files.length||pilotPanel.hidden))return;
     if((scan&&transcribe.hidden)||(textOnly&&translate.hidden))return;
     resetOffer();
     pendingSetup=null;
@@ -940,9 +1006,9 @@ export function quickAudio(request,t,setupView,inspectGame){
     if(serverBatch){
       let job;
       try{
-        job=await api({action:scan?"transcribe_batch":textOnly?"translate_batch":"run_batch",id:doc.id,revision:doc.revision,
+        job=await api({action:pilot?"pilot_batch":scan?"transcribe_batch":textOnly?"translate_batch":"run_batch",id:doc.id,revision:doc.revision,
           backend:device.value,locale:language.value,noncommercial,
-          retry_pronunciation:!scan&&!textOnly&&!retryOption.hidden&&retry.checked});
+          ...(pilot?{indices:pilot}:{}),retry_pronunciation:!pilot&&!scan&&!textOnly&&!retryOption.hidden&&retry.checked});
       }catch(error){
         throw Error(error.body?.error==="stale"?q("exportStale"):q("watchLost"));
       }
@@ -1181,6 +1247,9 @@ export function quickAudio(request,t,setupView,inspectGame){
     scriptBox.hidden=true;scriptBox.open=false;scriptPreview.replaceChildren();
     heldLines.hidden=true;
     review.hidden=true;review.replaceChildren();
+    pilotPanel.hidden=pilotResults.hidden=true;
+    pilotPanel.replaceChildren();
+    pilotResults.replaceChildren();
     flagDraft(panel,!!files.length);
     showSelection();
   }
@@ -1294,6 +1363,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     translate.disabled=transcribe.disabled=start.disabled=projects.disabled=dirty;
     refreshContinuation();
     groupPanel.hidden=dirty||!groupPanel.childElementCount;
+    pilotPanel.hidden=dirty||!pilotPanel.childElementCount;
     scriptBox.hidden=dirty||!canSheet;
     if(dirty)scriptPreview.replaceChildren();
     for(const menu of rows.querySelectorAll(".repeat-translation"))menu.hidden=dirty;
@@ -1589,6 +1659,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     return near;
   }
   function show(){
+    showPilot();
     resetExport();
     clearRows();
     groupPanel.hidden=true;groupPanel.replaceChildren();
@@ -1829,6 +1900,17 @@ export function quickAudio(request,t,setupView,inspectGame){
         const draft=drafts.get(index);
         if(draft)for(const [key,value] of Object.entries(draft))fields[key].value=value;
         refreshLanguage();
+        const numbers=el("small",{className:"digit-change",role:"status"});
+        function compareDigits(){
+          const change=digitChange(source.value,target.value);
+          numbers.hidden=!change;
+          numbers.replaceChildren();
+          if(change)numbers.append(el("strong",{},label("checkDigits"))," · ",
+            el("bdi",{},change[0])," → ",el("bdi",{},change[1]));
+        }
+        source.addEventListener("input",compareDigits);
+        target.addEventListener("input",compareDigits);
+        compareDigits();
         const linked=doc.rows.filter((other,pos)=>pos!==index&&other.take&&other.voice===index).length;
         const warning=el("strong",{hidden:!linked||source.value.trim()===initial.source},
           ()=>q("linked",{count:linked}));
@@ -1874,11 +1956,7 @@ export function quickAudio(request,t,setupView,inspectGame){
           refreshNeighbour();
           item.append(neighbour);
         }
-        if(Number.isFinite(row.duration_ms)&&Number.isFinite(row.window_ms)){
-          const delta=row.duration_ms-row.window_ms;
-          item.append(el("small",{},label("window")," "+row.window_ms+" ms · DE "+row.duration_ms+
-            " ms ("+(delta>0?"+":"")+delta+" ms) · ",label("original")," "+row.slot_ms+" ms"));
-        }
+        appendTiming(item,row);
         if(row.take&&row.cpu_fallback)item.append(el("small",{},label("cpuFallback")));
         if(row.take_file)item.append(el("small",{},row.take_file));
         if(row.pronunciation_ranges?.length===2){
@@ -1887,7 +1965,7 @@ export function quickAudio(request,t,setupView,inspectGame){
             pronunciationLine("heard",row.heard,heard,target,row.target));
         }else if(row.heard)item.append(el("small",{},label("heard")," · "+row.heard));
         item.append(field(label("clipLanguage"),source_locale),languageStatus,el("small",{},label("keepText")),
-          field(label("original"),source),warning,field(label("german"),target),
+          field(label("original"),source),warning,field(label("german"),target),numbers,
           repeatTranslation(index,examplesFor),
           !row.source_error&&savedTranslations(index,source,target,source_locale,role,examplesFor),
           canPreview&&!row.source_error&&translationPreview(index,source,target,source_locale),
@@ -2033,7 +2111,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption),note,unmatched,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,review,heldLines,previewEdits,impact,saveEdited,renderEdited,renderVoices,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption),note,unmatched,recent,continueText,missingList,fileList,offer,excluded,report,scriptBox,groupPanel,pilotResults,pilotPanel,review,heldLines,previewEdits,impact,saveEdited,renderEdited,renderVoices,result,skipped,assistance,rows);
   panel.ondragover=e=>{
     e.preventDefault();
     if(busy||dirty)e.dataTransfer.dropEffect="none";
@@ -2087,6 +2165,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     canKeepUnknown=result.keep_unknown===true;
     serverBatch=result.server_batch===true;
     transcribe.hidden=!serverBatch||result.transcribe_batch!==true;
+    canPilot=serverBatch&&result.pilot_batch===true;
     translate.hidden=!serverBatch||result.translate_batch!==true;
     if(result.active)return watchBatch(result.active);
     showRecent(result);

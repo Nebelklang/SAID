@@ -911,7 +911,7 @@ class QuickBatch:
     def control(self,server,data):
         with self.lock:
             op = data["action"]
-            if op not in ("run_batch","transcribe_batch","translate_batch"):
+            if op not in ("run_batch","pilot_batch","transcribe_batch","translate_batch"):
                 if not self.status or data.get("run")!=self.status["run"] or data.get("id")!=self.status["id"]:
                     raise ValueError("stale")
                 if op=="stop_batch":
@@ -926,6 +926,19 @@ class QuickBatch:
                 raise ValueError("stale")
             if len(doc["rows"])!=doc["count"]:
                 raise ValueError("incomplete")
+            pilot = None
+            if op=="pilot_batch":
+                pilot = data.get("indices")
+                if (not isinstance(pilot,list) or not 1<=len(pilot)<=3
+                        or any(type(i) is not int or not 0<=i<doc["count"] for i in pilot)
+                        or len(set(pilot))!=len(pilot)):
+                    raise ValueError("invalid_selection")
+                selected = [doc["rows"][i] for i in pilot]
+                if (any(r.get("held") or r.get("take") or r.get("source_error")
+                        or not r.get("source","").strip() or not r.get("target","").strip()
+                        for r in selected)
+                        or len({r.get("role","") for r in selected})!=1):
+                    raise ValueError("invalid_selection")
             scan = op=="transcribe_batch"
             translate = op=="translate_batch"
             options = dict(locale=locale,backend=backend,noncommercial=not scan and data.get("noncommercial") is True)
@@ -936,7 +949,9 @@ class QuickBatch:
             self.status = dict(id=doc["id"],run=uuid.uuid4().hex,state="running",
                                revision=doc["revision"],total=doc["count"],index=0,transcribe_only=scan,
                                translate_only=translate,
-                               retry_pronunciation=not (scan or translate) and data.get("retry_pronunciation") is True)
+                               retry_pronunciation=not (scan or translate or pilot) and data.get("retry_pronunciation") is True)
+            if pilot:
+                self.status.update(pilot=list(pilot),total=len(pilot))
             try:
                 check = None
                 if not (scan or translate) and any(not row.get("held") and (
@@ -972,7 +987,8 @@ class QuickBatch:
             translate = self.status["translate_only"]
             retry = self.status["retry_pronunciation"]
             with recording_batch():
-                for index in range(doc["count"]):
+                pilot = self.status.get("pilot")
+                for position,index in enumerate(pilot or range(doc["count"])):
                     if stopping():
                         result = {"state":"stopped"}
                         return
@@ -984,11 +1000,11 @@ class QuickBatch:
                         continue
                     if not row.get("take") or check:
                         with self.lock:
-                            self.status.update(index=index,path=row["path"],retrying=False)
+                            self.status.update(index=position,path=row["path"],retrying=False)
                         op = ("transcribe" if scan else "translate" if translate else
                               "check_take" if check else "process")
                         doc = action(server,dict(action=op,
-                            id=doc["id"],revision=doc["revision"],index=index,**options))
+                            id=doc["id"],revision=doc["revision"],index=index,single_line=bool(pilot),**options))
                         with self.lock:
                             self.status["revision"] = doc["revision"]
                     elif not (retry and retryable(row)):
@@ -1006,6 +1022,8 @@ class QuickBatch:
                         return
             if stopping():
                 result = {"state":"stopped"}
+            elif pilot:
+                result = {"state":"sampled"}
             elif scan or translate:
                 result = {"state":"translated" if translate else "transcribed"}
             elif all(row.get("take") for row in doc["rows"]):
@@ -1064,7 +1082,7 @@ def action(server, data):
     root = plain(Path(server.disc.output)/"QuickAudio")
     op = data["action"]
     batch = getattr(server,"quick_batch",None)
-    if batch and op in ("run_batch","transcribe_batch","translate_batch","batch_status","stop_batch"):
+    if batch and op in ("run_batch","pilot_batch","transcribe_batch","translate_batch","batch_status","stop_batch"):
         return batch.control(server,data)
     if op == "list":
         projects = []
@@ -1125,7 +1143,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
@@ -1346,8 +1364,17 @@ def action(server, data):
                 if op!="process" and (not batch or threading.current_thread() is not batch.worker
                                        or rows[i].get("take") or rows[i].get("target" if op=="translate" else "source")):
                     raise ValueError("invalid_selection")
+                pilot = batch and threading.current_thread() is batch.worker and batch.status.get("pilot")
+                if pilot and data["locale"]!=doc["locale"]:
+                    # Keep the pilot language on this line for setup retries, without
+                    # changing detection or explicit choices elsewhere in the batch.
+                    data = dict(data,locale=doc["locale"],
+                                source_locale=rows[i].get("source_locale",data["locale"]))
                 with server.disc.lock:
                     process(server,folder,doc,i,data)
+                if pilot:
+                    # Commit the selection with the first result, including setup pauses.
+                    doc["last_pilot"] = list(batch.status["pilot"])
             else:
                 raise ValueError("incomplete")
             # Other takes use this clip's original PCM and transcript, never its translation.

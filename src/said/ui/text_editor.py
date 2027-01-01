@@ -173,12 +173,15 @@ def render_preview(server, setup, text, backend, check=None, reference=None, bat
                 and not result.get("reached_limit")):
             from ..native.runtime import fit_dialogue_pause
             raw = fit_dialogue_pause(raw, reference, result.get("tempo", 1.0))
-        if effect != "none":
-            from .quick_audio import filter_take
-            raw = filter_take(raw,effect)
-        marked = mark_wav(raw,dict(workflow="take",workflow_version=1,models=["fish-drama3-native"],
+        settings = dict(workflow="take",workflow_version=1,models=["fish-drama3-native"],
             backend=result["backend"],engine=result["engine"],variant=result["variant"],
-            model_sha256=result["model_sha256"],sample_rate=result["rate"],frame_budget=result["frame_budget"]))
+            model_sha256=result["model_sha256"],sample_rate=result["rate"],frame_budget=result["frame_budget"])
+        marked = mark_wav(raw,settings)
+        if effect != "none":
+            from .quick_audio import effect_take
+            # Cache the final performance after timing edits, before the channel effect.
+            result = {**result,"clean_take":marked}
+            marked = effect_take(marked,effect)
         result = {**result,"audio":base64.b64encode(marked).decode("ascii"),
                   "audio_sha256":hashlib.sha256(marked).hexdigest()}
     if batch is not None and not result.get("reached_limit"):

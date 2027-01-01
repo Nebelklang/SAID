@@ -193,6 +193,35 @@ def test_role_to_native_command_and_marked_effect(tmp_path,monkeypatch,direction
     raw=base64.b64decode(call("listen",id=key,revision=4,index=1,kind="take")["audio"])
     with wave.open(io.BytesIO(restore_wav(raw))) as result:
         assert result.getnframes()==22*2048 and result.readframes(22*2048)!=signal
+    from said.core.wav_mark import read_wav
+    folder=tmp_path/"QuickAudio"/key
+    clean=quick.read(folder,row,"clean")
+    assert restore_wav(raw)==quick.filter_take(restore_wav(clean),"phone")
+    def apply(effect):
+        saved=call("open",id=key)
+        current=saved["rows"][1]
+        return call("change_effect",id=key,index=1,revision=saved["revision"],
+                    take_hash=current["take_hash"],effect=effect,compact=True)["row"]
+    with pytest.raises(ValueError,match="invalid_selection"):
+        apply("volume=1")
+    with pytest.raises(ValueError,match="stale"):
+        call("change_effect",id=key,index=1,revision=4,take_hash="old",effect="radio")
+    radio=apply("radio")
+    filtered=quick.read(folder,radio,"take")
+    assert read_wav(filtered)["settings"]["channel_effect"]=="radio"
+    assert restore_wav(filtered)==quick.filter_take(restore_wav(clean),"radio")
+    assert radio["heard"]=="Hallo" and radio["direction"]==direction
+    assert quick.read(folder,row,"take")==raw
+    dry=apply("none")
+    assert quick.read(folder,dry,"take")==clean
+    assert call("export_partial",id=key,revision=6,count=1)
+    again=apply("phone")
+    assert quick.read(folder,again,"take")==raw and len(native)==1
+    saved=call("open",id=key)
+    (folder/again["clean_file"]).write_bytes(b"modified")
+    with pytest.raises(ValueError,match="stale"):
+        apply("radio")
+    assert call("open",id=key)==saved and quick.read(folder,again,"take")==raw
 
 
 @pytest.mark.parametrize("op",["alternate_take","retry_pronunciation"])
@@ -279,7 +308,8 @@ def test_alternate_take_preserves_review_and_voice_on_swap(tmp_path,monkeypatch)
         if variants[-1]:
             audio=audio[:-2]+b"xx"
         return dict(audio=base64.b64encode(audio).decode(),reached_limit=False,
-                    window_ms=1000,samples=16000,rate=16000),200
+                    window_ms=1000,samples=16000,rate=16000,
+                    **({} if variants[-1] else dict(tempo=1.09,attempts=2))),200
     monkeypatch.setattr(quick,"render_preview",render)
     heard=iter(["Anders","Hallo","Hallo"])
     monkeypatch.setattr(quick,"recognize_recording",lambda *a:next(heard))
@@ -294,6 +324,8 @@ def test_alternate_take_preserves_review_and_voice_on_swap(tmp_path,monkeypatch)
     assert other["target"]=="Hallo" and other["voice"]==0 and alt["rows"][1]==doc["rows"][1]
     assert not other["issue"] and "reviewed_hash" not in other
     assert first["cpu_fallback"] and "cpu_fallback" not in other
+    assert first["tempo"]==1.09 and first["attempts"]==2
+    assert "tempo" not in other and "attempts" not in other
     assert other["previous_take"]==quick.take_state(first)
     with pytest.raises(ValueError,match="stale"):
         call("swap_take",id=key,revision=5,index=0,take_hash=first["take_hash"])
@@ -576,6 +608,40 @@ def test_repair_only_unreadable_original(tmp_path):
     assert quick.read(folder,current,"source")==base64.b64decode(clip())
     with pytest.raises(ValueError,match="invalid_selection"):
         repair(3,clip())
+
+
+@pytest.mark.parametrize("enabled",[False,True])
+def test_exact_reuse_is_local_and_preserves_every_output(tmp_path,monkeypatch,enabled):
+    model=SimpleNamespace(lock=threading.Lock(),benchmark_target=lambda:("fixture","a"*64,"q3"))
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=model,
+                           retiring=threading.Event(),quick_batch=quick.QuickBatch())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    calls=[]
+    def render(*args):
+        calls.append(args[2])
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000,model_sha256="a"*64),200
+    monkeypatch.setattr(quick,"render_preview",render)
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Hallo")
+    key=call("create",count=9,locale="en")["id"]
+    edits=[]
+    for i in range(9):
+        name=f"room/{i}.wav" if i<8 else "elsewhere/8.wav"
+        call("add",id=key,revision=i,path=name,audio=clip())
+        edits.append(dict(index=i,source="Hello",target="Hallo",role="Guide" if i==4 else "Guard",
+                          voice=i,direction="whisper" if i==3 else "auto",
+                          effect="phone" if i==6 else "none",source_locale="batch"))
+    saved=call("save_edits",id=key,revision=9,locale="en",backend="cpu",edits=edits)
+    call("run_batch",id=key,revision=saved["revision"],locale="en",backend="cpu",reuse_exact=enabled)
+    server.quick_batch.worker.join(10)
+    assert server.quick_batch.snapshot()["state"]=="finished"
+    rows=call("open",id=key)["rows"]
+    assert len({r["take_file"] for r in rows})==9
+    reused={i:r["reused_from"] for i,r in enumerate(rows) if "reused_from" in r}
+    assert reused==({2:1,7:1} if enabled else {})
+    assert len(calls)==9-len(reused)
+    for row in rows:
+        assert quick.read(tmp_path/"QuickAudio"/key,row,"take")==base64.b64decode(clip())
 
 
 def test_batch(tmp_path,monkeypatch):
@@ -1466,8 +1532,19 @@ def test_folder_voice_is_scoped_and_overridable(tmp_path,monkeypatch):
             call("add",id=key,revision=i,path=name,audio=clip())
         for i in range(len(names)):
             extra={"voice":i} if i==6 else {}
-            call("process",index=i,id=key,revision=len(names)+i,locale="en",backend="cpu",
-                 source=f"Line {i}",target="Hallo",**extra)
+            change=call("process",index=i,id=key,revision=len(names)+i,locale="en",backend="cpu",
+                        source=f"Line {i}",target="Hallo",compact=True,**extra)
+            if labels and share:
+                if i==0:
+                    assert change["folder_defaults"]=={"1":0,"6":0,"7":0}
+                elif i==2:
+                    assert change["folder_defaults"]=={"3":2,"6":0,"7":0}
+                elif i==6:
+                    assert change["folder_defaults"]=={"7":0}
+                elif i==7:
+                    assert change["folder_defaults"]=={}
+            else:
+                assert "folder_defaults" not in change
         saved=call("open",id=key)
         if labels and share:
             assert [r["voice"] for r in saved["rows"]]==[0,0,2,2,4,5,6,0]
@@ -3037,6 +3114,11 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             before_review=list(calls)
             page.reload()
             panel.get_by_role("button",name="Zeile zur Prüfung öffnen (2)",exact=True).press("Enter")
+            # A pronunciation mismatch ranks above timing alone in the picker.
+            # Sequential playback and marking still start at the first line.
+            review_options=panel.get_by_label("Zeile zur Prüfung öffnen",exact=True).locator("option")
+            pw.expect(review_options).to_have_count(3)
+            assert review_options.evaluate_all("opts=>opts.map(o=>o.value)")==["","1","0"]
             advance=panel.get_by_role("button",name="Als geprüft markieren und weiter",exact=True)
             advance.press("Enter")
             pw.expect(panel.locator("summary").filter(has_text=flagged["rows"][1]["path"]).last).to_be_focused()
@@ -4033,7 +4115,8 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
         def render(*args):
             calls.append(args[2])
             return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000,
-                        window_ms=850 if args[2]==texts[3] else 1000),200
+                        window_ms=850 if args[2]==texts[3] else 1000,
+                        **(dict(tempo=1.08,attempts=2) if args[2]==texts[1] else {})),200
         monkeypatch.setattr(quick,"render_preview",render)
         monkeypatch.setattr(quick,"recognize_recording",lambda *a:calls[-1])
         for indices in ([],[0,1],[1,1],[True],[1,2,3,4],[6]):
@@ -4060,6 +4143,9 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
             pw.expect(results.locator("button")).to_have_count(3)
             assert results.locator("button").all_text_contents()==["1.wav","3.wav","4.wav"]
             pw.expect(results).to_contain_text("Speech window 850 ms · DE 1000 ms (+150 ms)")
+            pw.expect(results).to_contain_text("Takes considered 2")
+            pw.expect(results).to_contain_text("Speed increase +8%")
+            pw.expect(results.get_by_text("Speed increase",exact=False)).to_have_count(1)
             results.get_by_text("3.wav",exact=True).press("Enter")
             pw.expect(panel.locator("summary:focus")).to_contain_text("3.wav")
             assert calls==[texts[i] for i in [1,3,4]]
@@ -4083,6 +4169,124 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
             server.quick_batch.worker.join(10)
             assert server.quick_batch.snapshot()["state"]=="finished"
             assert calls==[texts[i] for i in [1,3,4,0,2,5]]
+            # Use decoded source lengths from the normal transcription pass.
+            key=call("create",count=7,locale="de")["id"]
+            for i in range(7):
+                call("add",id=key,revision=i,path=f"gate/{i}.wav",audio=clip())
+            call("transcribe_batch",id=key,revision=7,locale="de",backend="cpu")
+            server.quick_batch.worker.join(10)
+            saved=call("open",id=key)
+            assert all(r["source_ms"]==1000 for r in saved["rows"])
+            long="Der Eingang bleibt bis zum nächsten Morgen geschlossen."
+            lines=["Komm zurück","Bleib stehen",long,long,long,long,long+" 12"]
+            edits=[dict(index=i,source=r["source"],target=lines[i],role="Guard" if i!=3 else "Guide",
+                        voice=0 if i!=4 else i,direction="whisper" if i==5 else "auto",
+                        effect="none",source_locale="de") for i,r in enumerate(saved["rows"])]
+            saved=call("save_edits",id=key,revision=saved["revision"],locale="de",backend="cpu",edits=edits)
+            from said.core.wav_mark import mark_wav
+            buf=io.BytesIO()
+            with wave.open(buf,"wb") as stream:
+                stream.setparams((1,2,44100,0,"NONE","NONE"))
+                stream.writeframes((b"\x00\x10"*21+b"\x00\xf0"*21)*1050)
+            sample=mark_wav(buf.getvalue(),dict(workflow="take"))
+            def measured(*args):
+                calls.append(args[2])
+                if args[2]!=lines[1] or args[-1]["source_locale"]!="en":
+                    return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000,attempts=1),200
+                return dict(audio=base64.b64encode(sample).decode(),reached_limit=False,
+                            samples=44100,rate=44100,attempts=1),200
+            monkeypatch.setattr(quick,"render_preview",measured)
+            call("pilot_batch",id=key,revision=saved["revision"],indices=[0,1],locale="de",backend="cpu")
+            server.quick_batch.worker.join(10)
+            assert server.quick_batch.snapshot()["state"]=="sampled"
+            page.reload()
+            panel.get_by_text("Open unfinished batch",exact=True).click()
+            report=panel.locator(".batch-report")
+            pw.expect(report).to_contain_text("1 · Possibly too long based on role samples")
+            if not report.evaluate("e=>e.open"):
+                report.locator("summary").first.click()
+            report.get_by_role("button",name="gate/2.wav",exact=True).click()
+            pw.expect(panel.locator("summary:focus")).to_contain_text("gate/2.wav")
+
+            # No manual voice edits. The renderer picks the first self-voiced
+            # sample in this exact folder, even with matching role names elsewhere.
+            key=call("create",count=4,locale="en",folder_roles=True,folder_voice=True)["id"]
+            names=["A/Guard/1.wav","A/Guard/2.wav","A/Guard/3.wav","B/Guard/4.wav"]
+            for i,name in enumerate(names):
+                call("add",id=key,revision=i,path=name,audio=clip())
+            script=iter(lines[:4])
+            monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Ready" if a[-1]=="en" else calls[-1])
+            monkeypatch.setattr(server.disc,"_prepare_line",lambda audio,source,target,locale,previous:(source,next(script)))
+            call("translate_batch",id=key,revision=4,locale="en",backend="cpu",noncommercial=True)
+            server.quick_batch.worker.join(10)
+            saved=call("open",id=key)
+            assert all("voice" not in r and r.get("target") for r in saved["rows"])
+            call("pilot_batch",id=key,revision=saved["revision"],indices=[0,1],locale="en",backend="cpu")
+            server.quick_batch.worker.join(10)
+            assert server.quick_batch.snapshot()["state"]=="sampled"
+            page.reload()
+            panel.get_by_text("Open unfinished batch",exact=True).first.click()
+            pw.expect(report).to_contain_text("1 · Possibly too long based on role samples")
+            if not report.evaluate("e=>e.open"):
+                report.locator("summary").first.click()
+            report.get_by_role("button",name=names[2],exact=True).click()
+            focused=panel.locator("summary:focus")
+            pw.expect(focused).to_contain_text(names[2])
+            voice=focused.locator("..").locator("select").filter(has=page.locator("option",has_text=names[0]))
+            pw.expect(voice).to_have_value("0")
+            assert "voice" not in call("open",id=key)["rows"][2]
+            assert "null" not in report.inner_text()
+            focused.locator("..").locator("textarea").last.fill("Zu.")
+            save=panel.get_by_role("button",name="Save edits without rendering")
+            save.press("Enter")
+            pw.expect(save).to_be_hidden()
+            changed=call("open",id=key)["rows"]
+            assert changed[2]["target"]=="Zu." and changed[2]["voice"]==0
+            assert "voice" not in changed[3] and changed[3]["target"]==long
+            pw.expect(report).not_to_contain_text("Possibly too long based on role samples")
+            before_calls=list(calls)
+            results.get_by_text(names[1],exact=True).press("Enter")
+            panel.locator("summary:focus").locator("..").get_by_role("combobox",name="Effect",exact=True).select_option("radio")
+            apply=panel.get_by_role("button",name="Apply effect without regenerating speech")
+            apply.press("Enter")
+            pw.expect(apply).to_have_count(0,timeout=15000)
+            row=call("open",id=key)["rows"][1]
+            assert row["effect"]=="radio" and row["clean_hash"]==changed[1]["take_hash"]
+            assert row["take_hash"]!=row["clean_hash"] and calls==before_calls
+            page.reload()
+            panel.get_by_text("Open unfinished batch",exact=True).first.click()
+            results.get_by_text(names[1],exact=True).press("Enter")
+            selector=panel.locator("summary:focus").locator("..").get_by_role("combobox",name="Effect",exact=True)
+            pw.expect(selector).to_have_value("radio")
+            selector.select_option("none")
+            apply.press("Enter")
+            pw.expect(apply).to_have_count(0,timeout=15000)
+            restored=call("open",id=key)["rows"][1]
+            assert restored["take_hash"]==changed[1]["take_hash"] and calls==before_calls
+
+            # Start through the UI. Only the third clip has the same preceding cue.
+            setup.lock=threading.Lock()
+            setup.benchmark_target=lambda:("fixture","b"*64,"q3")
+            key=call("create",count=3,locale="de")["id"]
+            for i in range(3):
+                call("add",id=key,revision=i,path=f"repeat/{i}.wav",audio=clip())
+            edits=[dict(index=i,source="Hallo",target="Hallo",role="Guard",voice=i,direction="auto",
+                        effect="none",source_locale="batch") for i in range(3)]
+            call("save_edits",id=key,revision=3,locale="de",backend="cpu",edits=edits)
+            def reusable(*args):
+                result,code=measured(*args)
+                return dict(result,model_sha256="b"*64),code
+            monkeypatch.setattr(quick,"render_preview",reusable)
+            page.reload()
+            panel.get_by_text("Open unfinished batch",exact=True).first.click()
+            reuse=panel.get_by_label("Reuse identical takes with matching context in this batch")
+            reuse.locator("xpath=ancestor::details[1]").locator("summary").press("Enter")
+            pw.expect(reuse).not_to_be_checked()
+            reuse.check()
+            panel.get_by_text("Start batch",exact=True).press("Enter")
+            pw.expect(report).to_contain_text("1 · Reused take",timeout=15000)
+            assert calls==before_calls+["Hallo","Hallo"]
+            assert call("open",id=key)["rows"][2]["reused_from"]==1
         finally:
             browser.close()
             server.shutdown()
@@ -4347,9 +4551,21 @@ def test_saved_translation_choices(tmp_path,monkeypatch,queued_count,scope):
             sibling_target=sibling.locator("textarea").last
             pw.expect(sibling.locator(".neighbour-audio")).to_have_count(2)
             previous=sibling.get_by_role("button",name="Previous in batch · A · Original",exact=True)
+            if scope=="role":
+                sibling.locator("audio").evaluate("""player=>{
+                    player.play=()=>new Promise((resolve,reject)=>{player.failStart=reject;});
+                }""")
             previous.press("Enter")
             pw.expect(sibling.locator(".listening-path")).to_contain_text("room/a.wav")
             pw.expect(previous).to_be_focused()
+            if scope=="role":
+                pw.expect(sibling_target).to_be_enabled()
+                sibling.locator("audio").evaluate("""player=>{
+                    player.failStart(new Error("delayed failure"));
+                    delete player.play;
+                }""")
+                pw.expect(previous).to_have_attribute("aria-pressed","false")
+                pw.expect(sibling.locator(".listening-path")).not_to_contain_text("room/a.wav")
             assert requests==["listen"]
             requests.clear()
             sibling_target.fill("Am Ufer.")

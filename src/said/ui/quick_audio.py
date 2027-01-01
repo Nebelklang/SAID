@@ -149,6 +149,17 @@ def filter_take(raw, effect):
     return output.getvalue()
 
 
+def effect_take(clean, effect):
+    from ..core.wav_mark import mark_wav,read_wav,restore_wav
+    settings = read_wav(clean)["settings"]
+    if settings.get("workflow")!="take" or "channel_effect" in settings:
+        raise ValueError("stale")
+    if effect=="none":
+        return clean
+    filtered = filter_take(restore_wav(clean),effect)
+    return mark_wav(filtered,dict(settings,channel_effect=effect))
+
+
 def store(path, raw):
     path.parent.mkdir(parents=True,exist_ok=True)
     with path.open("xb") as stream:
@@ -305,12 +316,12 @@ def reviewable(row):
             and (row.get("issue") or row.get("timing_review") or row.get("contour")=="unavailable"))
 
 
-TAKE_FIELDS = ("take_file","take_hash","heard","pronunciation_ranges","mismatch_jumps","check_pending","window_ms","duration_ms",
-               "slot_ms","timing_review","pause_shift_ms","contour","reviewed_hash","take_variant","cpu_fallback")
+TAKE_FIELDS = ("take_file","take_hash","clean_file","clean_hash","reused_from","heard","pronunciation_ranges","mismatch_jumps","check_pending","window_ms","duration_ms",
+               "slot_ms","tempo","attempts","timing_review","pause_shift_ms","contour","reviewed_hash","take_variant","cpu_fallback")
 
 
 def take_state(row):
-    return {k:row[k] for k in (*TAKE_FIELDS,"delivery","issue","backend") if k in row}
+    return {k:row[k] for k in (*TAKE_FIELDS,"delivery","issue","backend","effect") if k in row}
 
 
 def retire_take(row):
@@ -559,18 +570,33 @@ def check_pronunciation(disc, row, raw):
         row["issue"] = "pronunciation_review"
 
 
-def folder_reference(doc, index):
-    row = doc["rows"][index]
-    if not doc.get("folder_voice") or not row.get("role"):
-        return index
+def folder_key(row):
     parent = Path(row["path"]).parent
-    if parent == Path("."):
-        return index
-    for pos,candidate in enumerate(doc["rows"]):
-        if (candidate.get("take") and candidate.get("source") and candidate.get("voice")==pos
-                and candidate.get("role")==row["role"] and Path(candidate["path"]).parent==parent):
-            return pos
+    if row.get("role") and parent != Path("."):
+        return parent,row["role"]
+
+
+def folder_samples(rows):
+    for pos,candidate in enumerate(rows):
+        if candidate.get("take") and candidate.get("source") and candidate.get("voice")==pos:
+            key = folder_key(candidate)
+            if key:
+                yield key,pos
+
+
+def folder_reference(doc, index):
+    if doc.get("folder_voice") and (key := folder_key(doc["rows"][index])):
+        return next((pos for group,pos in folder_samples(doc["rows"]) if group==key),index)
     return index
+
+
+def folder_defaults(doc):
+    # Resolve the current defaults for the editor without saving voice overrides.
+    samples = {}
+    for key,pos in folder_samples(doc["rows"]):
+        samples.setdefault(key,pos)
+    return {str(i):samples[key] for i,row in enumerate(doc["rows"])
+            if "voice" not in row and (key := folder_key(row)) in samples}
 
 
 def edit_fields(doc, i, data):
@@ -686,7 +712,51 @@ def queue_prompt_changes(rows,prompts):
     return linked
 
 
-def process(server, root, doc, i, data):
+def duplicate_key(setup,doc,i,ref,backend):
+    # Only use a locally verified model selection. No cross-project/audio cache.
+    if not hasattr(setup,"benchmark_target"):
+        return None
+    with setup.lock:
+        candidate = setup.benchmark_target()
+    if not candidate:
+        return None
+    _,digest,variant = candidate
+    rows = doc["rows"]
+    row = rows[i]
+    previous = previous_index(rows,i)
+    cue = None
+    if previous is not None:
+        before = rows[previous]
+        cue = [before.get(k) for k in ("source_hash","source","target","language","role","direction")]
+    inputs = [str(Path(row["path"]).parent),row["source_hash"],row["source"],row["target"],
+              row.get("role"),row["language"],None if row["voice"]==i else row["voice"],
+              cue,ref,backend,digest,variant]
+    return digest,hashlib.sha256(json.dumps(inputs,sort_keys=True).encode()).digest()
+
+
+def reuse_take(root,rows,index,entry,name):
+    pos,digest = entry
+    source = rows[pos]
+    if source.get("take_hash")!=digest or not source.get("take") or source.get("issue"):
+        return False
+    try:
+        raw = read(root,source,"take")
+        if source.get("clean_file"):
+            read(root,source,"clean")
+    except (ValueError,OSError):
+        return False
+    # Keep a separate output per path. Never inherit a review or A/B decision.
+    store(local_path(root,name),raw)
+    row = rows[index]
+    for field in ("delivery","window_ms","duration_ms","slot_ms","timing_review","contour",
+                  "tempo","attempts","clean_file","clean_hash"):
+        if field in source:
+            row[field] = source[field]
+    row.update(take=True,take_file=name,take_hash=digest,reused_from=pos,heard=source["heard"])
+    return True
+
+
+def process(server, root, doc, i, data, *, reuse=None):
     row = doc["rows"][i]
     disc = server.disc
     replacing = (data.get("action")=="process" and data.get("single_line") is True
@@ -724,6 +794,7 @@ def process(server, root, doc, i, data):
         raw = read(root,row,"source")
         try:
             audio = decode_source(raw)
+            row["source_ms"] = round((len(audio)-44)/32)
         except (ValueError,subprocess.CalledProcessError):
             row["source_error"] = True
             raise
@@ -763,11 +834,15 @@ def process(server, root, doc, i, data):
             ref = reference(audio,row["source"],locale)
         if voice != i:
             ref["voice_prompt"] = reference(prompt or voice_sample(root,doc["rows"],voice),speaker["source"])
-        ref["window_ms"] = round((len(audio)-44)/32)
+        ref["window_ms"] = row["source_ms"]
         ref["direction"] = direction
         ref["effect"] = effect
         if data.get("action")=="alternate_take":
             ref["take_variant"] = row["take_variant"] = doc["revision"]
+        name = f"Output/{doc['revision']}/{wav_path(row['path'])}"
+        key = duplicate_key(server.model_setup,doc,i,ref,backend) if reuse is not None else None
+        if key and key in reuse and reuse_take(root,doc["rows"],i,reuse[key],name):
+            return
         def render(device):
             return render_preview(server,server.model_setup,row["target"],device,
                                   lambda: not server.retiring.is_set(),ref)
@@ -777,7 +852,11 @@ def process(server, root, doc, i, data):
         if status != 200:
             raise ValueError(take["error"])
         raw = base64.b64decode(take["audio"],validate=True)
-        name = f"Output/{doc['revision']}/{wav_path(row['path'])}"
+        if effect!="none" and "clean_take" in take:
+            clean = take["clean_take"]
+            clean_name = f"Clean/{doc['revision']}/{wav_path(row['path'])}"
+            store(local_path(root,clean_name),clean)
+            row.update(clean_file=clean_name,clean_hash=hashlib.sha256(clean).hexdigest())
         store(local_path(root,name),raw)
         row.update(take=True,take_file=name,take_hash=hashlib.sha256(raw).hexdigest(),
                    delivery=take.get("delivery",direction))
@@ -787,6 +866,10 @@ def process(server, root, doc, i, data):
                    duration_ms=round(samples_ms/take["rate"]),
                    timing_review=abs(samples_ms-window*take["rate"]) > 80*take["rate"],
                    contour=take.get("contour",""))
+        # These belong to the selected take, never infer them from the final WAV.
+        for field in ("tempo","attempts"):
+            if field in take:
+                row[field] = take[field]
         from ..native.runtime import pause_shift
         shift = pause_shift(audio,raw)
         if shift:
@@ -795,6 +878,10 @@ def process(server, root, doc, i, data):
             row["issue"] = "ending"
         else:
             check_pronunciation(disc,row,raw)
+            if (key and not fallback and key[0]==take.get("model_sha256") and row.get("heard")
+                    and not row.get("issue") and not row.get("timing_review")
+                    and row.get("contour")!="unavailable" and not row.get("check_pending")):
+                reuse[key] = i,row["take_hash"]
     except (ValueError,RuntimeError,ImportError,OSError,subprocess.SubprocessError) as error:
         row["issue"] = str(error) if str(error) in {
             "voice_review","voice_length","voice_language","no_speech","no_activity","digital_silence","speech_setup","translation","translation_consent","translation_length","translation_input",
@@ -807,6 +894,31 @@ def process(server, root, doc, i, data):
             # No replacement audio was produced. Preserve the active take and
             # its A/B history on disk and let the client retry the same draft.
             raise ValueError(row["issue"]) from error
+
+
+def change_effect(server,folder,doc,i,data):
+    row = doc["rows"][i]
+    effect = data.get("effect")
+    if (effect not in ("none",*EFFECTS) or effect==row.get("effect","none")
+            or row.get("held") or row.get("issue")=="ending" or not row.get("target")):
+        raise ValueError("invalid_selection")
+    if not row.get("take") or not row.get("take_hash") or row["take_hash"]!=data.get("take_hash"):
+        raise ValueError("stale")
+    current = read(folder,row,"take")
+    if row.get("effect","none")=="none":
+        clean = current
+        row.update(clean_file=row["take_file"],clean_hash=row["take_hash"])
+    elif row.get("clean_file") and row.get("clean_hash"):
+        clean = read(folder,row,"clean")
+    else:
+        raise ValueError("invalid_selection")
+    raw = effect_take(clean,effect)
+    name = f"Output/{doc['revision']}/{wav_path(row['path'])}"
+    store(local_path(folder,name),raw)
+    row.update(effect=effect,take_file=name,take_hash=hashlib.sha256(raw).hexdigest())
+    row.pop("retry_outcome",None)
+    with server.disc.lock:
+        check_pronunciation(server.disc,row,raw)
 
 
 def change_take(server, folder, doc, i, data):
@@ -826,6 +938,8 @@ def change_take(server, folder, doc, i, data):
         for key in current:
             row.pop(key)
         row.update(saved)
+        # Legacy alternates shared the effect of the active take.
+        row.setdefault("effect",current.get("effect","none"))
         row.update(previous_file=current["take_file"],previous_hash=current["take_hash"])
     else:
         # Reuse the saved performance settings. Never take edits from this request.
@@ -949,6 +1063,7 @@ class QuickBatch:
             self.status = dict(id=doc["id"],run=uuid.uuid4().hex,state="running",
                                revision=doc["revision"],total=doc["count"],index=0,transcribe_only=scan,
                                translate_only=translate,
+                               reuse_exact=op=="run_batch" and data.get("reuse_exact") is True,
                                retry_pronunciation=not (scan or translate or pilot) and data.get("retry_pronunciation") is True)
             if pilot:
                 self.status.update(pilot=list(pilot),total=len(pilot))
@@ -986,6 +1101,7 @@ class QuickBatch:
             scan = self.status["transcribe_only"]
             translate = self.status["translate_only"]
             retry = self.status["retry_pronunciation"]
+            reuse = {} if self.status["reuse_exact"] else None
             with recording_batch():
                 pilot = self.status.get("pilot")
                 for position,index in enumerate(pilot or range(doc["count"])):
@@ -1004,7 +1120,7 @@ class QuickBatch:
                         op = ("transcribe" if scan else "translate" if translate else
                               "check_take" if check else "process")
                         doc = action(server,dict(action=op,
-                            id=doc["id"],revision=doc["revision"],index=index,single_line=bool(pilot),**options))
+                            id=doc["id"],revision=doc["revision"],index=index,single_line=bool(pilot),**options),reuse=reuse)
                         with self.lock:
                             self.status["revision"] = doc["revision"]
                     elif not (retry and retryable(row)):
@@ -1072,13 +1188,14 @@ def retry_inputs(doc):
 def compact_change(doc, position, linked):
     key,rows = doc["id"],doc["rows"]
     return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
+                **({"folder_defaults":folder_defaults(doc)} if doc.get("folder_voice") and len(rows)==doc["count"] else {}),
                 locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked,
                 resume_line=doc.get("resume_line"),resume_voices=doc.get("resume_voices"),
                 pending_voice_role=doc.get("pending_voice_role"),
                 review_anchor=doc.get("review_anchor"))
 
 
-def action(server, data):
+def action(server, data, *, reuse=None):
     root = plain(Path(server.disc.output)/"QuickAudio")
     op = data["action"]
     batch = getattr(server,"quick_batch",None)
@@ -1143,7 +1260,7 @@ def action(server, data):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
@@ -1323,6 +1440,8 @@ def action(server, data):
                 if not batch or threading.current_thread() is not batch.worker:
                     raise ValueError("invalid_selection")
                 retry_pronunciation(server,folder,doc,i,data)
+            elif op=="change_effect":
+                change_effect(server,folder,doc,i,data)
             elif op in ("alternate_take","swap_take"):
                 change_take(server,folder,doc,i,data)
             elif op == "set_review":
@@ -1352,6 +1471,7 @@ def action(server, data):
                 row.setdefault("original_file",row["source_file"])
                 row.setdefault("original_hash",row["source_hash"])
                 row.update(source_file=relative,source_hash=digest,issue="")
+                row.pop("source_ms",None)
                 row.pop("source_error")
             elif op == "check_take":
                 row = rows[i]
@@ -1371,7 +1491,10 @@ def action(server, data):
                     data = dict(data,locale=doc["locale"],
                                 source_locale=rows[i].get("source_locale",data["locale"]))
                 with server.disc.lock:
-                    process(server,folder,doc,i,data)
+                    if reuse is None:
+                        process(server,folder,doc,i,data)
+                    else:
+                        process(server,folder,doc,i,data,reuse=reuse)
                 if pilot:
                     # Commit the selection with the first result, including setup pauses.
                     doc["last_pilot"] = list(batch.status["pilot"])
@@ -1405,7 +1528,7 @@ def action(server, data):
         # A concurrent batch listing may briefly hold the receipt on Windows.
         # Retry the atomic replacement only, never the upload or render.
         write_receipt(path,doc,full_snapshot=True,replace_wait=0.25)
-        if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold","set_review","alternate_take","swap_take"):
+        if data.get("compact") is True and op in ("add","process","check_take","repair","set_hold","set_review","alternate_take","swap_take","change_effect"):
             position = len(rows)-1 if op=="add" else i
             return compact_change(doc,position,linked)
         return doc
@@ -1414,6 +1537,8 @@ def action(server, data):
 def handle(handler, data):
     try:
         result = action(handler.server,data)
+        if result.get("folder_voice") and "rows" in result and len(result["rows"])==result["count"]:
+            result["folder_defaults"] = folder_defaults(result)
     except VoiceSampleError as exc:
         return handler.json(dict(error="voice_review",sample_index=exc.index,missing_text=exc.missing_text),409)
     except SelectionConflict as exc:

@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a83** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a84** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -343,8 +343,16 @@ line when the required model is ready. After **Render this line**, setup
 and **Resume this line** retry only that clip, even after reopening the
 project. If a take is waiting for its pronunciation check, SAID checks
 the existing audio. **Start batch** explicitly continues the entire batch.
-Local NLLB translation requires confirmation of
-noncommercial use. You can also enter German text yourself.
+Local NLLB translation requires confirmation of noncommercial use. After
+selecting files you can confirm this for the current batch before pressing
+**Start batch**. This optional choice starts unchecked. Without it, SAID
+pauses when a line needs translation. You can also enter German text yourself.
+Opening another batch or reloading the page clears the choice for future runs.
+Closing the tab does not cancel a batch already running on the local server.
+The batch view shows the current step and elapsed minutes and seconds for
+that step. Reopening the tab while a batch is active restores the timer.
+An individual line shows total processing time. Neither timer estimates how
+long the remaining work will take.
 
 Other saved batches remain under Details. New batches match the paths and
 hashes of every reselected file before uploading and retain saved originals.

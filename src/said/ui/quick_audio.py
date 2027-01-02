@@ -12,6 +12,7 @@ import subprocess
 import shutil
 import tempfile
 import threading
+import time
 import unicodedata
 import uuid
 import wave
@@ -854,6 +855,14 @@ def reuse_take(root,rows,index,entry,name):
     return True
 
 
+def batch_stage(server, stage):
+    batch = getattr(server,"quick_batch",None)
+    if batch and threading.current_thread() is batch.worker:
+        with batch.lock:
+            batch.status["stage"] = stage
+            batch.stage_started = time.monotonic()
+
+
 def process(server, root, doc, i, data, *, reuse=None):
     row = doc["rows"][i]
     disc = server.disc
@@ -902,6 +911,7 @@ def process(server, root, doc, i, data, *, reuse=None):
             row["source_error"] = True
             raise
         if not row["source"]:
+            batch_stage(server,"recognize")
             row.pop("detected_language",None)
             row.pop("language",None)
             if locale == "auto":
@@ -913,6 +923,7 @@ def process(server, root, doc, i, data, *, reuse=None):
             locale = row.get("detected_language",row.get("language","auto"))
             if locale == "auto" and row.get("language") == "auto":
                 # Returning from a manual choice. Keep the edited transcript even on retry.
+                batch_stage(server,"recognize")
                 _, detected = recognize_recording(disc,audio,"auto")
                 row["detected_language"] = locale = recording_locale(detected)
         row["language"] = locale
@@ -924,9 +935,11 @@ def process(server, root, doc, i, data, *, reuse=None):
         if scan:
             return
         if not row["target"]:
+            batch_stage(server,"translate")
             row["target"],_ = translated_line(disc,doc["rows"],i,audio,row["source"],locale,data)
         if translate:
             return
+        batch_stage(server,"direction")
         speaker = voice_row(doc,voice)
         if not speaker.get("source"):
             raise ValueError("voice_review")
@@ -947,6 +960,7 @@ def process(server, root, doc, i, data, *, reuse=None):
         if key and key in reuse and reuse_take(root,doc["rows"],i,reuse[key],name):
             return
         def render(device):
+            batch_stage(server,"synthesize")
             return render_preview(server,server.model_setup,row["target"],device,
                                   lambda: not server.retiring.is_set(),ref)
         take,status,row["backend"],fallback = render_with_device(server,selected,render,lambda: server.retiring.is_set())
@@ -980,6 +994,7 @@ def process(server, root, doc, i, data, *, reuse=None):
         if take["reached_limit"]:
             row["issue"] = "ending"
         else:
+            batch_stage(server,"verify")
             check_pronunciation(disc,row,raw)
             if (key and not fallback and key[0]==take.get("model_sha256") and row.get("heard")
                     and not row.get("issue") and not row.get("timing_review")
@@ -1136,7 +1151,10 @@ class QuickBatch:
 
     def snapshot(self):
         with self.lock:
-            return dict(self.status)
+            status = dict(self.status)
+            if status.get("stage"):
+                status["stage_seconds"] = max(0,int(time.monotonic()-self.stage_started))
+            return status
 
     def active(self):
         current = self.snapshot()
@@ -1167,7 +1185,7 @@ class QuickBatch:
                     self.status.update(fullscreen_pause=False,waiting_desktop=False,desktop_unknown=False)
                 if op=="stop_batch":
                     self.stop.set()
-                return dict(self.status)
+                return self.snapshot()
             if self.active() or server.retiring.is_set():
                 raise ValueError("batch_busy")
             locale,backend = batch_options(data)
@@ -1269,6 +1287,7 @@ class QuickBatch:
                     self.status.update(index=index,path=row["path"],retrying=True)
                 if not wait_for_desktop():
                     return False
+                batch_stage(server,"prepare")
                 doc = action(server,dict(action="retry_take",id=doc["id"],index=index,
                     revision=doc["revision"],take_hash=row["take_hash"],**options))
                 with self.lock:
@@ -1297,6 +1316,7 @@ class QuickBatch:
                         if not wait_for_desktop():
                             result = {"state":"stopped"}
                             return
+                        batch_stage(server,"verify" if check else "prepare")
                         doc = action(server,dict(action=op,
                             id=doc["id"],revision=doc["revision"],index=index,single_line=bool(pilot),**options),reuse=reuse)
                         with self.lock:
@@ -1340,6 +1360,7 @@ class QuickBatch:
             result = dict(state="failed",error=error_code(exc))
         finally:
             with self.lock:
+                self.status.pop("stage",None)
                 self.status.update(result,waiting_desktop=False,desktop_unknown=False)
             if owner:
                 owner.leave()

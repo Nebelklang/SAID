@@ -2406,9 +2406,11 @@ def test_quick_worker_lifecycle_consent_and_revision(tmp_path,monkeypatch):
         call("run_batch",id=key,revision=1)
     calls=[]
     def recognize(*args):
+        assert server.quick_batch.snapshot()["stage"]=="recognize"
         calls.append("asr")
         return "Hello","en"
     def translate(*args):
+        assert server.quick_batch.snapshot()["stage"]=="translate"
         calls.append("mt")
         return "Hello","Hallo"
     monkeypatch.setattr(quick,"recognize_recording",recognize)
@@ -2425,6 +2427,7 @@ def test_quick_worker_lifecycle_consent_and_revision(tmp_path,monkeypatch):
     assert call("open",id=key)["rows"][0]["issue"]=="translation_consent"
     blocked=run(3,True)
     assert blocked["state"]=="paused" and calls==["asr","mt"]
+    assert "stage" not in blocked and "stage_seconds" not in blocked
     assert call("open",id=key)["rows"][0]["issue"]=="model_not_ready"
     def closing(server,folder,doc,index,data):
         assert owner.pending==1 and index==0
@@ -2558,6 +2561,7 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
             page.close()
             assert server.quick_batch.active()["run"]==current["run"]
             assert current["reuse_exact"] and current["retry_limit"]==3
+            assert current["stage"]=="synthesize" and current["stage_seconds"]>=0
             with pytest.raises(ValueError,match="batch_busy"):
                 quick.action(server,dict(action="run_batch",id=current["id"],revision=2))
             with pytest.raises(ValueError,match="stale"):
@@ -2568,6 +2572,8 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
             pw.expect(panel.locator("output")).to_contain_text("SAID arbeitet lokal",timeout=15000)
             pw.expect(panel.locator(".retry-limit")).to_have_value("3")
             pw.expect(panel.get_by_role("checkbox",name="Identische Aufnahmen")).to_be_checked()
+            pw.expect(panel.locator(".quick-phase")).to_contain_text("Sprache erzeugen")
+            pw.expect(panel.locator(".quick-phase time")).to_have_count(1)
             stop=page.get_by_role("button",name="Nach dieser Zeile stoppen")
             with page.expect_response(lambda r:r.url.endswith("/api/quick-audio") and
                                       r.request.post_data_json.get("action")=="stop_batch"):
@@ -2575,6 +2581,7 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
             release[0].set()
             pw.expect(panel.locator("output")).to_contain_text("Stapel angehalten",timeout=15000)
             assert len(calls)==1 and not server.quick_batch.active()
+            pw.expect(panel.locator(".quick-phase")).to_be_hidden()
             first=quick.action(server,dict(action="open",id=current["id"]))
             assert first["rows"][0]["take"] and not first["rows"][1].get("take")
             assert first["batch_preferences"]==dict(retry_limit=3,retry_pronunciation=True,reuse_exact=True)
@@ -4507,6 +4514,7 @@ def test_quick_audio_catalogs():
                         "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
+        assert "CC BY-NC 4.0" in labels["quick.confirmTranslation"]
 
 
 def test_large_batch_export(tmp_path):
@@ -5525,6 +5533,71 @@ def test_saved_translation_choices(tmp_path,monkeypatch,queued_count,scope):
             browser.close()
             server.shutdown()
             worker.join(8)
+
+
+def test_preflight_translation_is_batch_scoped(tmp_path,monkeypatch):
+    import os
+    from said.ui.server import make_server
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles","ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    translations=[]
+    def translate(raw,source,target,locale,previous=None):
+        translations.append((source,locale,previous))
+        return source,"Hallo"
+    monkeypatch.setattr(quick,"recognize_recording",lambda d,a,l:("Hello","en") if l=="auto" else "Hallo")
+    monkeypatch.setattr(quick,"guided_reference",lambda disc,audio,source,*args:quick.reference(audio,source))
+    monkeypatch.setattr(quick,"render_preview",lambda *a:(
+        dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        monkeypatch.setattr(server.disc,"_prepare_line",translate)
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(locale="en-US",viewport={"width":390,"height":844})
+            page.set_default_timeout(15000)
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            files=panel.locator('input[type="file"]').first
+            consent=panel.locator(".quick-consent input")
+            def select(*names):
+                files.set_input_files([dict(name=n,mimeType="audio/wav",buffer=base64.b64decode(clip())) for n in names])
+                pw.expect(panel.locator("output")).to_contain_text(names[-1])
+                pw.expect(consent).not_to_be_checked()
+            pw.expect(panel).to_be_visible()
+            pw.expect(consent).to_be_hidden()
+            select("first.wav")
+            consent.check()
+            select("second.wav")
+            consent.check()
+            start=panel.get_by_text("Start batch",exact=True)
+            start.click()
+            pw.expect(panel.locator("code").first).to_contain_text("Exports",timeout=20000)
+            assert translations==[("Hello","en",None),("Hello","en",("Hello","Hallo"))]
+            key=server.quick_batch.snapshot()["id"]
+            doc=quick.action(server,dict(action="open",id=key))
+            assert [r["path"] for r in doc["rows"]]==["first.wav","second.wav"]
+            assert "noncommercial" not in doc and all(r["take"] for r in doc["rows"])
+            page.reload()
+            panel.locator("details").first.locator("summary").click()
+            panel.locator("details").first.locator("select").last.select_option(key)
+            pw.expect(consent).to_be_visible()
+            pw.expect(consent).not_to_be_checked()
+            consent.check()
+            select("third.wav")
+            start.click()
+            pw.expect(panel.get_by_text("Translate for noncommercial use and resume",exact=True)).to_be_visible(timeout=15000)
+            assert len(translations)==2
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(10)
 
 
 def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):

@@ -3060,14 +3060,31 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert len(calls)==11 and refreshed["rows"][2]==checked["rows"][2]
             assert refreshed["rows"][1]["previous_file"]==checked["rows"][1]["take_file"]
             # A damaged middle clip must not strand the rest of the batch.
-            panel.get_by_role("button",name="Auswahl leeren").press("Enter")
-            monkeypatch.setattr(quick,"recognize_recording",
-                                lambda d,a,l: ("Hallo","de") if l=="auto" else "Hallo")
-            source_bytes = base64.b64decode(clip())
-            def wav(name,data):
-                return {"name":name,"mimeType":"audio/wav","buffer":data}
-            panel.locator('input[type="file"]').first.set_input_files([
-                wav("a.wav",source_bytes),wav("bad.wav",b"broken"),wav("c.wav",source_bytes)])
+            listing=threading.Event()
+            resume_list=threading.Event()
+            original_action=quick.action
+            def delayed_list(owner,data,**kwargs):
+                response=original_action(owner,data,**kwargs)
+                if data["action"]=="list":
+                    listing.set()
+                    assert resume_list.wait(20)
+                return response
+            with monkeypatch.context() as slow:
+                slow.setattr(quick,"action",delayed_list)
+                try:
+                    panel.get_by_role("button",name="Auswahl leeren").press("Enter")
+                    assert listing.wait(10)
+                    monkeypatch.setattr(quick,"recognize_recording",
+                                        lambda d,a,l: ("Hallo","de") if l=="auto" else "Hallo")
+                    source_bytes = base64.b64decode(clip())
+                    def wav(name,data):
+                        return {"name":name,"mimeType":"audio/wav","buffer":data}
+                    panel.locator('input[type="file"]').first.set_input_files([
+                        wav("a.wav",source_bytes),wav("bad.wav",b"broken"),wav("c.wav",source_bytes)])
+                    pw.expect(panel.locator("output")).to_contain_text("bad.wav")
+                    pw.expect(start).to_be_enabled()
+                finally:
+                    resume_list.set()
             start.press("Enter")
             pw.expect(panel.locator("output")).to_contain_text("2 Aufnahmen",timeout=15000)
             broken_id = projects.input_value()
@@ -4076,6 +4093,53 @@ def test_negation_checks(language,source,target,heard,checks):
     assert "negation_checks" not in row
 
 
+def test_project_terms_are_revisioned_without_replacing_audio(tmp_path,monkeypatch):
+    disc=DiscSession(None,tmp_path)
+    server=SimpleNamespace(disc=disc,model_setup=object(),retiring=threading.Event())
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    key=call("create",count=1)["id"]
+    call("add",id=key,revision=0,path="one.wav",audio=clip())
+    monkeypatch.setattr(quick,"render_preview",lambda *a:(
+        dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+    monkeypatch.setattr(quick,"recognize_recording",lambda *args:"Wo ist Sam?")
+    saved=call("process",index=0,id=key,revision=1,locale="en",backend="cpu",
+               source="Where is Sam?",target="Wo ist Sam?")
+    export=call("export",id=key,revision=2)
+    entry=dict(language="en",source="Sam",target="Samuel")
+    params=dict(id=key,revision=2,terms_revision=0,term=entry)
+    added=call("add_term",**params)
+    assert added["terms_revision"]==1 and added["revision"]==2
+    assert added["rows"]==saved["rows"]
+    assert call("verify_export",id=key,revision=2,count=1)==export
+    assert call("create",count=1).get("terms") is None
+    with pytest.raises(ValueError,match="stale"):
+        call("remove_term",**params)
+    with pytest.raises(ValueError,match="stale"):
+        call("set_hold",id=key,revision=2,compact=True,terms_revision=0,index=0,held=True)
+    params["terms_revision"]=1
+    for changes in (dict(source="sam"),dict(source="X"*81),dict(source=" "),dict(source="a\nb"),
+                    dict(language="auto"),dict(target=1),dict(other=1)):
+        with pytest.raises(ValueError,match="invalid_selection"):
+            call("add_term",**(params|dict(term=entry|changes)))
+    other=entry|dict(source="Other")
+    with pytest.raises(ValueError,match="invalid_selection"):
+        call("import_terms",id=key,revision=2,terms_revision=1,terms=[other,entry])
+    assert call("read_terms",id=key)==dict(id=key,terms=[entry])
+    assert call("open",id=key)==added
+    row=added["rows"][0]
+    for changes in (dict(language="fr"),dict(held=True),dict(source="Same"),dict(target="SAMUEL!")):
+        assert not quick.term_hints([entry],row|changes)
+    monkeypatch.setattr(disc,"_prepare_line",lambda *a,**kw:("Sam","Samm"))
+    preview=call("preview_translation",id=key,revision=2,index=0,locale="en",source="Sam",noncommercial=True)
+    assert preview["term_hints"]=={"target":[0]}
+    quick.review_wording(added)
+    assert row["term_hints"]==[0]
+    assert "term_hints" not in call("open",id=key)["rows"][0]
+    removed=call("remove_term",**params)
+    assert removed["terms"]==[] and removed["rows"]==saved["rows"] and removed["terms_revision"]==2
+
+
 def test_quick_audio_catalogs():
     import json
     import re
@@ -4646,6 +4710,47 @@ def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
             import json
             report=panel.locator(".batch-report")
             report.locator(":scope > summary").press("Enter")
+            if single:
+                glossary=panel.locator(".project-terms")
+                glossary.locator("summary").press("Enter")
+                glossary.locator("select").select_option("en")
+                glossary.locator("input").first.fill("Hello")
+                glossary.locator("input").last.fill("Willkommen")
+                glossary.get_by_role("button",name="Add term").click()
+                pw.expect(glossary).to_contain_text("Hello → Willkommen")
+                page.reload()
+                panel.get_by_text("Open unfinished batch",exact=True).click()
+                report.locator(":scope > summary").press("Enter")
+                pw.expect(report).to_contain_text("1 · Check terminology")
+                report.locator("li").filter(has_text="Check terminology").get_by_role("button",name="0.wav").click()
+                pw.expect(line.locator(".negation-check")).to_contain_text("Hello → Willkommen")
+                with page.expect_download() as downloaded:
+                    report.get_by_text("Save report as JSON",exact=True).click()
+                payload=downloaded.value.path().read_text(encoding="utf-8")
+                assert json.loads(payload)["term_reviews"]==1 and "Willkommen" not in payload
+                glossary.locator("summary").press("Enter")
+                other=call("create",count=1)["id"]
+                call("add",id=other,revision=0,path="earlier.wav",audio=clip())
+                terms=[dict(language="en",source=s,target=t) for s,t in
+                       [("Hello","Hallo"),("North","Norden"),("South","Süden")]]
+                call("import_terms",id=other,revision=1,terms_revision=0,terms=terms)
+                glossary.get_by_role("button",name="Copy from another batch").click()
+                imports=glossary.locator(".term-import")
+                imports.locator("select").select_option(other)
+                boxes=imports.get_by_role("checkbox")
+                pw.expect(boxes).to_have_count(3)
+                pw.expect(boxes.first).to_be_disabled()
+                boxes.nth(1).check()
+                imports.get_by_role("button",name="Copy selected terms").click()
+                pw.expect(glossary).to_contain_text("North → Norden")
+                pw.expect(glossary).not_to_contain_text("Süden")
+                copied=call("read_terms",id=key)["terms"]
+                assert [t["target"] for t in copied]==["Willkommen","Norden"]
+                assert call("read_terms",id=other)["terms"]==terms
+                glossary.get_by_role("button",name="Remove entry").first.click()
+                pw.expect(report).not_to_contain_text("Check terminology")
+                saved=call("open",id=key)
+                assert saved["terms"]==terms[1:2] and saved["terms_revision"]==3
             digits=report.locator("li").filter(has_text="Check digits")
             count=1 if single else 2
             pw.expect(digits).to_contain_text(f"{count} · Check digits")

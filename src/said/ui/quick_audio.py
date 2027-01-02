@@ -1297,9 +1297,51 @@ def retry_inputs(doc):
             {i:(rows[i].get("source_hash"),rows[i].get("source")) for i in refs})
 
 
+def change_terms(doc, data):
+    # Vocabulary affects review only. Audio revisions and export locations stay valid.
+    version = doc.get("terms_revision",0)
+    if type(data.get("terms_revision")) is not int or data["terms_revision"]!=version:
+        raise ValueError("stale")
+    entries = doc.get("terms",[]).copy()
+    incoming = data.get("terms") if data["action"]=="import_terms" else [data.get("term")]
+    if not isinstance(incoming,list) or not 1<=len(incoming)<=128:
+        raise ValueError("invalid_selection")
+    for term in incoming:
+        if (not isinstance(term,dict) or set(term)!={"language","source","target"}
+                or term["language"] not in SOURCE_LANGUAGES
+                or any(not isinstance(term[k],str) or not term[k].isprintable()
+                       or not 1<=len(term[k].strip())<=80 for k in ("source","target"))):
+            raise ValueError("invalid_selection")
+        term = {k:unicodedata.normalize("NFC",v.strip()) for k,v in term.items()}
+        if data["action"]=="remove_term":
+            if term not in entries:
+                raise ValueError("stale")
+            entries.remove(term)
+        else:
+            if len(entries)>=128 or any(t["language"]==term["language"] and
+                    t["source"].casefold()==term["source"].casefold() for t in entries):
+                raise ValueError("invalid_selection")
+            entries.append(term)
+    doc.update(terms=entries,terms_revision=version+1)
+
+
+def term_hints(terms, row):
+    if not terms or row.get("held") or row.get("source_error") or not row.get("source"):
+        return []
+    from ..core.bible import _contains
+    source = unicodedata.normalize("NFC",row["source"])
+    target = unicodedata.normalize("NFC",row.get("target") or "")
+    # Cheap rejection for ASCII pairs only. Unicode matching stays with the Bible.
+    plain = source.lower() if source.isascii() else None
+    return [i for i,t in enumerate(terms) if t["language"]==row.get("language")
+            and (plain is None or not t["source"].isascii() or t["source"].lower() in plain)
+            and _contains(source,t["source"]) and not _contains(target,t["target"])]
+
+
 def compact_change(doc, position, linked):
     key,rows = doc["id"],doc["rows"]
     return dict(id=key,revision=doc["revision"],index=position,row=rows[position],
+                **({"terms":doc["terms"],"terms_revision":doc["terms_revision"]} if "terms" in doc else {}),
                 **({"folder_defaults":folder_defaults(doc)} if doc.get("folder_voice") and len(rows)==doc["count"] else {}),
                 locale=doc.get("locale","auto"),backend=doc.get("backend","cpu"),linked=linked,
                 resume_line=doc.get("resume_line"),resume_voices=doc.get("resume_voices"),
@@ -1320,6 +1362,7 @@ def action(server, data, *, reuse=None):
         completed_text = {}
         voice_changes = {}
         reviews = {}
+        term_counts = {}
         for folder in root.glob("*"):
             if not re.fullmatch("[a-f0-9]{32}",folder.name):
                 continue
@@ -1332,6 +1375,8 @@ def action(server, data, *, reuse=None):
                 if stamp.st_size <= MAX_LIST_RECEIPT_BYTES:
                     saved = read_json(path)
                     rows = saved["rows"]
+                    if saved.get("terms"):
+                        term_counts[folder.name] = len(saved["terms"])
                     if rows or saved.get("selection"):
                         name = clip_path((rows or saved["selection"])[0]["path"])
                         field = "take"
@@ -1372,7 +1417,7 @@ def action(server, data, *, reuse=None):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"translation_preview":True,"following_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"project_terms":True,"term_counts":term_counts,"translation_preview":True,"following_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
@@ -1418,6 +1463,8 @@ def action(server, data, *, reuse=None):
             return {"id":key,"revision":doc["revision"]}
         if op == "open":
             return doc
+        if op == "read_terms":
+            return {"id":key,"terms":doc.get("terms",[])}
         if batch and threading.current_thread() is not batch.worker:
             active = batch.active()
             if active and active["id"]==key:
@@ -1425,6 +1472,15 @@ def action(server, data, *, reuse=None):
         linked = []
         if data.get("revision") != doc["revision"]:
             raise ValueError("stale")
+        if ((data.get("compact") is True or op=="preview_translation") and "terms_revision" in data
+                and data["terms_revision"]!=doc.get("terms_revision",0)):
+            raise ValueError("stale")
+        if op in ("add_term","remove_term","import_terms"):
+            if len(rows)!=doc["count"] or type(data.get("revision")) is not int:
+                raise ValueError("invalid_selection")
+            change_terms(doc,data)
+            write_receipt(path,doc,full_snapshot=True,replace_wait=0.25)
+            return doc
         request_id = data.get("render_request")
         if request_id is not None and (op not in ("process","recover_render")
                 or not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id)):
@@ -1542,6 +1598,9 @@ def action(server, data, *, reuse=None):
                             and negation_checks(dict(source=source,language=locale,target=preview[k]))]
                 if warnings:
                     preview["negation_checks"] = warnings
+                if doc.get("terms"):
+                    preview["term_hints"] = {k:term_hints(doc["terms"],dict(source=source,language=locale,target=preview[k]))
+                                             for k in ("target","standalone","with_following") if k in preview}
                 return preview
             voice_scope = data.get("voice_scope")
             if voice_scope is not None and (
@@ -1702,7 +1761,16 @@ def negation_checks(row):
 def review_wording(result):
     # Derive hints only on outgoing rows, including compact edits and linked changes.
     # Never store them in the project or carry them across take swaps.
+    terms = result.get("terms")
+    matches = {}
     def annotate(row):
+        row.pop("term_hints",None)
+        if terms and not row.get("held") and not row.get("source_error"):
+            key = row.get("language"),row.get("source"),row.get("target")
+            if key not in matches:
+                matches[key] = term_hints(terms,row)
+            if matches[key]:
+                row["term_hints"] = matches[key]
         row.pop("negation_checks",None)
         checks = negation_checks(row)
         if checks:

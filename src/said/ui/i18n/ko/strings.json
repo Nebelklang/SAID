@@ -902,6 +902,7 @@
   "quick.voice": "목소리",
   "quick.applyEffect": "音声を再生成せずにエフェクトを適用",
   "quick.effect": "효과",
+  "quick.savedDirection": "이 폴더에 저장된 {role} 연기 지시",
   "quick.direction": "연기 지시",
   "quick.failed": "작업 실패",
   "quick.title": "오디오 더빙",

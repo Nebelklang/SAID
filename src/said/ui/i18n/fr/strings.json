@@ -902,6 +902,7 @@
   "quick.voice": "Voix",
   "quick.applyEffect": "Aplicar efecto sin volver a generar la voz",
   "quick.effect": "Effet",
+  "quick.savedDirection": "Direction enregistrée pour {role} dans ce dossier",
   "quick.direction": "Interprétation",
   "quick.failed": "Échec de l’opération",
   "quick.title": "Doubler l’audio",

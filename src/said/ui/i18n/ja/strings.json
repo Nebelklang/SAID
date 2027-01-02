@@ -902,6 +902,7 @@
   "quick.voice": "声",
   "quick.applyEffect": "Aplicar efeito sem gerar a voz novamente",
   "quick.effect": "エフェクト",
+  "quick.savedDirection": "このフォルダーの {role} の保存済み演出",
   "quick.direction": "演技指示",
   "quick.failed": "操作に失敗しました",
   "quick.title": "音声を吹き替える",

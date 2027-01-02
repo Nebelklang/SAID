@@ -902,6 +902,7 @@
   "quick.voice": "Voice",
   "quick.applyEffect": "Apply effect without regenerating speech",
   "quick.effect": "Effect",
+  "quick.savedDirection": "Saved direction for {role} in this folder",
   "quick.direction": "Direction",
   "quick.failed": "Operation failed",
   "quick.title": "Dub audio",

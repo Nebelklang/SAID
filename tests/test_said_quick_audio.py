@@ -4034,7 +4034,7 @@ def test_quick_audio_catalogs():
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
             expected = {"quick.selectionCount":["count","total"],"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"],
-                        "quick.repeatTranslation":["count","role"],"quick.takes":["count"],"quick.renderVoices":["count"],"quick.resumeVoices":["count"],
+                        "quick.savedDirection":["role"],"quick.repeatTranslation":["count","role"],"quick.takes":["count"],"quick.renderVoices":["count"],"quick.resumeVoices":["count"],
                         "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)
         assert "CC BY-NC 4.0" in labels["quick.terms"]
@@ -4329,6 +4329,27 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
             pw.expect(results.get_by_text("Speed increase",exact=False)).to_have_count(1)
             results.get_by_text("3.wav",exact=True).press("Enter")
             pw.expect(panel.locator("summary:focus")).to_contain_text("3.wav")
+            assert calls==[texts[i] for i in [1,3,4]]
+            line=panel.locator("details").filter(has=page.locator(":scope > summary").filter(has_text="1.wav ·"))
+            if not line.evaluate("node=>node.open"):
+                line.locator(":scope > summary").press("Enter")
+            menu=line.locator(".saved-direction")
+            pw.expect(menu.locator("summary")).to_have_text("Saved direction for Guard in this folder")
+            role=line.get_by_label("Role",exact=True)
+            role.fill("Guide")
+            pw.expect(menu).to_be_hidden()
+            role.fill("Guard")
+            menu.locator("summary").press("Enter")
+            pw.expect(menu).to_contain_text("3.wav")
+            menu.get_by_role("button",name="Whisper · B · DE").press("Enter")
+            pw.expect(line.locator(".listening-path")).to_contain_text("3.wav")
+            menu.get_by_role("button",name="Use as draft · Whisper").press("Enter")
+            direction=line.get_by_role("combobox",name="Direction",exact=True)
+            pw.expect(direction).to_have_value("whisper")
+            pw.expect(menu).to_be_hidden()
+            assert call("open",id=key)["rows"][1]["direction"]=="auto"
+            line.get_by_role("button",name="Discard changes to this line").press("Enter")
+            pw.expect(direction).to_have_value("auto")
             assert calls==[texts[i] for i in [1,3,4]]
             doc=call("open",id=key)
             assert all(doc["rows"][i]==saved["rows"][i] for i in [0,2,5])
@@ -4676,7 +4697,7 @@ def test_saved_translation_choices(tmp_path,monkeypatch,queued_count,scope):
             call("add",id=key,revision=i,path=path,audio=clip())
             edits.append(dict(index=i,source="Bank." if i!=12 else "Bank!",target=target,source_locale=locale,
                               voice=i,effect="radio" if i==7 else "none",
-                              direction="whisper" if i==7 else "auto",role=roles[i]))
+                              direction={1:"whisper",2:"joy",6:"fear",7:"whisper",11:"fear"}.get(i,"auto"),role=roles[i]))
         doc=call("save_edits",id=key,revision=len(samples),edits=edits,locale="auto",backend="cpu")
         before=call("set_hold",id=key,revision=doc["revision"],index=6,held=True)
         browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
@@ -4726,6 +4747,16 @@ def test_saved_translation_choices(tmp_path,monkeypatch,queued_count,scope):
             line.locator(":scope > summary").press("Enter")
             source,target=line.locator("textarea").first,line.locator("textarea").last
             pw.expect(source).to_have_value("Bank.")
+            examples=line.locator(".saved-direction")
+            examples.locator("summary").press("Enter")
+            # Only the nearest whisper. Other roles, folders and held lines are excluded.
+            pw.expect(examples.locator("button")).to_have_count(2)
+            pw.expect(examples).to_contain_text("room/h.wav")
+            target.fill("Das Ufer.")
+            examples.locator("summary").press("Enter")
+            pw.expect(examples).to_contain_text("room/b.wav")
+            pw.expect(examples).not_to_contain_text("room/h.wav")
+            target.fill("")
             matches=line.locator(".saved-translations")
             pw.expect(matches.locator("summary")).to_contain_text("Saved translations · 2")
             language=line.get_by_label("Source language for this line")

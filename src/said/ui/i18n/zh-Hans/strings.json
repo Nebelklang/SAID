@@ -902,6 +902,7 @@
   "quick.voice": "声音",
   "quick.applyEffect": "应用效果，无需重新生成语音",
   "quick.effect": "效果",
+  "quick.savedDirection": "本文件夹中为 {role} 保存的表演指导",
   "quick.direction": "表演指导",
   "quick.failed": "操作失败",
   "quick.title": "音频配音",

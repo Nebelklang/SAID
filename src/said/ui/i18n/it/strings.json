@@ -902,6 +902,7 @@
   "quick.voice": "Voce",
   "quick.applyEffect": "Applica effetto senza rigenerare la voce",
   "quick.effect": "Effetto",
+  "quick.savedDirection": "Regia salvata per {role} in questa cartella",
   "quick.direction": "Regia",
   "quick.failed": "Operazione non riuscita",
   "quick.title": "Doppia audio",

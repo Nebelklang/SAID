@@ -1623,6 +1623,59 @@ export function quickAudio(request,t,setupView,inspectGame){
     target.dispatchEvent(new Event("input",{bubbles:true}));
     target.focus();
   }
+  function directionExamples(){
+    const groups=new Map();
+    const key=(row,role)=>JSON.stringify([folderOf(row.path),role]);
+    doc.rows.forEach((row,i)=>{
+      if(!row.role||row.held||row.source_error||!row.direction||row.direction==="auto"||
+         !Object.hasOwn(delivery,row.direction))return;
+      const group=key(row,row.role);
+      if(!groups.has(group))groups.set(group,[]);
+      groups.get(group).push(i);
+    });
+    return (index,{role,target,direction},play)=>{
+      const row=doc.rows[index];
+      const menu=el("details",{className:"saved-direction",hidden:true});
+      const examples=()=>groups.get(key(row,role.value.trim()))||[];
+      const eligible=i=>i!==index&&!drafts.has(i)&&doc.rows[i].direction!==direction.value;
+      function refresh(){
+        menu.open=false;
+        menu.replaceChildren();
+        menu.hidden=!examples().some(eligible);
+        if(!menu.hidden)menu.append(el("summary",{},()=>q("savedDirection",{role:role.value.trim()})));
+      }
+      menu.ontoggle=()=>{
+        if(!menu.open||menu.childElementCount>1)return;
+        const text=target.value.trim();
+        const best=new Map();
+        for(const i of examples()){
+          if(!eligible(i))continue;
+          const other=doc.rows[i];
+          const rank=Math.abs(index-i)+(text&&text===other.target?0:doc.rows.length);
+          if(!best.has(other.direction)||rank<best.get(other.direction).rank)
+            best.set(other.direction,{rank,i});
+        }
+        for(const {i} of [...best.values()].sort((a,b)=>a.rank-b.rank)){
+          const other=doc.rows[i],style=delivery[other.direction];
+          menu.append(el("div",{className:"row"},
+            el("bdi",{},other.path)," · ",el("bdi",{},other.target||other.source||""),
+            play(()=>style()+" · A · "+q("original"),"source",undefined,i),
+            other.take&&play(()=>style()+" · B · DE","take",undefined,i),
+            button(()=>q("usePreview")+" · "+style(),()=>{
+              if(busy||!menu.isConnected||!eligible(i)||!examples().includes(i))return;
+              direction.value=other.direction;
+              direction.dispatchEvent(new Event("input",{bubbles:true}));
+              direction.focus();
+            })));
+        }
+      };
+      menu.addEventListener("directionchange",event=>{
+        if(event.detail===index||examples().includes(event.detail))refresh();
+      });
+      refresh();
+      return menu;
+    };
+  }
   function translationExamples(){
     // Index saved lines once per view. Drafts shadow them until saved or discarded.
     let bySource;
@@ -1956,6 +2009,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       review.append(el("option",{value:String(index)},()=>rowStatus(row)+" · "+row.path));
     }
     const examplesFor=translationExamples();
+    const savedDirection=directionExamples();
     doc.rows.forEach((row,index)=>{
       if(row.held)heldLines.append(el("option",{value:String(index)},row.path));
       const item=el("details",{},el("summary",{},()=>row.path+" · "+(row.language||"?")+" → DE · "+
@@ -2135,7 +2189,11 @@ export function quickAudio(request,t,setupView,inspectGame){
           warning.hidden=!linked||edit.source.trim()===initial.source;
           const changed=Object.keys(fields).some(key=>edit[key]!==initial[key]);
           const previous=drafts.get(index)||initial;
+          const wasDraft=drafts.has(index);
           if(changed)drafts.set(index,edit);else drafts.delete(index);
+          if(wasDraft!==changed||["role","target","direction"].some(key=>edit[key]!==previous[key]))
+            for(const menu of rows.querySelectorAll(".saved-direction"))
+              menu.dispatchEvent(new CustomEvent("directionchange",{detail:index}));
           if(["source","target","source_locale","role"].some(key=>edit[key]!==previous[key])){
             const detail={index,sources:[previous.source.trim(),edit.source.trim()]};
             for(const menu of rows.querySelectorAll(".saved-translations,.translation-preview,.neighbour-audio"))
@@ -2190,6 +2248,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         }else if(row.heard)item.append(el("small",{},label("heard")," · "+row.heard));
         item.append(field(label("clipLanguage"),source_locale),languageStatus,el("small",{},label("keepText")),
           field(label("original"),source),warning,field(label("german"),target),numbers,
+          !row.source_error&&!row.held&&savedDirection(index,fields,play),
           repeatTranslation(index,examplesFor),
           !row.source_error&&savedTranslations(index,source,target,source_locale,role,examplesFor),
           canPreview&&!row.source_error&&translationPreview(index,source,target,source_locale),

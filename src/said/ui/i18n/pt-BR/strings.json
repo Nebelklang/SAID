@@ -902,6 +902,7 @@
   "quick.voice": "Voz",
   "quick.applyEffect": "음성을 다시 생성하지 않고 효과 적용",
   "quick.effect": "Efeito",
+  "quick.savedDirection": "Direção salva para {role} nesta pasta",
   "quick.direction": "Direção",
   "quick.failed": "Falha na operação",
   "quick.title": "Dublar áudio",

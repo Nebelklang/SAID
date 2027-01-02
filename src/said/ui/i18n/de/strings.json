@@ -902,6 +902,7 @@
   "quick.voice": "Stimme",
   "quick.applyEffect": "Effekt ohne neue Sprachaufnahme anwenden",
   "quick.effect": "Effekt",
+  "quick.savedDirection": "Gespeicherte Regie für {role} in diesem Ordner",
   "quick.direction": "Regie",
   "quick.failed": "Vorgang fehlgeschlagen",
   "quick.title": "Audio synchronisieren",

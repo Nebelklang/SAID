@@ -1,4 +1,10 @@
 {
+  "mixCopyMode": "Videoton ersetzen · Bild unverändert",
+  "mixCopyFile": "Vollständige WAV-Mischung mit Musik und Geräuschen. Ersetzt den gesamten Ton.",
+  "mixCopyHelp": "MP4 mit H.264 oder HEVC, höchstens eine Tonspur, keine weiteren Spuren oder Kapitel. Gleich lange WAV mit 16 oder 24 Bit, mono oder stereo. Bis 60 Minuten und 1 GiB. Ausgabe mit ALAC.",
+  "mixCopyBusy": "Bild und Ton werden geprüft…",
+  "mixCopyInvalid": "Dateien, Spuren oder Dauer prüfen. Die Mischung muss exakt zum Bild passen.",
+  "mixCopyPicture": "Bilddaten oder Zeitstempel weichen ab. Keine Ausgabe.",
   "dialogue_chapter_coverage": "Kapitelzuordnung",
   "bibleFileChoose": "Bible-Datei auswählen",
   "bibleFileReady": "Datei geladen. Prüfe und speichere die Bible.",

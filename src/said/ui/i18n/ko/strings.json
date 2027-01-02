@@ -1,4 +1,10 @@
 {
+  "mixCopyMode": "영상은 유지하고 오디오 교체",
+  "mixCopyFile": "음악과 효과음이 포함된 전체 WAV 믹스로 모든 소리를 교체합니다.",
+  "mixCopyHelp": "H.264 또는 HEVC MP4. 오디오 최대 한 트랙, 다른 트랙이나 챕터 없음. 길이가 같은 16/24비트 모노 또는 스테레오 WAV. 최대 60분, 1 GiB. ALAC 출력.",
+  "mixCopyBusy": "영상과 소리 확인 중…",
+  "mixCopyInvalid": "파일과 트랙을 확인하세요. 길이가 정확히 같아야 합니다.",
+  "mixCopyPicture": "영상 또는 타임스탬프가 변경되어 출력하지 않았습니다.",
   "dialogue_chapter_coverage": "챕터 분류 현황",
   "bibleTitle": "바이블",
   "bibleSearch": "바이블 검색",

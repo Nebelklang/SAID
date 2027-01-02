@@ -1633,6 +1633,108 @@ def test_voice_copy_is_pinned_and_independent(tmp_path,monkeypatch):
     assert call("open",id=key)==after and len(requests)==2
 
 
+def test_full_mix_guards(tmp_path,monkeypatch):
+    import shutil
+    import subprocess
+    from said.ui import share_clip
+    if not all(shutil.which(name) for name in ("ffmpeg","ffprobe")):
+        pytest.skip("media tools unavailable")
+    source=tmp_path/"source"
+    voice=tmp_path/"voice"
+    def run(*args):
+        subprocess.run(["ffmpeg","-v","error","-nostdin","-f","lavfi",*args],check=True)
+    run("-i","sine=frequency=600:duration=1","-f","wav",str(voice))
+    run("-i","testsrc2=s=128x72:r=25:d=1","-i",str(voice),"-map","0:v","-map","1:a",
+        "-map","1:a","-c:v","libx264","-threads","1","-f","mp4",str(source))
+    with pytest.raises(ValueError,match="layout"):
+        share_clip.encode(tmp_path,dict(mode="full_mix"))
+    assert not (tmp_path/"mix.mp4").exists()
+    source.unlink()
+    run("-i","testsrc2=s=128x72:r=25:d=1","-c:v","libx264","-threads","1","-f","mp4",str(source))
+    with pytest.raises(ValueError,match="layout"):
+        share_clip.encode(tmp_path,dict(mode="full_mix",start=0.1))
+    # A changed packet digest must veto delivery even with the same duration and frame count.
+    packets=share_clip._video_packets
+    def changed(args,root):
+        count,digest=packets(args,root)
+        return count,digest if args[-1]==str(source) else bytes(32)
+    with monkeypatch.context() as patch:
+        patch.setattr(share_clip,"_video_packets",changed)
+        with pytest.raises(ValueError,match="picture"):
+            share_clip.encode(tmp_path,dict(mode="full_mix"))
+    (tmp_path/"mix.mp4").unlink()
+    assert share_clip.encode(tmp_path,dict(mode="full_mix")).is_file()
+    # Existing small sharing exports remain separate.
+    assert share_clip.encode(tmp_path,dict(mode="dub",mb=8)).name=="clip.mp4"
+
+
+def test_full_mix_browser(tmp_path,monkeypatch):
+    import os
+    import shutil
+    import subprocess
+    from said.ui import share_clip
+    from said.core.render_mark import read_export
+    from said.ui.server import make_server
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles","ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    if not all(shutil.which(name) for name in ("ffmpeg","ffprobe")):
+        pytest.skip("media tools unavailable")
+    def create(*args):
+        subprocess.run(["ffmpeg","-v","error","-nostdin","-f","lavfi",*args],check=True)
+    source=tmp_path/"scene.mp4"
+    mix=tmp_path/"mix.wav"
+    short=tmp_path/"short.wav"
+    create("-i","testsrc2=s=128x72:r=25:d=1","-f","lavfi","-i","sine=frequency=230:duration=1",
+           "-c:v","libx264","-threads","1",str(source))
+    create("-i","sine=frequency=410:duration=1","-c:a","pcm_s24le",str(mix))
+    create("-i","sine=frequency=410:duration=0.9",str(short))
+    original=source.read_bytes()
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(locale="en-US",viewport={"width":390,"height":700})
+            page.set_default_timeout(60000)
+            page.goto(server.url+"/?boot="+server.boot+"#/library")
+            panel=page.locator(".share-clip")
+            panel.locator("summary").click()
+            panel.locator("select").first.select_option("full_mix")
+            panel.locator('input[type=file]').first.set_input_files(source)
+            wav=panel.locator('input[accept^=".wav"]')
+            make=panel.get_by_text("Create clip",exact=True)
+            save=panel.get_by_text("Save file",exact=True)
+            wav.set_input_files(short)
+            make.click()
+            panel.get_by_text("The mix must match",exact=False).wait_for()
+            assert not save.is_visible()
+            wav.set_input_files(mix)
+            make.click()
+            save.wait_for()
+            with page.expect_download() as downloaded:
+                save.click()
+            out=tmp_path/"verified.mp4"
+            downloaded.value.save_as(out)
+            assert read_export(out)["settings"]["mode"]=="full_mix"
+            def args(path):
+                return share_clip._probe(path)[0]
+            assert share_clip._video_packets(args(source),tmp_path)==share_clip._video_packets(args(out),tmp_path)
+            assert share_clip._pcm_digest(args(mix))==share_clip._pcm_digest(args(out))
+            assert source.read_bytes()==original
+            wav.set_input_files(short)
+            assert not save.is_visible()
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(10)
+
+
 def test_voice_copy_browser(tmp_path,monkeypatch):
     import os
     from said.ui.server import make_server

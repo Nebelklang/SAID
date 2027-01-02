@@ -1,4 +1,10 @@
 {
+  "mixCopyMode": "Remplacer le son en conservant la vidéo",
+  "mixCopyFile": "Mixage WAV complet avec musique et effets. Remplace tout le son.",
+  "mixCopyHelp": "MP4 H.264 ou HEVC avec au plus une piste audio, sans autres pistes ni chapitres. WAV mono ou stéréo 16/24 bits de même durée. Maximum 60 minutes et 1 Gio. Sortie ALAC.",
+  "mixCopyBusy": "Vérification de l’image et du son…",
+  "mixCopyInvalid": "Vérifiez les fichiers et les pistes. Les durées doivent être identiques.",
+  "mixCopyPicture": "Image ou horodatage modifié. Aucun fichier produit.",
   "dialogue_chapter_coverage": "Couverture par chapitre",
   "bibleTitle": "Bible",
   "bibleSearch": "Rechercher dans la bible",

@@ -1,4 +1,10 @@
 {
+  "mixCopyMode": "保留视频并替换音轨",
+  "mixCopyFile": "用包含音乐和音效的完整 WAV 混音替换全部声音。",
+  "mixCopyHelp": "H.264 或 HEVC MP4，最多一条音轨，无其他轨道或章节。等长的 16/24 位单声道或立体声 WAV。最长 60 分钟，最大 1 GiB。输出 ALAC。",
+  "mixCopyBusy": "正在检查画面和音频…",
+  "mixCopyInvalid": "请检查文件和轨道。时长必须完全一致。",
+  "mixCopyPicture": "画面或时间戳发生变化，已停止输出。",
   "dialogue_chapter_coverage": "章节覆盖率",
   "bibleTitle": "设定集",
   "bibleSearch": "搜索设定集",

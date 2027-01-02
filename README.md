@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a80** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a81** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -637,6 +637,21 @@ does not fit. The MP4 or M4A download is checked against the selected decimal
 size limit, initially 20 MB. Choose a smaller limit for services with lower caps.
 Requires FFmpeg and FFprobe on the host. Input is limited to 1 GiB and output
 duration to one hour. No file is sent to a messaging service.
+
+For an entire scene choose **Replace soundtrack · keep video intact** under
+**Output** in the Library export panel. Select a self-contained H.264 or HEVC
+MP4 starting at zero with at most one audio track and no other tracks or
+chapters. Supply a complete mono or stereo 16/24-bit PCM WAV mix including
+music and effects. The mix replaces all sound and must match picture duration
+to the nearest sample. Check alignment near both ends yourself. Matching
+length alone cannot establish dialogue sync.
+
+The new MP4 contains copied video and lossless ALAC audio. Check playback on
+the target device. SAID compares video packet hashes and timestamps, stream
+properties and decoded audio samples before offering the download. The
+container gets a new export record. The original files stay untouched.
+The combined inputs must fit within 1 GiB and the output must be smaller
+than 1 GiB. The one-hour limit applies. Clip size presets do not apply.
 
 **Remote access on home network** appears in the host library. Select the host's
 private network address and pair one trusted device. This temporarily opens an

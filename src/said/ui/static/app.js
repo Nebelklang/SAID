@@ -2942,7 +2942,7 @@ async function navigate() {
     if(!route.path.length){
       welcome();
       appendQuickAudio();
-      const tools=el("div",{className:"stack"},shareClip(request,bilingual));
+      const tools=el("div",{className:"stack"},shareClip(request,bilingual,null,null,t));
       if(!session.paired_device)tools.append(deviceLink(request,bilingual));
       main.querySelector(".shelf-types,.shelf-tools")?.after(tools);
     }

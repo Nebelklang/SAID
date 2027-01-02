@@ -1,4 +1,10 @@
 {
+  "mixCopyMode": "Replace soundtrack · keep video intact",
+  "mixCopyFile": "Full WAV mix including music and effects. Replaces all sound.",
+  "mixCopyHelp": "H.264 or HEVC MP4, at most one audio track, no other tracks or chapters. Matching 16/24-bit mono or stereo WAV. Up to 60 minutes and 1 GiB. ALAC output.",
+  "mixCopyBusy": "Checking picture and sound…",
+  "mixCopyInvalid": "Check files, tracks and duration. The mix must match the video length exactly.",
+  "mixCopyPicture": "Picture data or timestamps changed. No output.",
   "dialogue_chapter_coverage": "Chapter coverage",
   "bibleFileChoose": "Select a Bible file",
   "bibleFileReady": "File loaded. Review and save the Bible.",

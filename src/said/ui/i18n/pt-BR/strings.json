@@ -1,4 +1,10 @@
 {
+  "mixCopyMode": "Trocar áudio mantendo o vídeo",
+  "mixCopyFile": "Mixagem WAV completa com música e efeitos. Substitui todo o áudio.",
+  "mixCopyHelp": "MP4 H.264 ou HEVC com até uma faixa de áudio, sem outras faixas ou capítulos. WAV mono ou estéreo de 16/24 bits com a mesma duração. Até 60 minutos e 1 GiB. Saída ALAC.",
+  "mixCopyBusy": "Verificando imagem e áudio…",
+  "mixCopyInvalid": "Verifique os arquivos e as faixas. As durações devem ser idênticas.",
+  "mixCopyPicture": "Imagem ou tempos alterados. Nenhum arquivo gerado.",
   "dialogue_chapter_coverage": "Cobertura por capítulo",
   "bibleTitle": "Bíblia",
   "bibleSearch": "Pesquisar na bíblia",

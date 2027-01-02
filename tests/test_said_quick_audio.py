@@ -1443,7 +1443,8 @@ def test_translation_preview_keeps_receipt_and_respects_boundaries(tmp_path,monk
         args=dict(id=key,index=2,revision=3,locale="auto",source="Bank",noncommercial=True)
         return call("preview_translation",**{**args,**changes})
     for change in (dict(noncommercial="true"),dict(noncommercial=False),dict(source=" "),
-                   dict(source="x"*401),dict(index=1),dict(index=True),dict(revision=2),dict(context="false")):
+                   dict(source="x"*401),dict(index=1),dict(index=True),dict(revision=2),dict(context="false"),
+                   dict(following=True),dict(following="yes")):
         with pytest.raises(ValueError):
             preview(**change)
     assert not calls
@@ -1468,17 +1469,45 @@ def test_translation_preview_keeps_receipt_and_respects_boundaries(tmp_path,monk
     assert receipt.read_bytes()==before
     for barrier in (dict(path="elsewhere/noise.wav",held=True),dict(path="scene/1.wav"),
                     dict(path="scene/1.wav",language="en",source="Bad",target="X",source_error=True)):
-        assert quick.previous_cue([rows[0],barrier,rows[2]],2,"en") is None
+        assert quick.adjacent_cue([rows[0],barrier,rows[2]],2,"en") is None
+
+
+@pytest.mark.parametrize("pair,back,accepted",[
+    ("Das Ufer. ||| Am Fluss.","The bank.",True),
+    ("Das Ufer. ||| Am Fluss.","The coast.",False),
+    ("Das Ufer. ||| Beim Fluss.","The bank.",False),
+    ("Am Fluss. ||| Das Ufer.","The bank.",False),
+    ("Das Ufer. Am Fluss.","The bank.",False),
+    ("Das Ufer. ||| Am Fluss. ||| Nein.","The bank.",False),
+    (None,None,False),
+])
+def test_following_translation_only_offers_checked_alternative(pair,back,accepted):
+    from said.text.print_translation import translate_dialogue
+    def translate(texts,**kwargs):
+        text,=texts
+        if text=="The bank. ||| At the river." and pair is None:
+            raise OSError("offline")
+        return {text:{"The bank.":"Die Bank.","The bank. ||| At the river.":pair,
+                      "Das Ufer.":back,"Stop. ||| The bank.":"Halt. ||| Das Geldinstitut.",
+                      "Das Geldinstitut.":"The bank."}[text]}
+    comparison={}
+    assert translate_dialogue(SimpleNamespace(translate=translate),"The bank.","eng_Latn",("Stop.","Halt."),
+        comparison=comparison,following=("At the river.","Am Fluss."))=="Das Geldinstitut."
+    assert comparison.get("with_following")==("Das Ufer." if accepted else None)
+    assert comparison["standalone"]=="Die Bank."
 
 
 def test_context_stays_within_folder_and_language():
     first = dict(path="a/1.wav",language="en",source="At the river.",target="Am Fluss.",take=True)
     rows = [first,dict(path="a/2.wav")]
-    assert quick.previous_cue(rows,0,"en") is None
-    assert quick.previous_cue(rows,1,"en") == ("At the river.","Am Fluss.")
-    assert quick.previous_cue(rows,1,"fr") is None
+    assert quick.adjacent_cue(rows,0,"en") is None
+    assert quick.adjacent_cue(rows,1,"en") == ("At the river.","Am Fluss.")
+    assert quick.adjacent_cue(rows,1,"fr") is None
+    assert quick.adjacent_cue(rows[::-1],0,"en",1)==("At the river.","Am Fluss.")
+    for change in (dict(language="fr"),dict(held=True),dict(source_error=True),dict(target=""),dict(path="b/a.wav")):
+        assert quick.adjacent_cue([rows[1],first|change],0,"en",1) is None
     rows[1]["path"]="b/2.wav"
-    assert quick.previous_cue(rows,1,"en") is None
+    assert quick.adjacent_cue(rows,1,"en") is None
 
 def band_clip(low,high):
     import numpy as np
@@ -5122,6 +5151,7 @@ def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):
                 text,=texts
                 return {text:{"Hello.":"Hallo.","At the river. ||| Hello.":"Am Fluss. ||| Hallo.",
                               "The bank.":"Die Bank.","At the river. ||| The bank.":"Am Fluss. ||| Das Ufer.",
+                              "The bank. ||| "+original_doc["rows"][1]["source"]:"Das Ufer. ||| Hallo",
                               "Das Ufer.":"The bank."}[text]}
             monkeypatch.setattr(server.disc,"_prepare_line",DiscSession._prepare_line.__get__(server.disc))
             monkeypatch.setattr(print_workspace,"_local_translation",
@@ -5169,6 +5199,18 @@ def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):
             pw.expect(draft_jump).to_have_count(0)
             pw.expect(adjacent).not_to_contain_text("Beim Fluss.")
             pw.expect(use).to_have_count(0)
+            line.get_by_text("Discard changes to this line",exact=True).click()
+            earlier.locator("textarea").first.fill("The bank.")
+            earlier.get_by_text("Preview translation",exact=True).click()
+            follow=earlier.get_by_label("Compare using the next saved line")
+            follow.check()
+            earlier.get_by_text("Generate noncommercial preview",exact=True).click()
+            variant=earlier.get_by_role("group",name="With next line",exact=True)
+            pw.expect(variant).to_contain_text("Das Ufer.")
+            pw.expect(earlier.locator("textarea").last).to_have_value("Am Fluss.")
+            line.locator("textarea").last.fill("Hi")
+            pw.expect(follow).to_be_hidden()
+            pw.expect(variant).to_have_count(0)
             assert quick.action(server,dict(action="open",id=key))==original_doc
         finally:
             browser.close()

@@ -292,9 +292,9 @@ def export_batch(folder, doc, *, partial_count=None, verify_only=False, allow_mi
     return result
 
 
-def previous_index(rows, index):
+def adjacent_index(rows, index, step=-1):
     folder = Path(rows[index]["path"]).parent
-    for pos in range(index-1,-1,-1):
+    for pos in range(index+step,len(rows) if step>0 else -1,step):
         before = rows[pos]
         if Path(before["path"]).parent != folder:
             break
@@ -304,8 +304,8 @@ def previous_index(rows, index):
     return None
 
 
-def previous_cue(rows, index, language):
-    pos = previous_index(rows,index)
+def adjacent_cue(rows, index, language, step=-1):
+    pos = adjacent_index(rows,index,step)
     if pos is not None:
         before = rows[pos]
         if (before.get("source") and before.get("target") and not before.get("source_error")
@@ -321,8 +321,16 @@ def translated_line(disc, rows, index, audio, source, locale, data, *, context=T
         raise ValueError("unsupported_source")
     if locale != "de" and data.get("noncommercial") is not True:
         raise ValueError("translation_consent")
-    previous = previous_cue(rows,index,locale) if context and locale != "de" else None
-    options = {"comparison":comparison} if previous and comparison is not None else {}
+    previous = adjacent_cue(rows,index,locale) if context and locale != "de" else None
+    options = {}
+    if comparison is not None:
+        if data.get("following") is True:
+            following = adjacent_cue(rows,index,locale,1)
+            if not following or locale=="de":
+                raise ValueError("invalid_selection")
+            options["following"] = comparison["following"] = following
+        if previous or options:
+            options["comparison"] = comparison
     _,target = disc._prepare_line(audio,source,"",locale,previous,**options)
     if not target or not target.strip():
         raise ValueError("translation")
@@ -771,7 +779,7 @@ def duplicate_key(setup,doc,i,ref,backend):
     _,digest,variant = candidate
     rows = doc["rows"]
     row = rows[i]
-    previous = previous_index(rows,i)
+    previous = adjacent_index(rows,i)
     cue = None
     if previous is not None:
         before = rows[previous]
@@ -1364,7 +1372,7 @@ def action(server, data, *, reuse=None):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"translation_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"translation_preview":True,"following_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
@@ -1511,11 +1519,11 @@ def action(server, data, *, reuse=None):
                     locale = row.get("detected_language", "auto")
                 # A nonempty draft never invokes recognition. Do not edit the receipt.
                 context = data.get("context",True)
-                if type(context) is not bool:
+                if type(context) is not bool or type(data.get("following",False)) is not bool:
                     raise ValueError("invalid_selection")
                 if "context_draft" in data:
                     draft = data["context_draft"]
-                    pos = previous_index(rows,i)
+                    pos = adjacent_index(rows,i)
                     if (not context or pos is None or not isinstance(draft,dict)
                             or type(draft.get("index")) is not int or draft["index"]!=pos
                             or rows[pos].get("source_error") or rows[pos].get("language")!=locale

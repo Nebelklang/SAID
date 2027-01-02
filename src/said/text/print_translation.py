@@ -167,20 +167,30 @@ class CpuTranslator:
 
 
 
-def translate_dialogue(model, source, language, previous=None, *, comparison=None):
-    """Use a preceding cue only when it stays separate and the new cue round-trips."""
+def translate_dialogue(model, source, language, previous=None, *, comparison=None, following=None):
+    """Compare adjacent cues independently. A later cue is for preview only."""
     standalone = model.translate([source], source_language=language)[source]
     if comparison is not None:
         comparison["standalone"] = standalone
-    if not previous or not all(previous) or any("|" in text for text in (*previous, source)):
+        if following:
+            alternative = _adjacent_translation(model,source,language,following,standalone,after=True)
+            if alternative != standalone:
+                comparison["with_following"] = alternative
+    return _adjacent_translation(model,source,language,previous,standalone)
+
+
+def _adjacent_translation(model, source, language, cue, standalone, *, after=False):
+    if not cue or not all(cue) or any("|" in text for text in (*cue, source)):
         return standalone
-    prior, german = previous
-    pair = prior + " ||| " + source
-    if len(pair) > MAX_PARAGRAPH or prior == source:
+    neighbour, german = cue
+    pair = " ||| ".join((source,neighbour) if after else (neighbour,source))
+    if len(pair) > MAX_PARAGRAPH or neighbour == source:
         return standalone
     try:
         combined = model.translate([pair], source_language=language, rejected={}).get(pair, "")
         parts = [text.strip() for text in combined.split("|||")]
+        if after:
+            parts.reverse()
         if len(parts) != 2 or parts[0] != german or not parts[1] or "|" in parts[1]:
             return standalone
         candidate = parts[1]

@@ -720,7 +720,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     if(!languageNames.has(key))languageNames.set(key,languageName(code==="zh"?"zh-Hans":code)||code);
     return languageNames.get(key);
   }
-  let canPreview=false,canSaveEdits=false,canKeepUnknown=false,canGroup=false,canCorrectedHolds=false,canAlternate=false,canEffect=false,canReviewChannel=false,canSheet=false;
+  let canPreview=false,canFollow=false,canSaveEdits=false,canKeepUnknown=false,canGroup=false,canCorrectedHolds=false,canAlternate=false,canEffect=false,canReviewChannel=false,canSheet=false;
   const scriptPreview=el("div",{role:"status"});
   function sheetRequest(action,fields={}){
     return api({action,id:doc.id,revision:doc.revision,...fields}).catch(error=>{
@@ -1832,7 +1832,11 @@ export function quickAudio(request,t,setupView,inspectGame){
     const context=el("input",{type:"checkbox",checked:true});
     const result=el("div",{className:"stack translation-suggestion",role:"status"});
     const locale=()=>override.value==="batch"?language.value:override.value;
-    const pos=neighbours(index).find(i=>i<index);
+    const nearby=neighbours(index);
+    const pos=nearby.find(i=>i<index),next=nearby.find(i=>i>index);
+    const follow=el("input",{type:"checkbox"});
+    const following=doc.rows[next];
+    const followLabel=el("label",{hidden:true},follow," ",label("compareNext")," · ",el("bdi",{},following?.path||""));
     const previous=doc.rows[pos];
     const draftChoice=el("input",{type:"checkbox"});
     const draftLabel=el("label",{},draftChoice," ",label("useDraftContext"));
@@ -1848,6 +1852,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     const requestPreview=button(label("requestPreview"),()=>run(async()=>{
       const snapshot={action:"preview_translation",id:doc.id,index,revision:doc.revision,
         locale:locale(),source:source.value,context:context.checked,noncommercial:true};
+      if(follow.checked)snapshot.following=true;
       if(draftChoice.checked){
         snapshot.context_draft=availableDraft();
         if(!snapshot.context_draft)return updatePreview();
@@ -1856,7 +1861,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       const current=target.value;
       const unchanged=()=>doc?.id===snapshot.id&&doc.revision===snapshot.revision&&
         source.value===snapshot.source&&locale()===snapshot.locale&&(context.checked||draftChoice.checked)===snapshot.context&&
-        !!snapshot.context_draft===draftChoice.checked&&target.value===current;
+        !!snapshot.context_draft===draftChoice.checked&&!!snapshot.following===follow.checked&&target.value===current;
       result.replaceChildren();
       let reply;
       try{reply=await api(snapshot);}
@@ -1887,20 +1892,32 @@ export function quickAudio(request,t,setupView,inspectGame){
         result.append(group);
       }
       const single=reply.standalone;
-      if(reply.previous&&typeof single==="string"&&single.trim()){
-        if(single!==reply.target)suggestion(reply.target,label("withContext"));
+      if((reply.previous||reply.following)&&typeof single==="string"&&single.trim()){
+        if(reply.previous&&single!==reply.target)suggestion(reply.target,label("withContext"));
+        if(reply.following){
+          result.append(el("small",{dir:"auto"},label("afterInBatch")," · ",reply.following.join(" → ")));
+          const alternative=reply.with_following;
+          if(typeof alternative==="string"&&alternative.trim()&&alternative!==single&&
+             alternative!==reply.target&&alternative.length<=target.maxLength)
+            suggestion(alternative,label("withNext"));
+          else result.append(el("small",{},label("noNextVariant")));
+        }
         if(single.length<=target.maxLength)suggestion(single,label("withoutContext"));
         else result.append(el("small",{},label("withoutContext")," · ",label("translationLength")));
       }else suggestion(reply.target);
     }));
     const box=el("div",{className:"stack",hidden:true},el("small",{},label("terms")),
-      el("label",{},context," ",label("useContext")),draftLabel,requestPreview,result);
+      el("label",{},context," ",label("useContext")),draftLabel,followLabel,requestPreview,result);
     const toggle=button(label("previewTranslation"),()=>{
       box.hidden=!box.hidden;
       if(!box.hidden)requestPreview.focus();
     });
     const chooseLanguage=button(label("language"),()=>override.focus());
     function updatePreview(){
+      const code=locale()==="auto"?doc.rows[index].detected_language:locale();
+      followLabel.hidden=!canFollow||!code||code==="de"||code==="auto"||!following?.target||
+        following.language!==code||drafts.has(next);
+      if(followLabel.hidden)follow.checked=false;
       draftLabel.hidden=!availableDraft();
       if(draftLabel.hidden)draftChoice.checked=false;
       context.disabled=draftChoice.checked;
@@ -1912,14 +1929,14 @@ export function quickAudio(request,t,setupView,inspectGame){
     }
     const preview=el("div",{className:"stack translation-preview"},toggle,chooseLanguage,box);
     preview.addEventListener("draftchange",event=>{
-      if(event.detail.index===pos)updatePreview();
+      if(event.detail.index===pos||event.detail.index===next)updatePreview();
     });
     preview.addEventListener("localechange",updatePreview);
     draftChoice.oninput=()=>{
       if(draftChoice.checked)context.checked=false;
       updatePreview();
     };
-    for(const node of [source,target,override,context])node.addEventListener("input",updatePreview);
+    for(const node of [source,target,override,context,follow])node.addEventListener("input",updatePreview);
     updatePreview();
     return preview;
   }
@@ -2194,7 +2211,7 @@ export function quickAudio(request,t,setupView,inspectGame){
           if(wasDraft!==changed||["role","target","direction"].some(key=>edit[key]!==previous[key]))
             for(const menu of rows.querySelectorAll(".saved-direction"))
               menu.dispatchEvent(new CustomEvent("directionchange",{detail:index}));
-          if(["source","target","source_locale","role"].some(key=>edit[key]!==previous[key])){
+          if(wasDraft!==changed||["source","target","source_locale","role"].some(key=>edit[key]!==previous[key])){
             const detail={index,sources:[previous.source.trim(),edit.source.trim()]};
             for(const menu of rows.querySelectorAll(".saved-translations,.translation-preview,.neighbour-audio"))
               menu.dispatchEvent(new CustomEvent("draftchange",{detail}));
@@ -2448,6 +2465,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     canGroup=result.language_holds===true;
     canCorrectedHolds=result.corrected_holds===true;
     canPreview=result.translation_preview===true;
+    canFollow=result.following_preview===true;
     canSaveEdits=result.save_edits===true;
     canPreviewEdits=result.preview_edits===true;
     canKeepUnknown=result.keep_unknown===true;

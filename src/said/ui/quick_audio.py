@@ -518,8 +518,20 @@ class VoiceSampleError(ValueError):
         self.missing_text = missing_text
 
 
-def voice_sample(folder, rows, index):
-    speaker = rows[index]
+def voice_row(doc, index):
+    # Imported prompts are appended after the fixed input range, never exported as clips.
+    if type(index) is not int or index<0:
+        raise ValueError("invalid_selection")
+    if index<len(doc["rows"]):
+        return doc["rows"][index]
+    offset = index-doc["count"]
+    if len(doc["rows"])!=doc["count"] or not 0<=offset<len(doc.get("samples",())):
+        raise ValueError("invalid_selection")
+    return doc["samples"][offset]
+
+
+def voice_sample(folder, doc, index):
+    speaker = voice_row(doc,index)
     if speaker.get("source_error"):
         raise VoiceSampleError(index)
     if not speaker.get("source"):
@@ -530,12 +542,13 @@ def voice_sample(folder, rows, index):
         raise VoiceSampleError(index) from exc
 
 
-def assign_role_voice(folder, rows, index, role):
+def assign_role_voice(folder, doc, index, role):
+    rows = doc["rows"]
     speaker = rows[index]
     if (not isinstance(role,str) or not role.strip() or role != speaker.get("role")
             or not speaker.get("source")):
         raise ValueError("invalid_selection")
-    voice_sample(folder,rows,index)
+    voice_sample(folder,doc,index)
     for pos, row in enumerate(rows):
         if not row.get("held") and row.get("role") == role and row.get("voice",pos) != index:
             queue_voice(row,index)
@@ -671,8 +684,7 @@ def edit_fields(doc, i, data):
     batch_locale, selected = batch_options(dict(locale=data["locale"],backend=data["backend"]))
     override = data.get("source_locale",row.get("source_locale","batch"))
     locale = batch_locale if override=="batch" else batch_options({"locale":override})[0]
-    if (type(voice) is not int or not 0 <= voice < len(doc["rows"])
-            or doc["rows"][voice].get("held") or direction not in DIRECTIONS):
+    if voice_row(doc,voice).get("held") or direction not in DIRECTIONS:
         raise ValueError("invalid_selection")
     row["role"] = role_name(data.get("role",row.get("role","")))
     for key in ("source","target"):
@@ -754,7 +766,7 @@ def save_edits(folder, doc, data):
                        for i,row in enumerate(rows)):
         raise ValueError("voice_in_use")
     for index in sorted(samples):
-        voice_sample(folder,rows,index)
+        voice_sample(folder,doc,index)
     queue_prompt_changes(rows,prompts)
 
 
@@ -832,7 +844,7 @@ def process(server, root, doc, i, data, *, reuse=None):
                                  (locale=="auto" and not row.get("detected_language")))
     pending_take = row.copy() if before and recognizing and row.get("source") else None
     # Validate an explicit choice before retiring a take. Batch failures stay per clip.
-    prompt = voice_sample(root,doc["rows"],voice) if voice!=i and "voice" in data else None
+    prompt = voice_sample(root,doc,voice) if voice!=i and "voice" in data else None
     backend = speech_backend(server, selected)
     scan = data.get("action")=="transcribe"
     translate = data.get("action")=="translate"
@@ -885,7 +897,7 @@ def process(server, root, doc, i, data, *, reuse=None):
             row["target"],_ = translated_line(disc,doc["rows"],i,audio,row["source"],locale,data)
         if translate:
             return
-        speaker = doc["rows"][voice]
+        speaker = voice_row(doc,voice)
         if not speaker.get("source"):
             raise ValueError("voice_review")
         # Optional translated anchors require the same consent as translating the line.
@@ -894,7 +906,7 @@ def process(server, root, doc, i, data, *, reuse=None):
         else:
             ref = reference(audio,row["source"],locale)
         if voice != i:
-            ref["voice_prompt"] = reference(prompt or voice_sample(root,doc["rows"],voice),speaker["source"])
+            ref["voice_prompt"] = reference(prompt or voice_sample(root,doc,voice),speaker["source"])
         ref["window_ms"] = row["source_ms"]
         ref["direction"] = direction
         ref["effect"] = effect
@@ -1294,7 +1306,7 @@ def retry_inputs(doc):
         return i,saved
     return (doc.get("locale"),doc.get("backend"),role,
             [performance(i) for i in indices],
-            {i:(rows[i].get("source_hash"),rows[i].get("source")) for i in refs})
+            {i:(voice_row(doc,i).get("source_hash"),voice_row(doc,i).get("source")) for i in refs})
 
 
 def change_terms(doc, data):
@@ -1417,7 +1429,7 @@ def action(server, data, *, reuse=None):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"project_terms":True,"term_counts":term_counts,"translation_preview":True,"following_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"sample_copy":True,"project_terms":True,"term_counts":term_counts,"translation_preview":True,"following_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
@@ -1456,6 +1468,15 @@ def action(server, data, *, reuse=None):
     path = local_path(folder,"project.json")
     if not path.is_file():
         raise ValueError("invalid_id")
+    if op=="copy_voice":
+        # Read the selected original under its own lock first. Never hold two project locks.
+        origin = data.get("origin")
+        if not isinstance(origin,str) or origin==key or not re.fullmatch("[a-f0-9]{32}",origin):
+            raise ValueError("invalid_selection")
+        sample = action(server,dict(action="preview_voice",id=origin,index=data.get("index"),
+                                    revision=data.get("origin_revision")))
+        if sample["token"]!=data.get("token"):
+            raise ValueError("stale")
     with project_lock(folder,"quick-audio",write_status=False):
         doc = json.loads(path.read_bytes())
         rows = doc["rows"]
@@ -1463,6 +1484,23 @@ def action(server, data, *, reuse=None):
             return {"id":key,"revision":doc["revision"]}
         if op == "open":
             return doc
+        if op=="voice_list":
+            return dict(id=key,revision=doc["revision"],voices=[
+                dict(index=i,role=row.get("role",""),path=row["path"])
+                for i,row in enumerate(rows) if row.get("source") and not row.get("held")
+                and not row.get("source_error")])
+        if op=="preview_voice":
+            i = data.get("index")
+            if type(data.get("revision")) is not int or data["revision"]!=doc["revision"]:
+                raise ValueError("stale")
+            if type(i) is not int or not 0<=i<len(rows) or rows[i].get("held"):
+                raise ValueError("invalid_selection")
+            raw = voice_sample(folder,doc,i)
+            text = rows[i]["source"]
+            role = rows[i].get("role","")
+            digest = hashlib.sha256(raw).hexdigest()
+            token = hashlib.sha256(json.dumps([key,i,doc["revision"],text,role,digest]).encode()).hexdigest()
+            return dict(audio=base64.b64encode(raw).decode(),source=text,role=role,token=token)
         if op == "read_terms":
             return {"id":key,"terms":doc.get("terms",[])}
         if batch and threading.current_thread() is not batch.worker:
@@ -1475,6 +1513,18 @@ def action(server, data, *, reuse=None):
         if ((data.get("compact") is True or op=="preview_translation") and "terms_revision" in data
                 and data["terms_revision"]!=doc.get("terms_revision",0)):
             raise ValueError("stale")
+        if op=="copy_voice":
+            samples = doc.setdefault("samples",[])
+            if (type(data.get("sample_count")) is not int or data["sample_count"]!=len(samples)
+                    or len(rows)!=doc["count"] or len(samples)>=32):
+                raise ValueError("stale")
+            raw,digest = input_bytes(sample)
+            if any(s["source_hash"]==digest and s["source"]==sample["source"] for s in samples):
+                raise ValueError("duplicate")
+            samples.append(dict(source=sample["source"],role=sample["role"],
+                                source_hash=digest,source_file=store_input(folder,raw)))
+            write_receipt(path,doc,full_snapshot=True,replace_wait=0.25)
+            return doc
         if op in ("add_term","remove_term","import_terms"):
             if len(rows)!=doc["count"] or type(data.get("revision")) is not int:
                 raise ValueError("invalid_selection")
@@ -1557,6 +1607,10 @@ def action(server, data, *, reuse=None):
                              role=role if len(role)<=80 and role.isprintable() else ""))
         else:
             i = data["index"]
+            if op=="listen" and data["kind"]=="sample":
+                if type(i) is not int or i<doc["count"]:
+                    raise ValueError("invalid_index")
+                return {"audio":base64.b64encode(voice_sample(folder,doc,i)).decode()}
             if type(i) is not int or not 0 <= i < len(rows):
                 raise ValueError("invalid_index")
             if op == "listen" and data["kind"] in ("source","take","previous"):
@@ -1660,7 +1714,7 @@ def action(server, data, *, reuse=None):
                     row.pop("reviewed_hash")
                 doc["review_anchor"] = {"index":i,"take_hash":row["take_hash"]}
             elif op == "role_voice":
-                assign_role_voice(folder,rows,i,data["role"])
+                assign_role_voice(folder,doc,i,data["role"])
             elif op == "repair":
                 row = rows[i]
                 if not row.get("source_error") or row.get("take"):

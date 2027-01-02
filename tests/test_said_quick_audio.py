@@ -1573,6 +1573,132 @@ def test_folder_roles_and_reopen_labels(tmp_path):
         assert projects["labels"][job["id"]].startswith("Scene/Guard/01.wav · 0/2")
 
 
+def voice_projects(server,extra=0):
+    def call(op,**data):
+        return quick.action(server,dict(action=op,**data))
+    def create(role,source,count=1):
+        key=call("create",count=count,locale="de")["id"]
+        for i in range(count):
+            call("add",id=key,revision=i,path=role+(str(i) if i else "")+".wav",audio=clip())
+        return call("save_edits",id=key,revision=count,locale="de",backend="cpu",edits=[
+            dict(index=i,source=source,target=source,role=role,voice=1 if i==2 else i,direction="auto",
+                 effect="none",source_locale="batch") for i in range(count)])
+    return call,create("Guard","Bleib stehen"),create("Scout","Hallo",1+extra)
+
+
+def test_voice_copy_is_pinned_and_independent(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
+    call,earlier,current=voice_projects(server)
+    origin,key=earlier["id"],current["id"]
+    requests=[]
+    def render(*args):
+        requests.append(args[-1].get("voice_prompt",{}).get("words"))
+        return dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200
+    monkeypatch.setattr(quick,"render_preview",render)
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Hallo")
+    before=call("process",index=0,id=key,revision=2,locale="de",backend="cpu")
+    export=call("export",id=key,revision=3)
+    assert requests==[None]
+    info=call("voice_list",id=origin)
+    assert info["voices"]==[dict(index=0,role="Guard",path="Guard.wav")]
+    preview=call("preview_voice",id=origin,index=0,revision=2)
+    assert preview["audio"]==clip() and preview["source"]=="Bleib stehen"
+    args=dict(id=key,revision=3,origin=origin,index=0,origin_revision=2,token=preview["token"],sample_count=0)
+    for change in (dict(origin=key),dict(origin="../outside"),dict(origin_revision=3),dict(index=False),
+                   dict(index=-1),dict(token="changed"),dict(sample_count=1)):
+        with pytest.raises(ValueError):
+            call("copy_voice",**(args|change))
+    assert call("open",id=key)==before
+    saved=call("copy_voice",**args)
+    assert saved["rows"]==before["rows"] and saved["revision"]==3 and len(saved["samples"])==1
+    assert call("verify_export",id=key,revision=3,count=1)==export
+    with pytest.raises(ValueError,match="duplicate"):
+        call("copy_voice",**(args|dict(sample_count=1)))
+    assert call("open",id=origin)==earlier
+    root=tmp_path/"QuickAudio"
+    (root/origin/earlier["rows"][0]["source_file"]).write_bytes(b"broken")
+    with pytest.raises(ValueError,match="voice_review"):
+        call("copy_voice",**(args|dict(sample_count=1)))
+    assert call("listen",id=key,index=1,revision=3,kind="sample")["audio"]==clip()
+    for voice in (-1,2,True):
+        with pytest.raises(ValueError,match="invalid_selection"):
+            call("process",id=key,index=0,revision=3,locale="de",backend="cpu",voice=voice)
+    after=call("process",id=key,index=0,revision=3,locale="de",backend="cpu",voice=1)
+    assert requests==[None,"Bleib stehen"] and after["rows"][0]["voice"]==1
+    assert after["rows"][0]["previous_file"]==before["rows"][0]["take_file"]
+    assert call("export",id=key,revision=4)["count"]==1
+    (root/key/after["samples"][0]["source_file"]).write_bytes(b"broken")
+    with pytest.raises(ValueError,match="voice_review"):
+        call("process",id=key,index=0,revision=4,locale="de",backend="cpu",voice=1)
+    assert call("open",id=key)==after and len(requests)==2
+
+
+def test_voice_copy_browser(tmp_path,monkeypatch):
+    import os
+    from said.ui.server import make_server
+    pw=pytest.importorskip("playwright.sync_api")
+    if not any((Path(os.environ[key])/"Microsoft/Edge/Application/msedge.exe").is_file()
+               for key in ("ProgramFiles","ProgramFiles(x86)") if key in os.environ):
+        pytest.skip("Edge unavailable")
+    monkeypatch.setenv("SAID_DATA_DIR",str(tmp_path))
+    setup=SimpleNamespace(needs_input=True,read_only=False)
+    with make_server({},0,model_setup=setup) as server,pw.sync_playwright() as driver:
+        server.disc=DiscSession(None,tmp_path)
+        server.disc.picker=True
+        call,earlier,current=voice_projects(server,extra=3)
+        monkeypatch.setattr(quick,"render_preview",lambda *a:(
+            dict(audio=clip(),reached_limit=False,samples=16000,rate=16000),200))
+        monkeypatch.setattr(quick,"recognize_recording",lambda *a:"Hallo")
+        current=call("process",index=3,id=current["id"],revision=5,locale="de",backend="cpu")
+        browser=driver.chromium.launch(channel="msedge",args=["--disable-gpu","--mute-audio"])
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            page=browser.new_page(locale="en-US",viewport={"width":390,"height":700})
+            page.set_default_timeout(12000)
+            page.goto(server.url+"/?boot="+server.boot)
+            panel=page.locator(".quick-audio")
+            samples=panel.locator(".voice-samples")
+            panel.get_by_text("Open unfinished batch",exact=True).first.click()
+            samples.locator("summary").press("Enter")
+            samples.get_by_text("Browse another batch",exact=True).click()
+            samples.locator("select").first.select_option(earlier["id"])
+            samples.locator("select").nth(1).select_option("0")
+            pw.expect(samples).to_contain_text("Bleib stehen")
+            pw.expect(samples.locator("audio")).to_have_js_property("duration",1)
+            assert call("open",id=current["id"])==current
+            samples.get_by_text("Copy original sample locally",exact=True).click()
+            pw.expect(samples.locator("summary")).to_contain_text("1 / 32")
+            page.reload()
+            panel.get_by_text("Open unfinished batch",exact=True).first.click()
+            samples.locator("summary").press("Enter")
+            samples.get_by_role("button",name="Voice sample 1 · Guard").press("Enter")
+            pw.expect(samples.locator("audio")).to_have_attribute("data-kind","sample")
+            line=panel.locator("details").filter(has=page.locator(":scope > summary").filter(has_text="Scout.wav"))
+            line.locator(":scope > summary").press("Enter")
+            voice=line.get_by_role("combobox",name="Voice",exact=True)
+            pw.expect(voice).to_have_value("0")
+            voice.select_option("4")
+            line.get_by_text("Discard changes to this line",exact=True).click()
+            pw.expect(voice).to_have_value("0")
+            samples.locator("summary").press("Enter")
+            samples.locator("select").select_option("Scout")
+            checks=samples.get_by_role("checkbox")
+            pw.expect(checks).to_have_count(2)
+            checks.last.uncheck()
+            samples.get_by_role("button",name="Use as draft").press("Enter")
+            pw.expect(voice).to_have_value("4")
+            assert call("open",id=current["id"])["rows"]==current["rows"]
+            panel.get_by_text("Save edits without rendering",exact=True).click()
+            pw.expect(panel.get_by_text("Save edits without rendering",exact=True)).to_be_hidden()
+            updated=call("open",id=current["id"])["rows"]
+            assert updated[0]["voice"]==4 and updated[1:]==current["rows"][1:]
+        finally:
+            browser.close()
+            server.shutdown()
+            worker.join(10)
+
+
 def test_folder_voice_is_scoped_and_overridable(tmp_path,monkeypatch):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),retiring=threading.Event())
     def call(op,**kw):

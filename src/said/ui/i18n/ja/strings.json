@@ -836,6 +836,8 @@
   "quick.pilot": "役ごとの試聴 · 最大3行",
   "quick.pilotStart": "選択した音声を生成",
   "quick.unassigned": "未割り当て",
+  "quick.negationTranslation": "原文と訳文の否定表現を確認",
+  "quick.negationRecording": "台本と音声認識結果の否定表現を確認",
   "quick.checkDigits": "数字を確認",
   "quick.existingTake": "現在のテイク",
   "quick.nextRender": "次の吹き替え",

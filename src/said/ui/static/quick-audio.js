@@ -332,6 +332,7 @@ export function quickAudio(request,t,setupView,inspectGame){
   // for listening, marking the next line, resuming and exporting.
   function reviewPriority(row){
     if(row.source_error||pendingCheck(row)||row.issue==="ending")return 0;
+    if(row.negation_checks?.length)return 1;
     if(!row.take)return row.issue?1:5;
     if(row.issue==="pronunciation_review")return 2;
     if(row.timing_review||row.issue==="timing")return 3;
@@ -400,6 +401,8 @@ export function quickAudio(request,t,setupView,inspectGame){
       if(backend)add(devices,backend);
       return {path:row?.path??doc.selection?.[i]?.path??null,status,
         digit_change:!!digitChange(row?.source,row?.target),
+        negation_translation:!!row?.negation_checks?.includes("translation"),
+        negation_recording:!!row?.negation_checks?.includes("recording"),
         retry_outcome:row?.retry_outcome||null,
         held:!!row?.held,held_for_language:row?.held_for_language||null,issue:row?.issue||null,
         source_hash:row?.source_hash??doc.selection?.[i]?.source_hash??null,
@@ -423,6 +426,8 @@ export function quickAudio(request,t,setupView,inspectGame){
       check_channels:clips.filter(c=>c.check_channel).length,
       possible_overruns:risks.size,
       digit_changes:clips.filter(c=>c.digit_change).length,
+      negation_translations:clips.filter(c=>c.negation_translation).length,
+      negation_recordings:clips.filter(c=>c.negation_recording).length,
       rendered_devices:Object.fromEntries(devices),cpu_fallbacks:clips.filter(c=>c.cpu_fallback).length,
       detected_languages:Object.fromEntries(languages),pending_languages:Object.fromEntries(pendingLanguages),
       verified_export:verifiedExport?.receipt.count===doc.count?verifiedExport.receipt:null,
@@ -619,6 +624,10 @@ export function quickAudio(request,t,setupView,inspectGame){
     for(const [key,n] of Object.entries(summary.by_status))
       reportGroup(states[key]||label("failed"),n,groups.get(key));
     // Advisory only. Do not double-count these clips in the processing totals.
+    if(summary.negation_translations)reportGroup(label("negationTranslation"),summary.negation_translations,
+      summary.clips.flatMap((clip,i)=>clip.negation_translation?[i]:[]));
+    if(summary.negation_recordings)reportGroup(label("negationRecording"),summary.negation_recordings,
+      summary.clips.flatMap((clip,i)=>clip.negation_recording?[i]:[]));
     if(summary.check_channels)reportGroup(label("checkChannel"),summary.check_channels,
       summary.clips.flatMap((clip,i)=>clip.check_channel?[i]:[]));
     if(summary.reused)reportGroup(label("reused"),summary.reused,
@@ -689,6 +698,8 @@ export function quickAudio(request,t,setupView,inspectGame){
     const warnings=[];
     if(row.held)return row.held_for_language?q("languageHold"):q("held");
     if(reviewed(row))warnings.push(q("reviewed"));
+    if(row.negation_checks?.includes("translation"))warnings.push(q("negationTranslation"));
+    if(row.negation_checks?.includes("recording"))warnings.push(q("negationRecording"));
     if(row.retry_outcome==="selected")warnings.push(q("retrySelected"));
     if(row.retry_outcome==="retained")warnings.push(q("retryRetained"));
     if(row.retry_outcome==="failed")warnings.push(q("alternateFailed"));
@@ -1884,6 +1895,8 @@ export function quickAudio(request,t,setupView,inspectGame){
           group.append(el("small",{},title));
         }
         group.append(el("strong",{dir:"auto"},text));
+        if(reply.negation_checks?.some(key=>reply[key]===text))
+          group.append(el("small",{},label("negationTranslation")));
         if(text!==current)group.append(button(label("usePreview"),()=>{
           if(busy||!unchanged())return result.replaceChildren(el("strong",{},label("exportStale")));
           box.hidden=true;
@@ -2177,6 +2190,17 @@ export function quickAudio(request,t,setupView,inspectGame){
         const draft=drafts.get(index);
         if(draft)for(const [key,value] of Object.entries(draft))fields[key].value=value;
         refreshLanguage();
+        const wording=el("div",{className:"stack negation-check",role:"status"});
+        if(row.negation_checks?.includes("translation"))
+          wording.append(el("strong",{},label("negationTranslation")));
+        if(row.negation_checks?.includes("recording"))
+          wording.append(el("strong",{},label("negationRecording")));
+        function refreshWording(){
+          wording.hidden=!wording.childElementCount||source.value!==initial.source||
+            target.value!==initial.target||source_locale.value!==initial.source_locale;
+        }
+        for(const node of [source,target,source_locale])node.addEventListener("input",refreshWording);
+        refreshWording();
         const numbers=el("small",{className:"digit-change",role:"status"});
         function compareDigits(){
           const change=digitChange(source.value,target.value);
@@ -2264,7 +2288,7 @@ export function quickAudio(request,t,setupView,inspectGame){
             pronunciationLine("heard",row.heard,heard,target,row.target));
         }else if(row.heard)item.append(el("small",{},label("heard")," · "+row.heard));
         item.append(field(label("clipLanguage"),source_locale),languageStatus,el("small",{},label("keepText")),
-          field(label("original"),source),warning,field(label("german"),target),numbers,
+          field(label("original"),source),warning,field(label("german"),target),numbers,wording,
           !row.source_error&&!row.held&&savedDirection(index,fields,play),
           repeatTranslation(index,examplesFor),
           !row.source_error&&savedTranslations(index,source,target,source_locale,role,examplesFor),

@@ -836,6 +836,8 @@
   "quick.pilot": "Essai par rôle · 3 répliques maximum",
   "quick.pilotStart": "Générer les extraits choisis",
   "quick.unassigned": "Sans rôle",
+  "quick.negationTranslation": "Vérifier la négation dans l’original et la traduction",
+  "quick.negationRecording": "Vérifier la négation dans le script et la parole reconnue",
   "quick.checkDigits": "Vérifier les chiffres",
   "quick.existingTake": "Prise actuelle",
   "quick.nextRender": "Prochain doublage",

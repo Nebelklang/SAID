@@ -836,6 +836,8 @@
   "quick.pilot": "Prueba por personaje · hasta 3 líneas",
   "quick.pilotStart": "Generar las muestras elegidas",
   "quick.unassigned": "Sin asignar",
+  "quick.negationTranslation": "Revisar la negación en el original y la traducción",
+  "quick.negationRecording": "Revisar la negación en el guion y la voz reconocida",
   "quick.checkDigits": "Revisar cifras",
   "quick.existingTake": "Toma actual",
   "quick.nextRender": "Próximo doblaje",

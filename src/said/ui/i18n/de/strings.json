@@ -836,6 +836,8 @@
   "quick.pilot": "Probelauf pro Rolle · bis zu 3 Zeilen",
   "quick.pilotStart": "Auswahl probeweise vertonen",
   "quick.unassigned": "Ohne Rolle",
+  "quick.negationTranslation": "Verneinung prüfen · Original und Übersetzung",
+  "quick.negationRecording": "Verneinung prüfen · Text und erkannte Aufnahme",
   "quick.checkDigits": "Ziffern prüfen",
   "quick.existingTake": "Bisherige Aufnahme",
   "quick.nextRender": "Nächste Vertonung",

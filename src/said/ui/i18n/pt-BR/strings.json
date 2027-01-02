@@ -836,6 +836,8 @@
   "quick.pilot": "Teste por personagem · até 3 falas",
   "quick.pilotStart": "Gerar amostras selecionadas",
   "quick.unassigned": "Sem personagem",
+  "quick.negationTranslation": "Verificar negação no original e na tradução",
+  "quick.negationRecording": "Verificar negação no roteiro e na fala reconhecida",
   "quick.checkDigits": "Conferir algarismos",
   "quick.existingTake": "Gravação atual",
   "quick.nextRender": "Próxima dublagem",

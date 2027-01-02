@@ -1536,8 +1536,13 @@ def action(server, data, *, reuse=None):
                 with server.disc.lock:
                     target,previous = translated_line(server.disc,rows,i,None,source.strip(),locale,data,
                                                        context=context,comparison=comparison)
-                return dict(id=key,index=i,revision=doc["revision"],target=target,previous=previous,
-                            **comparison)
+                preview = dict(id=key,index=i,revision=doc["revision"],target=target,previous=previous,
+                               **comparison)
+                warnings = [k for k in ("target","standalone","with_following") if k in preview
+                            and negation_checks(dict(source=source,language=locale,target=preview[k]))]
+                if warnings:
+                    preview["negation_checks"] = warnings
+                return preview
             voice_scope = data.get("voice_scope")
             if voice_scope is not None and (
                     voice_scope not in ("queued","role") or op not in ("process","check_take")
@@ -1675,9 +1680,46 @@ def action(server, data, *, reuse=None):
         return doc
 
 
+def negation_checks(row):
+    """Flag visible cue changes only. A paraphrase or ASR error can change them."""
+    if row.get("held") or row.get("source_error") or not row.get("target"):
+        return []
+    from .bible_labels import has_negation_mark
+    target = has_negation_mark(row["target"],"de")
+    if target is None:
+        return []
+    checks = []
+    original = has_negation_mark(row.get("source"),row.get("language"))
+    if original is not None and original != target:
+        checks.append("translation")
+    if row.get("take") and not row.get("check_pending"):
+        heard = has_negation_mark(row.get("heard"),"de")
+        if heard is not None and heard != target:
+            checks.append("recording")
+    return checks
+
+
+def review_wording(result):
+    # Derive hints only on outgoing rows, including compact edits and linked changes.
+    # Never store them in the project or carry them across take swaps.
+    def annotate(row):
+        row.pop("negation_checks",None)
+        checks = negation_checks(row)
+        if checks:
+            row["negation_checks"] = checks
+    if "revision" in result and "count" in result:
+        for row in result.get("rows",()):
+            annotate(row)
+    if "row" in result and "index" in result:
+        annotate(result["row"])
+        for change in result.get("linked",()):
+            annotate(change["row"])
+
+
 def handle(handler, data):
     try:
         result = action(handler.server,data)
+        review_wording(result)
         if result.get("folder_voice") and "rows" in result and len(result["rows"])==result["count"]:
             result["folder_defaults"] = folder_defaults(result)
     except VoiceSampleError as exc:

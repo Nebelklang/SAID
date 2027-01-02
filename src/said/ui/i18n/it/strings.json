@@ -836,6 +836,8 @@
   "quick.pilot": "Prova per ruolo · fino a 3 battute",
   "quick.pilotStart": "Genera i campioni selezionati",
   "quick.unassigned": "Senza ruolo",
+  "quick.negationTranslation": "Verifica la negazione nell’originale e nella traduzione",
+  "quick.negationRecording": "Verifica la negazione nel copione e nel parlato riconosciuto",
   "quick.checkDigits": "Controlla le cifre",
   "quick.existingTake": "Registrazione attuale",
   "quick.nextRender": "Prossimo doppiaggio",

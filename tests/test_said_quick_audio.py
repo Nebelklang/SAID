@@ -1451,6 +1451,7 @@ def test_translation_preview_keeps_receipt_and_respects_boundaries(tmp_path,monk
     result=preview()
     assert result["target"]=="Ufer" and result["standalone"]=="Bank"
     assert calls==[(None,"Bank","","en",("River","Fluss"))]
+    assert preview(source="No bank")["negation_checks"]==["target","standalone"]
     draft=dict(index=0,source="Sea",target="Meer")
     assert preview(context_draft=draft)["previous"]==("Sea","Meer")
     rows[1]["path"]="other/1.wav"
@@ -4049,6 +4050,32 @@ def test_role_change_is_atomic_and_resumable(tmp_path,monkeypatch):
         call("recover_render",**(recover|dict(revision=11)))
 
 
+@pytest.mark.parametrize("language,source,target,heard,checks",[
+    ("en","Don’t go!","Geh!","Geh!",["translation"]),
+    ("en","Go!","Geh nicht!","Geh!",["translation","recording"]),
+    ("en","Don't go!","Geh nicht!","Geh!",["recording"]),
+    ("en","Never.","Niemals.","Nie.",[]),
+    ("en","No. 5","Nr. 5","Nummer fünf",[]),
+    ("en","Dr. No","Doktor No","Doktor No",[]),
+    ("de","Keiner kommt.","Alle kommen.","",["translation"]),
+    ("fr","Personne.","Niemand.","Jemand.",["recording"]),
+    ("auto","No!","Ja!","Ja!",[]),
+    ("en","","Nein.","",[]),
+])
+def test_negation_checks(language,source,target,heard,checks):
+    row=dict(language=language,source=source,target=target,heard=heard,take=True)
+    assert quick.negation_checks(row)==checks
+    assert quick.negation_checks(row|dict(held=True))==[]
+    assert quick.negation_checks(row|dict(source_error=True))==[]
+    assert "recording" not in quick.negation_checks(row|dict(check_pending=True))
+    compact=dict(index=0,row=row,linked=[dict(index=1,row=dict(row))])
+    quick.review_wording(compact)
+    assert row.get("negation_checks",[])==compact["linked"][0]["row"].get("negation_checks",[])==checks
+    row.update(language="en",source="Go",target="Geh",heard="Geh")
+    quick.review_wording(dict(revision=1,count=1,rows=[row]))
+    assert "negation_checks" not in row
+
+
 def test_quick_audio_catalogs():
     import json
     import re
@@ -4601,7 +4628,7 @@ def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
             return "Hallo"
         monkeypatch.setattr(quick,"recognize_recording",recognize)
         saved=call("process",index=0,id=key,revision=2,locale="en",backend="cpu",
-                   source="Hello 15",target="Hallo 50")
+                   source="Hello 15",target="Hallo 50 nicht")
         if not single:
             saved=call("save_edits",id=key,revision=saved["revision"],locale="en",backend="cpu",
                        edits=[dict(index=1,source="Alpha 1-1",target="Alpha 1",role="",voice=1,
@@ -4626,6 +4653,11 @@ def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
                 report.get_by_text("Save report as JSON",exact=True).click()
             data=json.loads(downloaded.value.path().read_bytes())
             assert data["digit_changes"]==count and sum(data["by_status"].values())==2
+            assert data["negation_translations"]==data["negation_recordings"]==1
+            assert data["clips"][0]["negation_translation"] and data["clips"][0]["negation_recording"]
+            assert "nicht" not in json.dumps(data)
+            pw.expect(report).to_contain_text("1 · Check negation in original and translation")
+            pw.expect(report).to_contain_text("1 · Check negation in script and recognized speech")
             assert [c["digit_change"] for c in data["clips"]]==[True,not single]
             assert "Hello 15" not in json.dumps(data) and "Hallo 50" not in json.dumps(data)
             if single:
@@ -4633,8 +4665,11 @@ def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
             else:
                 digits.get_by_role("combobox").select_option("0")
             pw.expect(line.locator(":scope > summary")).to_be_focused()
+            wording=line.locator(".negation-check")
+            pw.expect(wording).to_be_visible()
             language=line.get_by_label("Source language for this line")
             language.select_option("auto")
+            pw.expect(wording).to_be_hidden()
             target=line.locator("textarea").last
             source=line.locator("textarea").first
             hint=line.locator(".digit-change")
@@ -4688,6 +4723,7 @@ def test_auto_failure_keeps_browser_draft(tmp_path,monkeypatch,single):
                 pw.expect(digits).to_contain_text("1 · Check digits")
                 pw.expect(digits).to_contain_text("1.wav")
             after=call("open",id=key)
+            pw.expect(report).not_to_contain_text("Check negation")
             assert after["rows"][0]["target"]=="Guten Tag"
             assert after["rows"][0]["previous_file"]==saved["rows"][0]["take_file"]
             assert after["rows"][1]==saved["rows"][1]
@@ -5115,7 +5151,8 @@ def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):
             if not line.evaluate("node=>node.open"):
                 line.locator("summary").click()
             def suggest(audio,source,target,locale,previous):
-                assert (audio,source,target,locale)==(None,"Good evening","","en")
+                assert (audio,target,locale)==(None,"","en")
+                assert source in ("Good evening","Not a good evening")
                 return source,"Guten Abend"
             monkeypatch.setattr(server.disc,"_prepare_line",suggest)
             # The browser dispatches toggle after the click, then SAID builds the editor.
@@ -5129,8 +5166,15 @@ def test_resume_single_line_after_consent_and_reload(tmp_path,monkeypatch):
             use=line.get_by_text("Use as draft",exact=True)
             pw.expect(use).to_be_visible(timeout=12000)
             pw.expect(target).to_have_value("Hallo")
+            source.fill("Not a good evening")
+            pw.expect(use).to_have_count(0)
+            request.click()
+            suggestion=line.locator(".translation-suggestion")
+            pw.expect(suggestion).to_contain_text("Check negation in original and translation")
+            pw.expect(target).to_have_value("Hallo")
             source.fill("Different")
             pw.expect(use).to_have_count(0)
+            pw.expect(suggestion).not_to_contain_text("Check negation")
             source.fill("Good evening")
             request.click()
             pw.expect(use).to_be_visible(timeout=12000)

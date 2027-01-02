@@ -836,6 +836,8 @@
   "quick.pilot": "역할별 미리 듣기 · 최대 3줄",
   "quick.pilotStart": "선택한 샘플 생성",
   "quick.unassigned": "미지정",
+  "quick.negationTranslation": "원문과 번역의 부정 표현 확인",
+  "quick.negationRecording": "대본과 음성 인식 결과의 부정 표현 확인",
   "quick.checkDigits": "숫자 확인",
   "quick.existingTake": "현재 녹음",
   "quick.nextRender": "다음 더빙",

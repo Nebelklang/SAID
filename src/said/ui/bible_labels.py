@@ -639,6 +639,14 @@ _DISCRETIONARY = re.compile(
 )
 
 
+def has_negation_mark(text, locale):
+    """Return None outside the subtitle lexicon so unknown languages stay unchecked."""
+    pattern = _NEGATION.get((locale or "").split("-")[0])
+    if not pattern or not text or not text.strip():
+        return None
+    return bool(_negation_marks(text,pattern,locale))
+
+
 def _negation_marks(text, pattern, locale):
     """Match the configured lexicon without losing raw offsets at soft breaks."""
     if not pattern:

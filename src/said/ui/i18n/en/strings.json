@@ -836,6 +836,8 @@
   "quick.pilot": "Role preview · up to 3 lines",
   "quick.pilotStart": "Render selected samples",
   "quick.unassigned": "Unassigned",
+  "quick.negationTranslation": "Check negation in original and translation",
+  "quick.negationRecording": "Check negation in script and recognized speech",
   "quick.checkDigits": "Check digits",
   "quick.existingTake": "Existing take",
   "quick.nextRender": "Next render",

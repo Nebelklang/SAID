@@ -221,6 +221,7 @@ export function quickAudio(request,t,setupView,inspectGame){
   }
   const rows=el("div",{className:"stack"});
   function clearRows(){
+    cancelSeek?.();
     renderVoices.hidden=true;
     for(const player of panel.querySelectorAll("audio[src]")){
       player.pause();
@@ -233,16 +234,22 @@ export function quickAudio(request,t,setupView,inspectGame){
     samplesBox.open=false;
     samplesBox.replaceChildren();
   }
+  let cancelSeek;
   function seekBeforePlayback(player,offset,loaded){
     return new Promise((resolve,reject)=>{
+      const cancel=()=>finish(null);
+      cancelSeek=cancel;
       const timer=setTimeout(()=>finish(false),15000);
       function finish(ok){
+        if(cancelSeek!==cancel)return;
+        cancelSeek=null;
         clearTimeout(timer);
         player.onloadedmetadata=player.onseeked=player.onerror=null;
-        if(ok)resolve();
-        else reject(Error(q("audio")));
+        if(ok===false)reject(Error(q("audio")));
+        else resolve(ok);
       }
       function position(){
+        if(cancelSeek!==cancel)return;
         if(offset>=player.duration)return finish(true);
         player.onseeked=()=>finish(true);
         player.currentTime=offset;
@@ -281,16 +288,17 @@ export function quickAudio(request,t,setupView,inspectGame){
           playing.replaceChildren(el("bdi",{},name)," · ",el("bdi",{},kind==="sample"?sampleName(clip-doc.count):doc.rows[clip].path));
           for(const peer of item.querySelectorAll("button[aria-pressed]"))
             peer.setAttribute("aria-pressed",String(peer===control));
-          if(offset>0||loaded)await seekBeforePlayback(player,offset,loaded);
-          if(item.open&&control.isConnected&&!document.querySelector("dialog:modal")){
-            // A slow audio device must not keep the entire editor disabled.
-            const url=player.src;
-            player.play().catch(error=>{
-              if(!control.isConnected||player.src!==url||error.name==="AbortError")return;
-              control.setAttribute("aria-pressed","false");
-              playing.replaceChildren(el("span",{role:"alert"},label("audio")));
-            });
-          }
+          // A slow media seek must not keep the fieldset disabled or trap keyboard focus.
+          const url=player.src;
+          const play=()=>item.open&&control.isConnected&&player.src===url&&
+            !document.querySelector("dialog:modal")?player.play():undefined;
+          const failed=error=>{
+            if(!control.isConnected||player.src!==url||error.name==="AbortError")return;
+            control.setAttribute("aria-pressed","false");
+            playing.replaceChildren(el("span",{role:"alert"},label("audio")));
+          };
+          if(offset>0||loaded)seekBeforePlayback(player,offset,loaded).then(ok=>ok&&play()).catch(failed);
+          else play()?.catch(failed);
         });
         if(item.open&&control.isConnected)control.focus({preventScroll:true});
       },{"aria-pressed":"false"});
@@ -298,6 +306,7 @@ export function quickAudio(request,t,setupView,inspectGame){
     };
   }
   function pauseOthers(current){
+    cancelSeek?.();
     for(const player of panel.querySelectorAll("audio[src]"))if(player!==current)player.pause();
   }
   const review=el("select",{"aria-label":label("reviewLines"),hidden:true});
@@ -1165,13 +1174,31 @@ export function quickAudio(request,t,setupView,inspectGame){
   const reuseOption=el("label",{hidden:true},reuse," ",label("reuseExact"));
   const retry=el("input",{type:"checkbox"});
   const retryOption=el("label",{hidden:true},retry," ",label("retryPronunciation"));
-  let canLimit=false;
+  let canLimit=false,rememberOptions=false,canPause=false;
   const retryLimit=el("select",{className:"retry-limit"},el("option",{value:""},label("retryAll")),
     [1,3,5,10,25,50,100].map(n=>el("option",{value:String(n)},String(n))));
   const budget=el("div",{hidden:true,className:"stack"},field(label("retryLimit"),retryLimit),
     el("small",{},label("retryPriority")));
   const showBudget=()=>{budget.hidden=!canLimit||!retry.checked;};
   retry.onchange=showBudget;
+  function batchOptions(render){
+    const retryEnabled=(render||rememberOptions)&&!retryOption.hidden&&retry.checked;
+    return {remember_options:rememberOptions,fullscreen_pause:!fullscreenOption.hidden&&fullscreen.checked,
+      retry_pronunciation:retryEnabled,reuse_exact:(render||rememberOptions)&&!reuseOption.hidden&&reuse.checked,
+      ...(retryEnabled&&canLimit&&retryLimit.value?{retry_limit:Number(retryLimit.value)}:{})};
+  }
+  function restoreOptions(prefs={}){
+    // A saved pause must not disappear when desktop detection is temporarily unavailable.
+    fullscreen.checked=prefs.fullscreen_pause===true;
+    fullscreenOption.hidden=!canPause&&!fullscreen.checked;
+    reuse.checked=!reuseOption.hidden&&prefs.reuse_exact===true;
+    retryLimit.value=String(prefs.retry_limit??"");
+    // Never silently turn a saved cap into an unlimited retry run.
+    retry.checked=!retryOption.hidden&&prefs.retry_pronunciation===true&&
+      (prefs.retry_limit==null||(canLimit&&retryLimit.value!==""));
+    showBudget();
+    if(fullscreen.checked||reuse.checked||retry.checked)retry.closest("details").open=true;
+  }
   const start=button(label("start"),()=>begin(false));
   const transcribe=button(label("transcribe"),()=>begin(true),{hidden:true});
   const translate=button(label("translateOnly"),()=>begin(false,true),{hidden:true});
@@ -1374,7 +1401,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         await refreshUpload(selection);
       }else{
         try{
-          doc=await api({action:"create",count:files.length,text_stage:scan?"transcribe":textOnly?"translate":undefined,selection,excluded:exclusionCounts,backend:device.value,locale:language.value,folder_roles:folderRoles.checked,folder_voice:folderVoice.checked});
+          doc=await api({action:"create",...batchOptions(!scan&&!textOnly),count:files.length,text_stage:scan?"transcribe":textOnly?"translate":undefined,selection,excluded:exclusionCounts,backend:device.value,locale:language.value,folder_roles:folderRoles.checked,folder_voice:folderVoice.checked});
         }catch(error){
           const {invalid,duplicates}=error.body||{};
           if(!Array.isArray(invalid)||!Array.isArray(duplicates))throw error;
@@ -1425,10 +1452,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       try{
         job=await api({action:pilot?"pilot_batch":scan?"transcribe_batch":textOnly?"translate_batch":"run_batch",id:doc.id,revision:doc.revision,
           backend:device.value,locale:language.value,noncommercial,
-          fullscreen_pause:!fullscreenOption.hidden&&fullscreen.checked,
-          reuse_exact:!pilot&&!scan&&!textOnly&&!reuseOption.hidden&&reuse.checked,
-          ...(!pilot&&!scan&&!textOnly&&canLimit&&retry.checked&&retryLimit.value?{retry_limit:Number(retryLimit.value)}:{}),
-          ...(pilot?{indices:pilot}:{}),retry_pronunciation:!pilot&&!scan&&!textOnly&&!retryOption.hidden&&retry.checked});
+          ...batchOptions(!pilot&&!scan&&!textOnly),...(pilot?{indices:pilot}:{})});
       }catch(error){
         throw Error(error.body?.error==="stale"?q("exportStale"):q("watchLost"));
       }
@@ -1441,12 +1465,9 @@ export function quickAudio(request,t,setupView,inspectGame){
   async function watchBatch(job){
     const token={id:job.id,run:job.run};
     watching=token;
+    if(job.batch_preferences||(!job.transcribe_only&&!job.translate_only&&!job.pilot))
+      restoreOptions(job.batch_preferences||job);
     fullscreen.checked=job.fullscreen_pause===true;
-    if(!job.transcribe_only&&!job.translate_only&&!job.pilot){
-      retry.checked=job.retry_pronunciation===true;
-      retryLimit.value=String(job.retry_limit??"");
-      showBudget();
-    }
     report.hidden=true;
     resetExport();
     recent.hidden=true;
@@ -1468,6 +1489,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       const saved=await api({action:"open",id:token.id});
       if(saved.id!==token.id||saved.revision!==job.revision)throw Error(q("exportStale"));
       doc=saved;
+      if(job.batch_preferences)restoreOptions(doc.batch_preferences);
       projects.value=doc.id;
       device.value=doc.backend;
       language.value=doc.locale;
@@ -1650,7 +1672,7 @@ export function quickAudio(request,t,setupView,inspectGame){
         throw Error(q("reselect"));
       }
     }else{
-      if(doc)folderVoice.checked=false;
+      if(doc){folderVoice.checked=false;restoreOptions();}
       projects.value="";doc=null;noncommercial=false;lineConsent=null;
     }
     resetOffer();
@@ -2525,6 +2547,7 @@ export function quickAudio(request,t,setupView,inspectGame){
   }
   async function run(task){
     if(busy)return;
+    cancelSeek?.();
     busy=true;panel.disabled=true;
     try{return await task();}
     catch(error){
@@ -2563,12 +2586,12 @@ export function quickAudio(request,t,setupView,inspectGame){
   let listGeneration=0;
   projects.onchange=()=>run(async()=>{
     const generation=++listGeneration;
-    retry.checked=reuse.checked=false;retryLimit.value="";showBudget();
     try{doc=projects.value?await api({action:"open",id:projects.value}):null;}
     catch(error){projects.value=doc?.id||"";throw error;}
     resetOffer();
     clearSkipped();
     noncommercial=false;lineConsent=null;setup.hidden=true;
+    restoreOptions(doc?.batch_preferences);
     if(!doc)folderVoice.checked=false;
     language.value=doc?.locale||"auto";
     device.value=doc?.backend||"auto";
@@ -2715,8 +2738,10 @@ export function quickAudio(request,t,setupView,inspectGame){
     for(const id of result.ids)projects.add(el("option",{value:id},savedLabel(result,id)));
     retryOption.hidden=result.retry_pronunciation!==true;
     canLimit=!retryOption.hidden&&result.retry_limit===true;
+    rememberOptions=result.remember_options===true;
     showBudget();
-    fullscreenOption.hidden=result.fullscreen_pause!==true;
+    canPause=result.fullscreen_pause===true;
+    fullscreenOption.hidden=!canPause;
     reuseOption.hidden=result.reuse_exact!==true;
     canAlternate=result.alternate_take===true;
     canLabelRoles=result.label_roles===true;

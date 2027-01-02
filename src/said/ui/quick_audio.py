@@ -363,6 +363,36 @@ def batch_options(data):
     return locale, backend
 
 
+def batch_preferences(data):
+    # This allowlist must never include consent, credentials or paths.
+    prefs = {name:True for name in ("reuse_exact","retry_pronunciation","fullscreen_pause")
+             if data.get(name) is True}
+    limit = data.get("retry_limit") if prefs.get("retry_pronunciation") else None
+    if limit is not None:
+        if type(limit) is not int or not 1 <= limit <= MAX_CLIPS:
+            raise ValueError("invalid_selection")
+        prefs["retry_limit"] = limit
+    return prefs
+
+
+def remember_batch(server, key, revision, prefs):
+    # Settings alone do not invalidate existing audio, exports or edit revisions.
+    root = plain(Path(server.disc.output)/"QuickAudio")
+    folder = local_path(root,key)
+    path = local_path(folder,"project.json")
+    with project_lock(folder,"quick-audio",write_status=False):
+        current = json.loads(path.read_bytes())
+        if current["id"] != key or current["revision"] != revision:
+            raise ValueError("stale")
+        if current.get("batch_preferences",{}) == prefs:
+            return
+        if prefs:
+            current["batch_preferences"] = prefs
+        else:
+            current.pop("batch_preferences",None)
+        write_receipt(path,current,full_snapshot=True,replace_wait=0.25)
+
+
 def reviewable(row):
     return (row.get("take") and not row.get("held") and not row.get("check_pending")
             and row.get("issue") in (None,"","timing","pronunciation_review","ending")
@@ -1129,6 +1159,11 @@ class QuickBatch:
                     if (self.status["state"]!="running" or self.stop.is_set()
                             or not self.status.get("waiting_desktop")):
                         raise ValueError("stale")
+                    if "batch_preferences" in self.status:
+                        prefs = dict(self.status["batch_preferences"])
+                        prefs.pop("fullscreen_pause",None)
+                        remember_batch(server,self.status["id"],self.status["revision"],prefs)
+                        self.status["batch_preferences"] = prefs
                     self.status.update(fullscreen_pause=False,waiting_desktop=False,desktop_unknown=False)
                 if op=="stop_batch":
                     self.stop.set()
@@ -1157,10 +1192,10 @@ class QuickBatch:
                     raise ValueError("invalid_selection")
             scan = op=="transcribe_batch"
             translate = op=="translate_batch"
-            retry = op == "run_batch" and data.get("retry_pronunciation") is True
-            limit = data.get("retry_limit") if retry else None
-            if limit is not None and (type(limit) is not int or not 1 <= limit <= MAX_CLIPS):
-                raise ValueError("invalid_selection")
+            remember = data.get("remember_options") is True
+            prefs = batch_preferences(data if remember or op=="run_batch" else {})
+            retry = op == "run_batch" and prefs.get("retry_pronunciation") is True
+            limit = prefs.get("retry_limit") if retry else None
             options = dict(locale=locale,backend=backend,noncommercial=not scan and data.get("noncommercial") is True)
             owner = getattr(server,"lifecycle",None)
             if owner and not owner.enter():
@@ -1175,6 +1210,9 @@ class QuickBatch:
             if pilot:
                 self.status.update(pilot=list(pilot),total=len(pilot))
             try:
+                if remember:
+                    remember_batch(server,doc["id"],doc["revision"],prefs)
+                    self.status["batch_preferences"] = prefs
                 check = None
                 if not (scan or translate) and any(not row.get("held") and (
                         not row.get("take") or (self.status["retry_pronunciation"] and retryable(row)))
@@ -1462,7 +1500,7 @@ def action(server, data, *, reuse=None):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"sample_copy":True,"project_terms":True,"term_counts":term_counts,"translation_preview":True,"following_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"retry_limit":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"sample_copy":True,"project_terms":True,"term_counts":term_counts,"translation_preview":True,"following_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"retry_limit":bool(batch),"remember_options":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,
@@ -1479,11 +1517,14 @@ def action(server, data, *, reuse=None):
         stage = data.get("text_stage")
         if stage not in (None,"transcribe","translate") or (stage and not batch):
             raise ValueError("invalid_selection")
+        prefs = batch_preferences(data) if data.get("remember_options") is True else {}
         key = uuid.uuid4().hex
         folder = local_path(root,key)
         folder.mkdir(parents=True)
         doc = dict(id=key,written_at=now(),count=data["count"],locale=locale,backend=backend,revision=0,rows=[],output=str(folder/"Output"),
                    folder_roles=data.get("folder_roles") is True)
+        if prefs:
+            doc["batch_preferences"] = prefs
         if stage:
             doc[stage+"_only"] = True
         if doc["folder_roles"] and data.get("folder_voice") is True:

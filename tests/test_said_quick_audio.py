@@ -424,6 +424,35 @@ def test_one_batch_retry_and_no_repeat(tmp_path,monkeypatch,candidate,outcome):
     assert variants==[None,3,None]
 
 
+def test_batch_preferences_are_local_and_never_grant_consent(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),
+                           retiring=threading.Event(),quick_batch=quick.QuickBatch())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    prefs=dict(retry_pronunciation=True,retry_limit=5,fullscreen_pause=True,reuse_exact=True)
+    created=call("create",count=1,remember_options=True,noncommercial=True,**prefs)
+    key=created["id"]
+    assert call("open",id=key)["batch_preferences"]==prefs
+    assert "noncommercial" not in created
+    assert "batch_preferences" not in call("create",count=1)
+    doc=call("add",id=key,revision=0,path="one.wav",audio=clip())
+    with pytest.raises(ValueError,match="stale"):
+        quick.remember_batch(server,key,0,{})
+    assert call("open",id=key)==doc
+    monkeypatch.setattr(quick,"recognize_recording",lambda *a:("Hallo","de"))
+    changed=dict(retry_pronunciation=True,retry_limit=1)
+    job=call("transcribe_batch",id=key,revision=1,remember_options=True,noncommercial=True,**changed)
+    server.quick_batch.worker.join(10)
+    assert job["batch_preferences"]==changed and not job["retry_pronunciation"]
+    assert server.quick_batch.snapshot()["state"]=="transcribed"
+    server.quick_batch=quick.QuickBatch()
+    saved=call("open",id=key)
+    assert saved["batch_preferences"]==changed and not saved["rows"][0].get("take")
+    call("transcribe_batch",id=key,revision=saved["revision"],remember_options=True)
+    server.quick_batch.worker.join(10)
+    assert call("open",id=key)=={k:v for k,v in saved.items() if k!="batch_preferences"}
+
+
 def test_budgeted_pronunciation_retry(tmp_path,monkeypatch):
     server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),
                            retiring=threading.Event(),quick_batch=quick.QuickBatch())
@@ -2509,6 +2538,10 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
                 dict(name=name,mimeType="audio/wav",buffer=base64.b64decode(clip()))
                 for name in ("a.wav","b.wav")])
             pw.expect(panel.locator("output")).to_contain_text("b.wav")
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            panel.get_by_role("checkbox",name="Bei abweichender Aussprache").check()
+            panel.locator(".retry-limit").select_option("3")
+            panel.get_by_role("checkbox",name="Identische Aufnahmen").check()
             ready=threading.Event()
             setup.restore_check=threading.Thread(target=ready.wait,args=(30,),daemon=True)
             setup.restore_check.start()
@@ -2524,6 +2557,7 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
             current=server.quick_batch.active()
             page.close()
             assert server.quick_batch.active()["run"]==current["run"]
+            assert current["reuse_exact"] and current["retry_limit"]==3
             with pytest.raises(ValueError,match="batch_busy"):
                 quick.action(server,dict(action="run_batch",id=current["id"],revision=2))
             with pytest.raises(ValueError,match="stale"):
@@ -2532,6 +2566,8 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
             page.goto(server.url+"/")
             panel=page.locator(".quick-audio")
             pw.expect(panel.locator("output")).to_contain_text("SAID arbeitet lokal",timeout=15000)
+            pw.expect(panel.locator(".retry-limit")).to_have_value("3")
+            pw.expect(panel.get_by_role("checkbox",name="Identische Aufnahmen")).to_be_checked()
             stop=page.get_by_role("button",name="Nach dieser Zeile stoppen")
             with page.expect_response(lambda r:r.url.endswith("/api/quick-audio") and
                                       r.request.post_data_json.get("action")=="stop_batch"):
@@ -2541,8 +2577,18 @@ def test_quick_batch_survives_tab_close_and_can_stop(tmp_path,monkeypatch):
             assert len(calls)==1 and not server.quick_batch.active()
             first=quick.action(server,dict(action="open",id=current["id"]))
             assert first["rows"][0]["take"] and not first["rows"][1].get("take")
+            assert first["batch_preferences"]==dict(retry_limit=3,retry_pronunciation=True,reuse_exact=True)
+            panel.get_by_role("button",name="Auswahl leeren").press("Enter")
+            pw.expect(panel.locator(".retry-limit")).to_be_hidden()
+            pw.expect(panel.get_by_role("checkbox",name="Identische Aufnahmen")).not_to_be_checked()
+            page.reload()
+            panel.get_by_text("Details und gespeicherte Stapel",exact=True).press("Enter")
+            panel.locator("details").first.locator("select").last.select_option(current["id"])
+            pw.expect(panel.locator(".retry-limit")).to_have_value("3")
+            pw.expect(panel.get_by_role("checkbox",name="Identische Aufnahmen")).to_be_checked()
             panel.get_by_role("button",name="Stapel starten").press("Enter")
             assert started[1].wait(10)
+            assert server.quick_batch.active()["retry_limit"]==3
             page.close()
             release[1].set()
             server.quick_batch.worker.join(20)
@@ -3051,6 +3097,23 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             same_position=line.get_by_label("Beim Wechsel an derselben Stelle weiterhören")
             same_position.check()
             german_button=line.get_by_role("button",name="B · DE",exact=True)
+            # Stall metadata delivery, switch back and deliver the stale callback last.
+            player.evaluate("""a=>{
+                Object.defineProperty(a,"onloadedmetadata",{configurable:true,
+                    set(fn){if(fn)a.stalled=fn;}});
+            }""")
+            german_button.press("Enter")
+            pw.expect(german_button).to_be_focused()
+            assert player.evaluate("a=>typeof a.stalled==='function'")
+            player.evaluate("a=>{delete a.onloadedmetadata}")
+            same_position.uncheck()
+            original_button.press("Enter")
+            pw.expect(original_button).to_have_attribute("aria-pressed","true")
+            page.wait_for_function("() => document.querySelector('.quick-audio audio').readyState >= 2")
+            player.evaluate("""a=>{a.pause();a.currentTime=.25;a.stalled();delete a.stalled;}""")
+            assert player.evaluate("a=>a.paused&&a.currentTime===.25&&a.onseeked===null")
+            same_position.check()
+            src=player.get_attribute("src")
             player.evaluate("""a=>a.addEventListener("playing",()=>{
                 a.dataset.position=String(a.currentTime); a.pause();
             },{once:true})""")
@@ -4932,8 +4995,10 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
             key=call("create",count=1,locale="de")["id"]
             call("add",id=key,revision=0,path="again.wav",audio=clip())
             call("save_edits",id=key,revision=1,locale="de",backend="cpu",edits=edits[:1])
-            job=call("run_batch",id=key,revision=2,locale="de",backend="cpu",fullscreen_pause=True)
+            job=call("run_batch",id=key,revision=2,locale="de",backend="cpu",fullscreen_pause=True,remember_options=True)
             try:
+                assert call("open",id=key)["batch_preferences"]=={"fullscreen_pause":True}
+                monkeypatch.setattr(quick,"fullscreen_active",lambda:None)
                 page.reload()
                 resume=page.get_by_role("button",name="Continue this batch without full-screen pauses")
                 pw.expect(resume).to_be_visible(timeout=15000)
@@ -4943,6 +5008,7 @@ def test_role_pilot_browser(tmp_path,monkeypatch):
                 server.quick_batch.worker.join(15)
                 assert server.quick_batch.snapshot()["state"]=="finished"
                 assert calls==before_calls+["Hallo"]*3 and fullscreen.is_set()
+                assert "batch_preferences" not in call("open",id=key)
             finally:
                 fullscreen.clear()
                 call("stop_batch",id=key,run=job["run"])

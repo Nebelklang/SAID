@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a82** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a83** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -408,6 +408,12 @@ The status shows attempts and eligible lines. Start another run to work
 through the remaining eligible lines. The default **All eligible lines**
 keeps the existing behavior of trying one alternative immediately per
 eligible line. No alternative is attempted unless you enable the option.
+
+The WebUI remembers duplicate reuse, alternative takes, their per-run limit
+and full-screen pausing in the local batch when you start it. Reopening the
+batch shows active choices in **Details**. Each new run has its own limit.
+These settings do not include model permissions or license consent. Choosing
+to continue without full-screen pauses clears the saved pause for that batch.
 
 For a different reading of the same line, choose **Render alternative**.
 SAID tries a new set of random seeds with the saved text and direction.

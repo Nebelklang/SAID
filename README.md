@@ -60,7 +60,7 @@ can have harsh S sounds or lose high frequencies. Compare it with the role
 reference, listen to the result at a matched level and keep the original
 if the performance loses detail.
 
-**Early Access · 0.2.0a81** requires Python 3.12 or later. The text workflow
+**Early Access · 0.2.0a82** requires Python 3.12 or later. The text workflow
 accepts JSON and LOCRES v0–v2. You can try it without a model, game install
 or audio files.
 
@@ -397,6 +397,17 @@ SAID selects the second take only if its automatic transcript matches the
 target and timing, ending and contour checks raise no warning. Otherwise the
 first take stays active. Compare either recording when a second take exists.
 The report records the decision in `retry_outcome`. Listen before final use.
+
+To limit extra work, select **Maximum alternatives per run**. With a numeric
+limit, SAID finishes the first pass before trying alternatives. Differences
+in negation and written numbers between the German script and the recognized
+take get priority. Ties follow input order. These are review hints and can
+also reflect recognition errors. Each attempt counts, even if it fails.
+The limit counts alternative takes, not seconds or internal timing passes.
+The status shows attempts and eligible lines. Start another run to work
+through the remaining eligible lines. The default **All eligible lines**
+keeps the existing behavior of trying one alternative immediately per
+eligible line. No alternative is attempted unless you enable the option.
 
 For a different reading of the same line, choose **Render alternative**.
 SAID tries a new set of random seeds with the saved text and direction.

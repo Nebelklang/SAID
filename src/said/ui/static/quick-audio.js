@@ -1165,6 +1165,13 @@ export function quickAudio(request,t,setupView,inspectGame){
   const reuseOption=el("label",{hidden:true},reuse," ",label("reuseExact"));
   const retry=el("input",{type:"checkbox"});
   const retryOption=el("label",{hidden:true},retry," ",label("retryPronunciation"));
+  let canLimit=false;
+  const retryLimit=el("select",{className:"retry-limit"},el("option",{value:""},label("retryAll")),
+    [1,3,5,10,25,50,100].map(n=>el("option",{value:String(n)},String(n))));
+  const budget=el("div",{hidden:true,className:"stack"},field(label("retryLimit"),retryLimit),
+    el("small",{},label("retryPriority")));
+  const showBudget=()=>{budget.hidden=!canLimit||!retry.checked;};
+  retry.onchange=showBudget;
   const start=button(label("start"),()=>begin(false));
   const transcribe=button(label("transcribe"),()=>begin(true),{hidden:true});
   const translate=button(label("translateOnly"),()=>begin(false,true),{hidden:true});
@@ -1420,6 +1427,7 @@ export function quickAudio(request,t,setupView,inspectGame){
           backend:device.value,locale:language.value,noncommercial,
           fullscreen_pause:!fullscreenOption.hidden&&fullscreen.checked,
           reuse_exact:!pilot&&!scan&&!textOnly&&!reuseOption.hidden&&reuse.checked,
+          ...(!pilot&&!scan&&!textOnly&&canLimit&&retry.checked&&retryLimit.value?{retry_limit:Number(retryLimit.value)}:{}),
           ...(pilot?{indices:pilot}:{}),retry_pronunciation:!pilot&&!scan&&!textOnly&&!retryOption.hidden&&retry.checked});
       }catch(error){
         throw Error(error.body?.error==="stale"?q("exportStale"):q("watchLost"));
@@ -1434,7 +1442,11 @@ export function quickAudio(request,t,setupView,inspectGame){
     const token={id:job.id,run:job.run};
     watching=token;
     fullscreen.checked=job.fullscreen_pause===true;
-    if(!job.transcribe_only&&!job.translate_only)retry.checked=job.retry_pronunciation===true;
+    if(!job.transcribe_only&&!job.translate_only&&!job.pilot){
+      retry.checked=job.retry_pronunciation===true;
+      retryLimit.value=String(job.retry_limit??"");
+      showBudget();
+    }
     report.hidden=true;
     resetExport();
     recent.hidden=true;
@@ -1445,7 +1457,9 @@ export function quickAudio(request,t,setupView,inspectGame){
         if(job.exporting)cancel.hidden=true;
         resumeDesktop.hidden=stop||!job.waiting_desktop;
         fullscreen.checked=job.fullscreen_pause===true;
-        const line=(job.index+1)+" / "+job.total+" · "+(job.path||"");
+        const line=job.retrying&&job.retry_limit?
+          (job.retries_used+1)+" / "+Math.min(job.retry_candidates,job.retry_limit)+" · "+(job.path||""):
+          (job.index+1)+" / "+job.total+" · "+(job.path||"");
         note.replaceChildren(el("span",{},job.waiting_desktop?(job.desktop_unknown?label("desktopUnknown"):label("waitingDesktop")):job.retrying?label("alternate"):job.transcribe_only?label("transcribe"):job.translate_only?label("translateOnly"):label("background")," · ",job.checking_model?()=>t("modelSetup.state.checking"):job.exporting?label("exporting"):line));
         await new Promise(resolve=>setTimeout(resolve,500));
         if(!panel.isConnected)return;
@@ -1460,6 +1474,8 @@ export function quickAudio(request,t,setupView,inspectGame){
       show();
       if(job.state==="stopped")note.prepend(el("span",{},label("stopped")," · "));
       if(job.state==="finished")await publish(false,job.export);
+      if(job.retry_limit&&job.retry_candidates>0)note.append(el("small",{className:"retry-count"},
+        q("retryCount",{count:job.retries_used,total:job.retry_candidates})));
       if(job.state==="failed"){
         if(job.exporting)exportFailure(job.error);
         else note.prepend(el("span",{},label(job.error==="stale"?"exportStale":"failed")," · "));
@@ -2270,6 +2286,7 @@ export function quickAudio(request,t,setupView,inspectGame){
               if(!file||dirty||!item.isConnected||doc.rows[index]!==row)return;
               if(!file.size)throw Error(q("emptyFile"));
               if(file.size>5*1024*1024)throw Error(q("tooLarge"));
+              note.textContent=file.name;
               const audio=await encodedAudio(file);
               try{await update("repair",{index,audio});}
               catch(error){
@@ -2546,7 +2563,7 @@ export function quickAudio(request,t,setupView,inspectGame){
   let listGeneration=0;
   projects.onchange=()=>run(async()=>{
     const generation=++listGeneration;
-    retry.checked=reuse.checked=false;
+    retry.checked=reuse.checked=false;retryLimit.value="";showBudget();
     try{doc=projects.value?await api({action:"open",id:projects.value}):null;}
     catch(error){projects.value=doc?.id||"";throw error;}
     resetOffer();
@@ -2653,7 +2670,7 @@ export function quickAudio(request,t,setupView,inspectGame){
       button(label("clear"),()=>{if(!dirty){files=[];flagDraft(panel,false);projects.value="";projects.onchange();}})),
     el("small",{},"WAV · FLAC · MP3 · OGG · M4A · OPUS · 1–15 s · ≤ 5 MiB · ≤ ",capacity),
     el("details",{},el("summary",{},label("details")),
-      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice,projects),retryOption,reuseOption,fullscreenOption),note,unmatched,recent,continueText,missingList,fileList,offer,excluded,report,samplesBox,termsBox,scriptBox,groupPanel,rolePanel,pilotResults,pilotPanel,review,heldLines,previewEdits,impact,saveEdited,renderEdited,renderVoices,result,skipped,assistance,rows);
+      el("div",{className:"row"},field(label("original"),language),field(label("device"),device),el("label",{},folderRoles," ",label("folderRoles")),shareVoice),retryOption,budget,reuseOption,fullscreenOption,projects),note,unmatched,recent,continueText,missingList,fileList,offer,excluded,report,samplesBox,termsBox,scriptBox,groupPanel,rolePanel,pilotResults,pilotPanel,review,heldLines,previewEdits,impact,saveEdited,renderEdited,renderVoices,result,skipped,assistance,rows);
   panel.ondragover=e=>{
     e.preventDefault();
     if(busy||dirty)e.dataTransfer.dropEffect="none";
@@ -2697,6 +2714,8 @@ export function quickAudio(request,t,setupView,inspectGame){
     }
     for(const id of result.ids)projects.add(el("option",{value:id},savedLabel(result,id)));
     retryOption.hidden=result.retry_pronunciation!==true;
+    canLimit=!retryOption.hidden&&result.retry_limit===true;
+    showBudget();
     fullscreenOption.hidden=result.fullscreen_pause!==true;
     reuseOption.hidden=result.reuse_exact!==true;
     canAlternate=result.alternate_take===true;

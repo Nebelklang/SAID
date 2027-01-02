@@ -424,6 +424,59 @@ def test_one_batch_retry_and_no_repeat(tmp_path,monkeypatch,candidate,outcome):
     assert variants==[None,3,None]
 
 
+def test_budgeted_pronunciation_retry(tmp_path,monkeypatch):
+    server=SimpleNamespace(disc=DiscSession(None,tmp_path),model_setup=object(),
+                           retiring=threading.Event(),quick_batch=quick.QuickBatch())
+    def call(op,**kw):
+        return quick.action(server,dict(action=op,**kw))
+    lines=["Guten Morgen", "Noch 1,5 Sekunden", "Geh nicht weiter", "Nicht 10 Meter"]
+    heard=["Guten Abend", "Noch 15 Sekunden", "Geh weiter", "20 Meter"]
+    key=call("create",count=len(lines))["id"]
+    for i,text in enumerate(lines):
+        doc=call("add",id=key,revision=i,path=f"{i}.wav",audio=clip())
+    folder=tmp_path/"QuickAudio"/key
+    for row,text in zip(doc["rows"],lines):
+        row.update(source=text,target=text,language="de")
+    quick.write_receipt(folder/"project.json",doc)
+    attempts=[]
+    def render(server,setup,text,backend,current,ref):
+        i=lines.index(text)
+        alt=bool(ref.get("take_variant"))
+        attempts.append((i,alt))
+        if alt and i==1:
+            return dict(error="model_not_ready"),409
+        raw=base64.b64decode(clip())
+        if alt:
+            raw=raw[:-2]+b"xx"
+        return dict(audio=base64.b64encode(raw).decode(),samples=16000,rate=16000,
+                    reached_limit=False,window_ms=1000),200
+    def recognize(*args):
+        i,alt=attempts[-1]
+        return lines[i] if alt else heard[i]
+    monkeypatch.setattr(quick,"render_preview",render)
+    monkeypatch.setattr(quick,"recognize_recording",recognize)
+    for bad in (0,-1,True,"1",1.5,quick.MAX_CLIPS+1):
+        with pytest.raises(ValueError,match="invalid_selection"):
+            call("run_batch",id=key,revision=doc["revision"],retry_pronunciation=True,retry_limit=bad)
+    assert not attempts
+    def run(limit):
+        saved=call("open",id=key)
+        call("run_batch",id=key,revision=saved["revision"],retry_pronunciation=True,retry_limit=limit)
+        server.quick_batch.worker.join(10)
+        state=server.quick_batch.snapshot()
+        assert state["state"]=="finished"
+        assert state["retry_limit"]==limit
+        return state["retries_used"],state["retry_candidates"]
+    assert run(2)==(2,4)
+    assert attempts==[(0,False),(1,False),(2,False),(3,False),(3,True),(1,True)]
+    rows=call("open",id=key)["rows"]
+    assert [row.get("retry_outcome") for row in rows]==[None,"failed",None,"selected"]
+    assert all(quick.read(folder,row,"take")==base64.b64decode(clip()) for row in rows[:3])
+    assert run(1)==(1,2) and attempts[-1]==(2,True)
+    assert run(5)==(1,1) and attempts[-1]==(0,True)
+    assert run(1)==(0,0) and len(attempts)==8
+
+
 def test_retry_excludes_reviewed_and_existing_pairs():
     original=dict(take=True,take_hash="f"*64,issue="pronunciation_review")
     assert quick.retryable(original)
@@ -3540,9 +3593,14 @@ def test_first_launch_audio_entry(tmp_path, monkeypatch):
             assert calls==before_review and download_report()["review"]==1
             retry=panel.get_by_role("checkbox",name="Bei abweichender Aussprache")
             pw.expect(retry).not_to_be_checked()
+            budget=panel.locator(".retry-limit")
+            pw.expect(budget).to_be_hidden()
             retry.check()
+            budget.select_option("1")
             start.click()
             pw.expect(output).to_contain_text("Exports",timeout=15000)
+            pw.expect(panel.locator(".retry-count")).to_contain_text("1 von 1")
+            assert server.quick_batch.snapshot()["retry_limit"]==1
             decision=download_report()
             # This fake always returns identical bytes, so it must not replace the first take.
             assert len(calls)==len(before_review)+1
@@ -4381,7 +4439,7 @@ def test_quick_audio_catalogs():
         assert {k for k in labels if k.startswith("quick.")} == keys, tag
         for key in keys:
             assert labels[key].strip() and "\ufffd" not in labels[key], (tag,key)
-            expected = {"quick.selectionCount":["count","total"],"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"],
+            expected = {"quick.retryCount":["count","total"],"quick.selectionCount":["count","total"],"quick.exportPartial":["count","total"],"quick.maxClips":["count"],"quick.applyRole":["count","role"],
                         "quick.savedDirection":["role"],"quick.repeatTranslation":["count","role"],"quick.takes":["count"],"quick.renderVoices":["count"],"quick.resumeVoices":["count"],
                         "quick.linked":["count"],"quick.acceptValid":["count"],"quick.saved":["count"]}.get(key,[])
             assert sorted(re.findall(r"\{([^{}]*)\}",labels[key])) == expected, (tag,key)

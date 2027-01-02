@@ -1,4 +1,8 @@
 {
+  "quick.retryLimit": "실행당 대체 녹음 최대 횟수",
+  "quick.retryAll": "모든 대상 대사",
+  "quick.retryPriority": "한도를 설정하면 일괄 처리를 먼저 마친 후 부정 표현과 숫자를 우선합니다.",
+  "quick.retryCount": "대상 {total}개 중 {count}개에서 대체 녹음 시도",
   "mixCopyMode": "영상은 유지하고 오디오 교체",
   "mixCopyFile": "음악과 효과음이 포함된 전체 WAV 믹스로 모든 소리를 교체합니다.",
   "mixCopyHelp": "H.264 또는 HEVC MP4. 오디오 최대 한 트랙, 다른 트랙이나 챕터 없음. 길이가 같은 16/24비트 모노 또는 스테레오 WAV. 최대 60분, 1 GiB. ALAC 출력.",

@@ -1032,6 +1032,16 @@ def retryable(row):
             and not row.get("retry_outcome") and row.get("take_hash")!=row.get("reviewed_hash"))
 
 
+def retry_priority(row):
+    """Prioritize potential changes to spoken meaning. Recognition is advisory."""
+    def quantities(text):
+        return [v for v,_ in pronunciation_tokens(text or "")
+                if any(c.isdecimal() for c in v) or v in "+-.,:/%‰€$£°"]
+    negation = "recording" in negation_checks(row)
+    numbers = quantities(row.get("target")) != quantities(row.get("heard"))
+    return -(int(negation) + int(numbers))
+
+
 def retry_pronunciation(server, folder, doc, i, data):
     row = doc["rows"][i]
     if not retryable(row):
@@ -1147,6 +1157,10 @@ class QuickBatch:
                     raise ValueError("invalid_selection")
             scan = op=="transcribe_batch"
             translate = op=="translate_batch"
+            retry = op == "run_batch" and data.get("retry_pronunciation") is True
+            limit = data.get("retry_limit") if retry else None
+            if limit is not None and (type(limit) is not int or not 1 <= limit <= MAX_CLIPS):
+                raise ValueError("invalid_selection")
             options = dict(locale=locale,backend=backend,noncommercial=not scan and data.get("noncommercial") is True)
             owner = getattr(server,"lifecycle",None)
             if owner and not owner.enter():
@@ -1157,7 +1171,7 @@ class QuickBatch:
                                translate_only=translate,
                                fullscreen_pause=data.get("fullscreen_pause") is True,
                                reuse_exact=op=="run_batch" and data.get("reuse_exact") is True,
-                               retry_pronunciation=not (scan or translate or pilot) and data.get("retry_pronunciation") is True)
+                               retry_pronunciation=retry,retry_limit=limit,retries_used=0)
             if pilot:
                 self.status.update(pilot=list(pilot),total=len(pilot))
             try:
@@ -1208,6 +1222,22 @@ class QuickBatch:
             scan = self.status["transcribe_only"]
             translate = self.status["translate_only"]
             retry = self.status["retry_pronunciation"]
+            limit = self.status["retry_limit"]
+
+            def try_alternative(index):
+                nonlocal doc
+                row = doc["rows"][index]
+                with self.lock:
+                    self.status.update(index=index,path=row["path"],retrying=True)
+                if not wait_for_desktop():
+                    return False
+                doc = action(server,dict(action="retry_take",id=doc["id"],index=index,
+                    revision=doc["revision"],take_hash=row["take_hash"],**options))
+                with self.lock:
+                    self.status.update(revision=doc["revision"],retrying=False)
+                    self.status["retries_used"] += 1
+                return True
+
             reuse = {} if self.status["reuse_exact"] else None
             with recording_batch():
                 pilot = self.status.get("pilot")
@@ -1233,22 +1263,25 @@ class QuickBatch:
                             id=doc["id"],revision=doc["revision"],index=index,single_line=bool(pilot),**options),reuse=reuse)
                         with self.lock:
                             self.status["revision"] = doc["revision"]
-                    elif not (retry and retryable(row)):
+                    elif not (retry and limit is None and retryable(row)):
                         continue
-                    row = doc["rows"][index]
-                    if retry and retryable(row) and not stopping():
-                        with self.lock:
-                            self.status.update(index=index,path=row["path"],retrying=True)
-                        if not wait_for_desktop():
+                    if retry and limit is None and retryable(doc["rows"][index]):
+                        if not try_alternative(index):
                             result = {"state":"stopped"}
                             return
-                        doc = action(server,dict(action="retry_take",id=doc["id"],index=index,
-                            revision=doc["revision"],take_hash=row["take_hash"],**options))
-                        with self.lock:
-                            self.status.update(revision=doc["revision"],retrying=False)
                     if doc["rows"][index].get("issue") in SETUP_ISSUES:
                         result = {"state":"paused"}
                         return
+                if limit is not None and not stopping():
+                    # Finish first takes before spending a limited budget. Stable ties follow input order.
+                    indices = [i for i,row in enumerate(doc["rows"]) if retryable(row)]
+                    indices.sort(key=lambda i: retry_priority(doc["rows"][i]))
+                    with self.lock:
+                        self.status["retry_candidates"] = len(indices)
+                    for index in indices[:limit]:
+                        if stopping() or not try_alternative(index):
+                            result = {"state":"stopped"}
+                            return
             if stopping():
                 result = {"state":"stopped"}
             elif pilot:
@@ -1429,7 +1462,7 @@ def action(server, data, *, reuse=None):
         last = None
         if status.get("state")=="finished" and status["id"] not in unfinished:
             last = dict(id=status["id"],revision=status["revision"],folder=status["export"]["folder"])
-        return {"sample_copy":True,"project_terms":True,"term_counts":term_counts,"translation_preview":True,"following_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
+        return {"sample_copy":True,"project_terms":True,"term_counts":term_counts,"translation_preview":True,"following_preview":True,"save_edits":True,"preview_edits":True,"script_sheet":True,"retry_pronunciation":bool(batch),"retry_limit":bool(batch),"alternate_take":True,"change_effect":True,"review_channel":True,"label_roles":True,"fullscreen_pause":bool(batch) and fullscreen_active() is not None,"reuse_exact":bool(batch),"language_holds":True,"corrected_holds":True,"keep_unknown":True,"server_batch":bool(batch),"pilot_batch":bool(batch),"transcribe_batch":bool(batch),"translate_batch":bool(batch),"active":status if status.get("state")=="running" else None,
                 "last_export":last,"text_modes":text_modes,
                 "completed_text":[dict(id=key,held=completed_text[key]) for _,key,_ in projects if key in completed_text],
                 "review_batch":pending[0] if pending else None,"review_batches":pending,

@@ -1,4 +1,8 @@
 {
+  "quick.retryLimit": "Nombre maximal de variantes par exécution",
+  "quick.retryAll": "Toutes les répliques admissibles",
+  "quick.retryPriority": "Avec une limite, terminer le lot puis traiter en priorité les négations et les nombres.",
+  "quick.retryCount": "Variantes essayées pour {count} répliques sur {total} admissibles",
   "mixCopyMode": "Remplacer le son en conservant la vidéo",
   "mixCopyFile": "Mixage WAV complet avec musique et effets. Remplace tout le son.",
   "mixCopyHelp": "MP4 H.264 ou HEVC avec au plus une piste audio, sans autres pistes ni chapitres. WAV mono ou stéréo 16/24 bits de même durée. Maximum 60 minutes et 1 Gio. Sortie ALAC.",

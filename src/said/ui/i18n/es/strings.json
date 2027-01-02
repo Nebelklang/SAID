@@ -1,4 +1,8 @@
 {
+  "quick.retryLimit": "Máximo de alternativas por ejecución",
+  "quick.retryAll": "Todas las líneas aptas",
+  "quick.retryPriority": "Con límite, terminar el lote primero y priorizar negaciones y números.",
+  "quick.retryCount": "Alternativas probadas en {count} de {total} líneas aptas",
   "mixCopyMode": "Sustituir audio sin cambiar el vídeo",
   "mixCopyFile": "Mezcla WAV completa con música y efectos. Sustituye todo el sonido.",
   "mixCopyHelp": "MP4 H.264 o HEVC con una pista de audio como máximo, sin otras pistas ni capítulos. WAV mono o estéreo de 16/24 bits de igual duración. Hasta 60 minutos y 1 GiB. Salida ALAC.",

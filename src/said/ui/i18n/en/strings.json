@@ -1,4 +1,8 @@
 {
+  "quick.retryLimit": "Maximum alternatives per run",
+  "quick.retryAll": "All eligible lines",
+  "quick.retryPriority": "With a limit, finish the batch first, then prioritize negations and numbers.",
+  "quick.retryCount": "Alternatives attempted for {count} of {total} eligible lines",
   "mixCopyMode": "Replace soundtrack · keep video intact",
   "mixCopyFile": "Full WAV mix including music and effects. Replaces all sound.",
   "mixCopyHelp": "H.264 or HEVC MP4, at most one audio track, no other tracks or chapters. Matching 16/24-bit mono or stereo WAV. Up to 60 minutes and 1 GiB. ALAC output.",

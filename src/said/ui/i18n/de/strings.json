@@ -1,4 +1,8 @@
 {
+  "quick.retryLimit": "Maximale Alternativen pro Lauf",
+  "quick.retryAll": "Alle auffälligen Zeilen",
+  "quick.retryPriority": "Mit Limit zuerst den Stapel fertigstellen, dann Verneinungen und Zahlen bevorzugen.",
+  "quick.retryCount": "Alternativen versucht bei {count} von {total} auffälligen Zeilen",
   "mixCopyMode": "Videoton ersetzen · Bild unverändert",
   "mixCopyFile": "Vollständige WAV-Mischung mit Musik und Geräuschen. Ersetzt den gesamten Ton.",
   "mixCopyHelp": "MP4 mit H.264 oder HEVC, höchstens eine Tonspur, keine weiteren Spuren oder Kapitel. Gleich lange WAV mit 16 oder 24 Bit, mono oder stereo. Bis 60 Minuten und 1 GiB. Ausgabe mit ALAC.",

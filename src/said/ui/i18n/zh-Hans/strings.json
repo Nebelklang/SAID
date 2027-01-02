@@ -1,4 +1,8 @@
 {
+  "quick.retryLimit": "每次运行最多尝试的备选录音数",
+  "quick.retryAll": "所有符合条件的台词",
+  "quick.retryPriority": "设置上限后，先完成整批录音，再优先处理否定词和数字。",
+  "quick.retryCount": "已为 {total} 条符合条件的台词中的 {count} 条尝试备选录音",
   "mixCopyMode": "保留视频并替换音轨",
   "mixCopyFile": "用包含音乐和音效的完整 WAV 混音替换全部声音。",
   "mixCopyHelp": "H.264 或 HEVC MP4，最多一条音轨，无其他轨道或章节。等长的 16/24 位单声道或立体声 WAV。最长 60 分钟，最大 1 GiB。输出 ALAC。",

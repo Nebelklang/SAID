@@ -1,4 +1,8 @@
 {
+  "quick.retryLimit": "1 回の処理で試す別テイクの上限",
+  "quick.retryAll": "対象のすべてのセリフ",
+  "quick.retryPriority": "上限を設定すると、全体の初回処理後に否定表現や数字を優先します。",
+  "quick.retryCount": "対象 {total} 件のうち {count} 件で別テイクを試しました",
   "mixCopyMode": "映像を変えずに音声を置換",
   "mixCopyFile": "音楽と効果音を含む完全な WAV ミックスで音声全体を置換します。",
   "mixCopyHelp": "H.264 または HEVC の MP4。音声は最大 1 トラック、他のトラックやチャプターなし。同じ長さの 16/24 ビットのモノラルまたはステレオ WAV。最大 60 分、1 GiB。ALAC 出力。",
